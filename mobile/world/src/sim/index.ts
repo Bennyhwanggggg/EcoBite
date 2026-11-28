@@ -3,8 +3,10 @@
  * for render, Insights, and persistence workers.
  *
  * Pure TypeScript, deterministic fixed-timestep, 14 animal species across
- * 4 locomotion domains, dynamic 10-biome spherical patch terrain, and
- * strict 1:1 integer accuracy between live AnimalEntity instances and Insights.
+ * 4 locomotion domains, multi-axis 45-species botanical ecology + wetland
+ * zonation + aquatic oxygen/shading dynamics, dynamic 10-biome spherical
+ * patch terrain, and strict 1:1 integer accuracy between live AnimalEntity
+ * instances and Insights.
  */
 export {
   LOCOMOTION_DOMAINS,
@@ -22,7 +24,7 @@ export {
   foodWebEdges,
   type LocomotionDomain,
   type AnimalSpeciesId,
-  type FloraSpeciesId,
+  type FloraChannelId,
   type SpeciesId,
   type SpeciesDef,
   type TrophicRole,
@@ -42,6 +44,7 @@ export {
   getTileByGrid,
   getTileAt,
   isWaterBiome,
+  tileWaterDepth,
   isMountainBiome,
   isSafeForDomain,
   canAerialPerchOn,
@@ -52,6 +55,62 @@ export {
   computeLandCoverFromTerrain,
   computeFloraStocksFromTerrain,
 } from './terrain';
+
+export {
+  FLORA_GROUPS,
+  TEMPERATE_TREE_SPECIES,
+  ASIAN_TREE_SPECIES,
+  SHRUB_SPECIES,
+  FLOWER_SPECIES,
+  GRASS_BAMBOO_SPECIES,
+  FERN_MOSS_SPECIES,
+  CLIMBER_SPECIES,
+  WETLAND_AQUATIC_SPECIES,
+  AUSTRALIAN_PACK_SPECIES,
+  TROPICAL_PACK_SPECIES,
+  DESERT_PACK_SPECIES,
+  FLORA_SPECIES_IDS,
+  FLORA_SPECIES_BY_GROUP,
+  FLORA_SPECIES_SPECS,
+  WETLAND_ZONES,
+  REGIONAL_PACKS,
+  FLORA_LAYERS,
+  SEASON_CYCLE_SEC,
+  MAX_FLORA_STANDS,
+  DEFAULT_POND_WATER_STATE,
+  isFloraSpeciesId,
+  seasonPhaseFromSimTime,
+  seasonNameFromPhase,
+  classifyWetlandZone,
+  classifyPatchRegionalZone,
+  computeTileMicroclimates,
+  evaluateFloraPerformance,
+  createFloraStand,
+  createInitialFloraState,
+  computePondMetricsFromStands,
+  stepPondWaterState,
+  computeFishHypoxiaStress,
+  buildFloraTileIndex,
+  stepFloraState,
+  evaluateTileForageValue,
+  consumeTileFloraForAnimal,
+  computeFloraStocksFromStands,
+  type FloraGroupId,
+  type FloraSpeciesId,
+  type WetlandZone,
+  type RegionalPackId,
+  type FloraLayer,
+  type SoilAcidityPreference,
+  type SoilFertilityPreference,
+  type SeasonName,
+  type FloraFoodResources,
+  type FloraSpeciesSpec,
+  type FloraPerformanceBreakdown,
+  type FloraEvalContext,
+  type TileMicroclimate,
+  type PondWaterState,
+  type FloraStand,
+} from './flora';
 
 export { SpatialEntityIndex } from './spatialIndex';
 
@@ -101,6 +160,7 @@ export {
   type EcosystemState,
   type SimSample,
   type GameSession,
+  type SerializedFloraStand,
   type SerializedEcosystemState,
   type SerializedGameSession,
 } from './types';

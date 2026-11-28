@@ -38,7 +38,7 @@ export const FLORA_SPECIES = ['grass', 'shrubs', 'trees', 'flowers'] as const;
 export const ALL_SPECIES = [...FLORA_SPECIES, ...ANIMAL_SPECIES] as const;
 
 export type AnimalSpeciesId = (typeof ANIMAL_SPECIES)[number];
-export type FloraSpeciesId = (typeof FLORA_SPECIES)[number];
+export type FloraChannelId = (typeof FLORA_SPECIES)[number];
 export type SpeciesId = (typeof ALL_SPECIES)[number];
 
 export const SPECIES_BY_DOMAIN: Record<
