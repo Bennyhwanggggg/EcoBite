@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "EcoBite",
+    "slug": "ecobite",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "ecobite",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1a2e1f"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.ecobite.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#1a2e1f",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "com.ecobite.app",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": ["expo-router", "expo-asset"]
+  }
+}
