@@ -1,0 +1,19 @@
+# Agent-relevant changelog
+
+Last **50** entries of changes that matter for coding agents (architecture, principles, stack, pipelines, durable docs). Newest first.
+
+Maintained primarily by the post-merge agent-context GitHub Action. Humans may edit carefully; do not use this as a player-facing release notes file.
+
+---
+
+## 2026-11-28 — Agent-context pipeline + PRD in repo
+
+- **What:** Added `docs/product/ecobite-prd-and-tech-design.md` (EcoBite-only), enriched `AGENTS.md` as a directory index, component architecture notes under `docs/agent/components/`, pipeline docs, and `.github/workflows/agent-context-update.yml` (bot updates changelog + component notes after merge to `main`).
+- **Why:** Give agents a single index into PRD/principles/workflows/changelog/architecture, and keep context fresh without manual changelog toil.
+- **Keep in mind:** Pipeline actively revises **mobile** notes now; **backend** mapping is stubbed for later. Bot commits to `main` with `[agent-context][skip ci]` — do not treat that as a normal feature push. Prefer EcoBite naming only (no BiteSphere).
+
+## 2026-11-28 — Durable agent-context layout (PR #1)
+
+- **What:** Landed root `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/*`, `principles/{frontend,backend,shared}.md`, and lean `workflows/`.
+- **Why:** Portable how-to-build contract for Cursor/Codex/Claude before app scaffold exists.
+- **Keep in mind:** MVP is Three.js mobile-wrapped + single autosave + mock food/health — not Unity. Backend principles exist but services are optional until needed.

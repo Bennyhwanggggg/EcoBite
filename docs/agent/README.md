@@ -1,33 +1,38 @@
 # Agent context (EcoBite)
 
-Index for humans and agents extending durable repo guidance.
+Index for humans and agents extending durable repo guidance. Start at root [`AGENTS.md`](../../AGENTS.md).
 
 ## Layout
 
 ```text
-AGENTS.md                 # portable root contract
-CLAUDE.md                 # Claude shim → AGENTS.md
-.cursor/rules/            # Cursor always-apply + path-scoped rules
-principles/               # durable decision rules (frontend / backend / shared)
-workflows/                # lean multi-step playbooks
-docs/agent/               # this index
+AGENTS.md                      # portable root contract + directory index
+CLAUDE.md                      # Claude shim → AGENTS.md
+CHANGELOG.agent.md             # last 50 agent-relevant landings
+.cursor/rules/                 # Cursor always-apply + path-scoped rules
+principles/                    # durable decision rules (frontend / backend / shared)
+workflows/                     # lean multi-step playbooks
+docs/product/                  # PRD + tech design (product truth)
+docs/agent/components/         # living architecture notes per component
+docs/agent/pipeline.md         # post-merge auto-update pipeline
+.github/workflows/agent-context-update.yml
+.github/scripts/update_agent_context.py
 ```
 
 ## Extending
 
-1. **Always-needed fact** → short update to `AGENTS.md` (or prune something else first).
+1. **Always-needed fact / index link** → short update to `AGENTS.md`.
 2. **Durable decision rule** → `principles/{frontend,backend,shared}.md`.
-3. **Cursor enforcement** → `.cursor/rules/*.mdc` with `alwaysApply` or `globs` (point at principles; don’t duplicate essays).
+3. **Cursor enforcement** → `.cursor/rules/*.mdc` (`alwaysApply` or `globs`); point at principles.
 4. **Reusable recipe** → `workflows/<name>.md` + link from `workflows/README.md`.
-5. **Product requirements** → PRD/tech-design docs — **not** here.
+5. **Product requirements** → `docs/product/` (do not paste the PRD into principles).
+6. **Architecture snapshot** → `docs/agent/components/<component>.md` (pipeline also prepends recent landings).
+
+## Pipeline scope
+
+- **Active:** mobile frontend component notes + always-on agent changelog.
+- **Later:** set `backend.active` in `.github/scripts/agent_context_config.json` when server code exists.
+- Details: [`pipeline.md`](pipeline.md).
 
 ## MVP stack reminder
 
-Locked direction: **Three.js (mobile-wrapped)**, low-poly animated glTF on a large sphere, **single autosave**, **mock** food/health attributes. Not Unity. Details live in `AGENTS.md` and `principles/frontend.md`.
-
-## Inspiration (patterns, not copies)
-
-- **AGENTS.md** open format / OpenAI skill routing — portable root + on-demand detail.
-- **Firstmate** — one-owner rule; keep root lean; situational detail elsewhere.
-- **No-Mistake** — invariants in root; area skills for deep maps (we use `principles/` for greenfield).
-- **Lavish** — prefer reviewable artifacts over stale pasted playbooks; point to living owners.
+Locked: **Three.js (mobile-wrapped)**, low-poly animated glTF on a large sphere, **single autosave**, **mock** food/health attributes. **Not Unity.** Product detail: [`../product/ecobite-prd-and-tech-design.md`](../product/ecobite-prd-and-tech-design.md).
