@@ -1,0 +1,38 @@
+# Mobile frontend — architecture notes
+
+**Pipeline status:** active (updated after merges that touch mobile paths).  
+**Principles:** [`principles/frontend.md`](../../../principles/frontend.md) · **PRD:** [`docs/product/ecobite-prd-and-tech-design.md`](../../product/ecobite-prd-and-tech-design.md)
+
+## Architecture snapshot
+
+Greenfield mobile client. Expected shape (mark deviations in PRs):
+
+| Layer | Intent |
+| --- | --- |
+| App shell | Expo + React Native; hosts the Three.js world (WebView default) |
+| World / scene | Three.js + TypeScript; large sphere; low-poly animated glTF |
+| Simulation | Client-side ticks; keep off the render/UI thread when possible |
+| Diet / mock attributes | Touch controls + mock food/health entry points |
+| Persistence | Single local autosave (debounced, crash-safe) |
+| Insights | Counts / areas / charts as secondary surface |
+
+Path conventions once scaffolded (preferred): shell screens separate from `scene/` / `world/` modules; assets as `.gltf` / `.glb`.
+
+## Targets & constraints
+
+- Devices: iPhone 13+; Android on any of the last 7 major OS versions.
+- Perf: mid-tier WebGL floor (~30 FPS); throttle when backgrounded.
+- A11y: labels, Reduce Motion, non-color status cues.
+- Not Unity. Not a primary browser product.
+
+## Keep in mind
+
+- Sphere world is the primary composition; diet UI drives visible ecosystem change.
+- Mock food/health only in MVP — no clinical coaching copy.
+- Offline-tolerant default; no backend required for playable MVP.
+
+## Recent landings
+
+<!-- agent-context:recent:start -->
+- **2026-11-28** — Agent-context pipeline + in-repo PRD/index (docs/agent, CHANGELOG, workflow). Mobile notes established; app scaffold not yet present.
+<!-- agent-context:recent:end -->

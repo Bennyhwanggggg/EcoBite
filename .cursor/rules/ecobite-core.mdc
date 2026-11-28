@@ -11,5 +11,6 @@ alwaysApply: true
 - Read `AGENTS.md` for the root contract. Durable rules live in `principles/`; recipes in `workflows/`.
 - Do **not** rewrite or paste the product PRD into agent context or code comments.
 - Mark unresolved shell details as **Assumption**; do not reopen Unity as default.
-- Prefer smallest changes; feature branch + PR; never push straight to `main`.
+- Prefer smallest changes; feature branch + PR for normal work. **Exception:** the agent-context GitHub Action may bot-commit changelog/component notes **directly to `main`** with `[agent-context][skip ci]`.
 - No secrets in the repo. Offline-tolerant client behavior is the default posture.
+- Product PRD lives in `docs/product/`; cite it from `AGENTS.md` — do not paste large PRD sections into rules.

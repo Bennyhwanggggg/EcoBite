@@ -36,11 +36,13 @@ Cross-cutting rules for all EcoBite work (client, services, tooling).
 ## Agent & docs hygiene
 
 - Update `principles/*` when a decision becomes durable; do not bury it only in a PR description.
-- Keep `AGENTS.md` short; link here or to workflows instead of pasting checklists.
-- Do not duplicate the PRD. If product intent is unclear, ask — don’t invent lore or mechanics.
+- Keep `AGENTS.md` as a short **index** (invariants + pointers); link to PRD, principles, workflows, changelog, and component notes.
+- Product truth lives in `docs/product/` — cite it; do not paste large PRD sections into agent context. If product intent is unclear, ask — don’t invent lore or mechanics.
+- After merges to `main`, the agent-context workflow refreshes `CHANGELOG.agent.md` (last 50) and active component notes under `docs/agent/components/`. Prefer factual keep-in-minds over essays.
 
 ## Git & review
 
-- Feature branches + PRs; `main` stays releasable.
+- Feature branches + PRs for human/agent feature work; `main` stays releasable.
+- **Exception:** the agent-context bot may commit directly to `main` (changelog + component notes only) using `[agent-context][skip ci]`. Do not hand-push unrelated work that way.
 - PRs explain user-visible impact and risk (perf, offline, data migration).
-- Prefer focused diffs: agent-context-only, product-docs-only, or code — avoid mixing unrelated concerns.
+- Prefer focused diffs: agent-context-only, product-docs-only, or code — avoid mixing unrelated concerns when practical.

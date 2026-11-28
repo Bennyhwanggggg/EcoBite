@@ -1,0 +1,52 @@
+{
+  "changelog_path": "CHANGELOG.agent.md",
+  "changelog_limit": 50,
+  "bot_commit_prefix": "[agent-context][skip ci]",
+  "bot_authors": [
+    "github-actions[bot]",
+    "github-actions"
+  ],
+  "skip_if_only_paths": [
+    "CHANGELOG.agent.md",
+    "docs/agent/components/**"
+  ],
+  "components": {
+    "mobile": {
+      "active": true,
+      "notes": "docs/agent/components/mobile.md",
+      "path_globs": [
+        "app/**",
+        "src/**",
+        "mobile/**",
+        "client/**",
+        "scene/**",
+        "world/**",
+        "components/**",
+        "screens/**",
+        "assets/**",
+        "expo-env.d.ts",
+        "app.json",
+        "app.config.*",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "**/*.{tsx,jsx,ts,js}",
+        "**/*.{gltf,glb}"
+      ]
+    },
+    "backend": {
+      "active": false,
+      "notes": "docs/agent/components/backend.md",
+      "path_globs": [
+        "server/**",
+        "api/**",
+        "backend/**",
+        "services/**",
+        "functions/**",
+        "**/migrations/**",
+        "**/*.{sql,prisma}"
+      ]
+    }
+  }
+}

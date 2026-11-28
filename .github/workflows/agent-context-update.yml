@@ -1,0 +1,118 @@
+name: Agent context update
+
+# After a PR merges into main, refresh CHANGELOG.agent.md + component architecture notes.
+# Bot commits go straight to main. Loop-safe: this workflow only runs on pull_request merged,
+# not on the subsequent bot push. Commits also include [skip ci] / [agent-context].
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: agent-context-update-main
+  cancel-in-progress: false
+
+jobs:
+  update-agent-context:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip bot / agent-context-only merges
+        id: gate
+        env:
+          PR_USER: ${{ github.event.pull_request.user.login }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          if [[ "$PR_USER" == "github-actions[bot]" || "$PR_USER" == "github-actions" ]]; then
+            echo "Skipping: PR author is Actions bot"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$PR_TITLE" == *"[agent-context]"* ]]; then
+            echo "Skipping: PR title marked [agent-context]"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout main
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Collect PR metadata + changed paths
+        if: steps.gate.outputs.run == 'true'
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PR_TITLE" > /tmp/pr_title.txt
+          printf '%s' "$PR_BODY" > /tmp/pr_body.txt
+          # Prefer merge-commit path list; fall back to PR files API
+          if [[ -n "${MERGE_SHA}" ]]; then
+            git show --pretty='' --name-only "$MERGE_SHA" > /tmp/pr_files.txt || true
+          fi
+          if [[ ! -s /tmp/pr_files.txt ]]; then
+            gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" --paginate \
+              --jq '.[].filename' > /tmp/pr_files.txt
+          fi
+          echo "PR #${PR_NUMBER} files:" 
+          cat /tmp/pr_files.txt
+          # Skip if every head commit message is agent-context bot style
+          if gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}/commits" --paginate \
+            --jq '.[].commit.message' | grep -qv '\[agent-context\]'; then
+            echo "Has non-bot commits"
+          else
+            echo "All commits look like agent-context bot; skipping"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run updater
+        if: steps.gate.outputs.run == 'true' && steps.meta.outputs.run == 'true'
+        env:
+          AGENT_CONTEXT_OPENAI_API_KEY: ${{ secrets.AGENT_CONTEXT_OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/update_agent_context.py \
+            --title "$(cat /tmp/pr_title.txt)" \
+            --body-file /tmp/pr_body.txt \
+            --files-file /tmp/pr_files.txt \
+            --pr-number "${{ github.event.pull_request.number }}" \
+            --date "$(TZ=Australia/Sydney date +%F)"
+
+      - name: Commit to main if needed
+        if: steps.gate.outputs.run == 'true' && steps.meta.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.agent.md docs/agent/components/ || true
+          if git diff --cached --quiet; then
+            echo "No agent-context changes to commit"
+            exit 0
+          fi
+          git commit -m "[agent-context][skip ci] Update agent changelog/notes after PR #${{ github.event.pull_request.number }}"
+          # Retry push lightly in case of race with another merge
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            git pull --rebase origin main
+            sleep $((i * 2))
+          done
+          exit 1

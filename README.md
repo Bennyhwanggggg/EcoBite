@@ -6,4 +6,4 @@ Through a dynamic, evolving virtual world, players can explore how different foo
 
 The simulation brings ecological processes to life, visualising both the direct and indirect consequences of dietary decisions. As players change their eating habits, the surrounding ecosystem responds and evolves, demonstrating how individual choices can create cascading effects throughout the natural world.
 
-By combining immersive gameplay, ecological simulation, and interactive learning, BiteSphere aims to make complex environmental concepts more accessible, engaging, and intuitive.
+By combining immersive gameplay, ecological simulation, and interactive learning, EcoBite aims to make complex environmental concepts more accessible, engaging, and intuitive.
