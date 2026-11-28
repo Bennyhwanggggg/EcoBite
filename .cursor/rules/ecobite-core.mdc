@@ -5,9 +5,11 @@ alwaysApply: true
 
 # EcoBite core (always apply)
 
-- EcoBite is a **mobile-only** 3D diet→ecosystem simulation. Do not default to web app patterns.
+- EcoBite is a **mobile-only** 3D diet→ecosystem simulation. Do not default to web-marketing patterns.
+- MVP stack: **Three.js (mobile-wrapped)** with low-poly animated **glTF** on a **large sphere** — **not Unity**.
+- MVP persistence: **single autosave**; food/health values are **mock attributes**.
 - Read `AGENTS.md` for the root contract. Durable rules live in `principles/`; recipes in `workflows/`.
 - Do **not** rewrite or paste the product PRD into agent context or code comments.
-- Mark unresolved stack choices as **Assumption** until tech design locks them.
+- Mark unresolved shell details as **Assumption**; do not reopen Unity as default.
 - Prefer smallest changes; feature branch + PR; never push straight to `main`.
 - No secrets in the repo. Offline-tolerant client behavior is the default posture.

@@ -27,9 +27,11 @@ Cross-cutting rules for all EcoBite work (client, services, tooling).
 
 - Keep version/build numbers bumpable in one obvious place (once the project exists).
 - Feature flags for incomplete simulation content — avoid shipping half-wired world behaviors silently.
-- Changelog / release notes speak to players (what they can see in the world), not only engineers.
+- Changelog / release notes speak to players (what they can see on the sphere world), not only engineers.
 - Respect store policies: privacy nutrition labels / data safety forms must match actual collection.
-- Crash-free cold start and background/resume are release blockers for world-heavy builds.
+- Crash-free cold start and background/resume are release blockers for Three.js / WebGL-heavy builds.
+- MVP persistence is **single autosave**; do not advertise multi-cloud saves until they exist.
+- MVP food/health copy must not imply clinical or medical advice (mock attributes only).
 
 ## Agent & docs hygiene
 

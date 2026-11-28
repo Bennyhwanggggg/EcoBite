@@ -1,51 +1,57 @@
-# Frontend principles (mobile)
+# Frontend principles (mobile + Three.js)
 
-Durable decision rules for EcoBite’s client UI and 3D world. Stack is not fully locked — treat framework names below as **assumptions** until the tech design lands.
+Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stack direction is **locked**: Three.js (mobile-wrapped), not Unity. Exact mobile wrapper may still refine — mark shell details as **Assumption** until named.
 
 ## Product surface
 
 - **Mobile-only:** design for portrait-first phones; support tablets as enhancement. No hover-dependent affordances.
-- **One primary composition:** the world view is the hero. Diet controls are secondary controls that drive the world — not a dashboard of cards.
+- **One primary composition:** the **sphere world** is the hero. Diet controls are secondary controls that drive the world — not a dashboard of cards.
 - **Touch targets:** minimum ~44×44 pt interactive areas; avoid dense icon clusters over the 3D scene.
 - **Safe areas:** respect notch, home indicator, and dynamic island insets for all chrome and CTAs.
 
 ## UI / UX
 
 - Prefer **direct manipulation** (sliders, toggles, drag) for diet levers so cause→effect stays obvious.
-- Feedback must be **visible in the world** within a short, predictable delay; pair with concise non-blocking status text when needed.
-- Prefer progressive disclosure: advanced nutrition/ecology detail behind secondary screens, not the main play surface.
+- Feedback must be **visible on the sphere world** within a short, predictable delay; pair with concise non-blocking status text when needed.
+- Prefer progressive disclosure: advanced ecology detail behind secondary screens, not the main play surface.
 - Motion explains state change (ecosystem response); avoid decorative animation that costs battery or distracts from causality.
 - Copy stays plain-language; ecology terms appear with short in-context explanation, not walls of text.
+- **Mock food/health attributes** in MVP: show plausible placeholders that support the learning loop — do not build clinical nutrition tracking or calorie-coach UX.
 
-## 3D / world simulation presentation
+## 3D / Three.js world
 
-- Target **stable frame pacing** on mid-tier devices before visual fidelity. Degrade LODs, shadows, and particle density under thermal/GPU pressure.
-- Keep simulation **readable**: population/land-use changes should be distinguishable without opening a stats panel.
-- Separate **render loop** concerns from **simulation tick** concerns so UI jank does not stall ecology logic (and vice versa).
-- Asset budgets: prefer compressed textures, instancing, and shared materials; document heavy assets in PRs.
-- Never block the UI thread on long simulation steps — chunk work or move it off the main JS/UI thread when the stack allows.
+- **Renderer:** Three.js inside the mobile shell. Do not scaffold Unity projects or Unity-first asset pipelines for MVP.
+- **World shape:** low-poly animated **glTF** content arranged on a **large sphere** (planet-like play surface). Prefer shared materials, instancing, and modest texture budgets.
+- **Assets:** author/import animated glTF (`.gltf` / `.glb`); keep poly counts and animation clips appropriate for mid-tier mobile GPUs.
+- Target **stable frame pacing** (≥30 FPS floor on mid-tier) before visual fidelity. Degrade lights, shadows, pixel ratio, and draw distance under thermal/GPU pressure.
+- Keep simulation **readable** on the sphere: land-use / population / vegetation shifts should be distinguishable without opening a stats panel.
+- Separate **render loop** (`requestAnimationFrame` / Three.js) from **simulation tick** so UI jank does not stall ecology logic (and vice versa).
+- Camera: touch orbit/pan/zoom around the sphere; clamp extremes so players cannot lose the world or clip through it.
+- Never block the JS/UI thread on long simulation steps — chunk work or use workers when the shell allows.
+- Pause or throttle the renderer when the app backgrounds; dispose geometries/materials/textures on teardown paths that will not resume soon.
 
 ## Accessibility
 
 - Support Dynamic Type / system font scaling for non-world chrome.
 - Provide non-color cues (shape, motion, labels) for ecosystem health states.
 - Screen-reader labels for all diet controls and critical status; announce significant world-state changes without spamming.
-- Respect Reduce Motion: soften or skip non-essential camera/FX motion.
+- Respect Reduce Motion: soften or skip non-essential camera/FX motion (including sphere auto-spin if present).
 - Contrast for overlays on 3D: assume busy backgrounds; use scrims or solid control regions.
 
 ## Performance & device hygiene
 
 - Measure on a **mid-tier Android and a recent iPhone** before calling a feature done (manual checklist OK until automation exists).
-- Watch JS bridge traffic, re-renders, and texture memory; avoid per-frame React state thrash for simulation outputs.
-- Cache cold-start assets; avoid huge blocking loads before first interactive frame.
-- Battery: pause or throttle simulation when backgrounded; tear down GL/3D resources on blur when safe.
+- Watch WebGL context loss, texture memory, draw calls, and bridge traffic between native shell and the Three.js view.
+- Avoid per-frame React (or equivalent) state thrash for simulation outputs — push high-frequency values through refs/scene graph, not full UI re-renders.
+- Cache cold-start glTF packs; avoid huge blocking loads before first interactive frame. Prefer progressive load of non-critical sphere regions.
 - Logging: verbose world diagnostics behind a debug flag — never flood production logs.
 
-## Code organization (assumption: React Native–like)
+## Code organization
 
-- Colocate screen/feature modules; keep 3D/scene code behind a clear boundary from pure UI controls.
+- Keep Three.js scene/graph/loaders behind a clear boundary from pure UI controls (diet chrome, sheets, settings).
 - Prefer typed props/state at feature boundaries.
-- Snapshot or component tests for control chrome; keep 3D smoke tests lean (load scene, tick once) until a harness exists.
+- Colocate shell screens vs `scene/` / `world/` modules once the scaffold exists.
+- Component tests for control chrome; keep 3D smoke tests lean (load glTF, place on sphere, tick once) until a device harness exists.
 
 ## Out of scope for frontend principles
 

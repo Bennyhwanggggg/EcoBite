@@ -21,6 +21,10 @@ docs/agent/               # this index
 4. **Reusable recipe** → `workflows/<name>.md` + link from `workflows/README.md`.
 5. **Product requirements** → PRD/tech-design docs — **not** here.
 
+## MVP stack reminder
+
+Locked direction: **Three.js (mobile-wrapped)**, low-poly animated glTF on a large sphere, **single autosave**, **mock** food/health attributes. Not Unity. Details live in `AGENTS.md` and `principles/frontend.md`.
+
 ## Inspiration (patterns, not copies)
 
 - **AGENTS.md** open format / OpenAI skill routing — portable root + on-demand detail.

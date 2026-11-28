@@ -1,15 +1,16 @@
 ---
-description: Path-scoped frontend rules for EcoBite mobile UI and 3D world
+description: Path-scoped frontend rules for EcoBite mobile UI and Three.js world
 globs:
   - "app/**"
   - "src/**"
   - "mobile/**"
   - "client/**"
-  - "**/*.{tsx,jsx,swift,kt,java}"
+  - "**/*.{tsx,jsx,ts,js}"
   - "**/components/**"
   - "**/screens/**"
   - "**/scene/**"
   - "**/world/**"
+  - "**/*.{gltf,glb}"
 alwaysApply: false
 ---
 
@@ -18,7 +19,8 @@ alwaysApply: false
 Follow `principles/frontend.md`.
 
 - Touch-first, safe-area aware; no hover-only UX.
-- World view stays primary; diet controls drive visible ecosystem change.
-- Protect mid-tier device performance (frame pacing, LOD, background throttle).
+- Three.js sphere world stays primary; diet controls drive visible ecosystem change.
+- Low-poly animated glTF assets; protect mid-tier WebGL performance (frame pacing, draw calls, background throttle).
 - Accessibility: labels, Reduce Motion, non-color status cues.
-- Keep simulation tick work off the UI thread when the stack allows.
+- Keep simulation tick work off the render/UI thread when the shell allows.
+- Do not introduce Unity pipelines for MVP work.
