@@ -34,5 +34,6 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-11-28** — Implement food-web simulation engine (P0-7) (14 files) (PR #4). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-28** — Agent-context pipeline + in-repo PRD/index (docs/agent, CHANGELOG, workflow). Mobile notes established; app scaffold not yet present.
 <!-- agent-context:recent:end -->

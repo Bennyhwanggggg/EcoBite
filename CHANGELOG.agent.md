@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-28 — Implement food-web simulation engine (P0-7) (14 files) (PR #4)
+
+- **What:** Implement food-web simulation engine (P0-7) (14 files)
+- **Why:** Implements EcoBite **P0-7 food-web simulation** and **attribute providers** in `mobile/world/src/{sim,attributes}/` for render/UI workers.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-28 — Add agent-context auto-update pipeline and in-repo PRD (15 files) (PR #2)
 
 - **What:** Add agent-context auto-update pipeline and in-repo PRD (15 files)
