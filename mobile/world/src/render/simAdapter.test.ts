@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { createSession } from '../sim';
+import { createSession, populationCounts, tick } from '../sim';
 import { DEFAULT_LAND_COVER } from '../sim/landCover';
 import {
   createMockVisualSnapshot,
+  gameSessionToVisualSnapshot,
   landCoverToFractions,
   normalizeLandCover,
   sessionToVisualSnapshot,
@@ -56,5 +57,15 @@ describe('simAdapter', () => {
     const fromState = landCoverToFractions(session.state.landCover);
     expect(snap.landCover.forest).toBeCloseTo(fromState.forest, 5);
     expect(snap.landCover.lava).toBeCloseTo(fromState.lava, 5);
+  });
+
+  it('gameSessionToVisualSnapshot mirrors populationCounts stocks', () => {
+    let session = createSession(55);
+    while (session.simTime < 3) session = tick(session, 1 / 60);
+    const counts = populationCounts(session.state);
+    const snap = gameSessionToVisualSnapshot(session);
+    for (const row of snap.populations) {
+      expect(row.count).toBe(counts[row.speciesId as keyof typeof counts]);
+    }
   });
 });

@@ -1,7 +1,11 @@
 import type { AttributeVector } from './attributes/types';
 import { cacheSessionLocally } from './persistence/autosave';
 import { createWorld } from './render/createWorld';
-import { sessionToVisualSnapshot } from './render/simAdapter';
+import { gameSessionToVisualSnapshot } from './render/simAdapter';
+import {
+  buildWorldInsightsSnapshot,
+  type InsightCallout,
+} from './insights/snapshot';
 import {
   createSession,
   deserializeSession,
@@ -20,12 +24,6 @@ declare global {
   }
 }
 
-type InsightCallout = {
-  id: string;
-  at: number;
-  text: string;
-};
-
 function postToShell(payload: unknown): void {
   const serialized = JSON.stringify(payload);
   window.ReactNativeWebView?.postMessage(serialized);
@@ -40,7 +38,7 @@ function start(): void {
 
   const world = createWorld(root);
   let session: GameSession = createSession();
-  world.applySnapshot(sessionToVisualSnapshot(session));
+  world.applySnapshot(gameSessionToVisualSnapshot(session));
 
   let lastSave = 0;
   let lastInsights = 0;
@@ -51,7 +49,7 @@ function start(): void {
   const callouts: InsightCallout[] = [];
 
   const syncVisual = () => {
-    world.applySnapshot(sessionToVisualSnapshot(session));
+    world.applySnapshot(gameSessionToVisualSnapshot(session));
     lastVisualBucket = Math.floor(session.simTime * 10);
   };
 
@@ -132,24 +130,7 @@ function start(): void {
 
     postToShell({
       type: 'world:insights',
-      snapshot: {
-        simTime: session.simTime,
-        populations: session.state.populations.map((p) => ({
-          speciesId: p.speciesId,
-          count: p.count,
-        })),
-        landCover: { ...session.state.landCover },
-        timeSeries: session.samples.map((s) => ({
-          t: s.simTime,
-          populations: s.populations,
-          land: {
-            treeArea: s.landCover.treeArea,
-            waterArea: s.landCover.waterArea,
-            lavaArea: s.landCover.lavaArea,
-          },
-        })),
-        callouts: [...callouts],
-      },
+      snapshot: buildWorldInsightsSnapshot(session, callouts),
     });
   };
 
@@ -232,7 +213,7 @@ function start(): void {
     const visualBucket = Math.floor(session.simTime * 10);
     if (visualBucket !== lastVisualBucket) {
       lastVisualBucket = visualBucket;
-      world.applySnapshot(sessionToVisualSnapshot(session));
+      world.applySnapshot(gameSessionToVisualSnapshot(session));
     }
 
     const counts = populationCounts(session.state);

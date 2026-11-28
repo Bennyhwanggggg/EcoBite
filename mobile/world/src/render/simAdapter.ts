@@ -4,7 +4,8 @@
  * visual fractions. Mock helper remains for isolated render QA only.
  */
 
-import { ANIMAL_SPECIES } from '../sim/species';
+import { populationCounts } from '../sim/engine';
+import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
 import { DEFAULT_LAND_COVER } from '../sim/landCover';
 import type { GameSession, LandCover } from '../sim/types';
 
@@ -130,9 +131,18 @@ export function sessionToVisualSnapshot(session: {
   };
 }
 
-/** Convenience: typed GameSession → visual snapshot. */
+/** Convenience: typed GameSession → visual snapshot via populationCounts. */
 export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSnapshot {
-  return sessionToVisualSnapshot(session);
+  const counts = populationCounts(session.state);
+  return {
+    simTime: session.simTime,
+    worldSeed: session.worldSeed,
+    populations: ALL_SPECIES.map((speciesId) => ({
+      speciesId,
+      count: counts[speciesId] ?? 0,
+    })),
+    landCover: landCoverToFractions(session.state.landCover),
+  };
 }
 
 /** Deterministic mock for isolated render QA (not used once sim is wired). */
