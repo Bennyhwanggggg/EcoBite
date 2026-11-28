@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files) (PR #13)
+
+- **What:** Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files)
+- **Why:** Add EcoBite's canonical multi-axis botanical simulation across all 11 groups (`FLORA_SPECIES_IDS` / `FLORA_SPECIES_SPECS` in `mobile/world/src/sim/floraProfiles.ts` & `mobile/world/src/sim/flora.ts`), matching the 3D botanical catalog 1:1 w
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (10). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files) (PR #12)
 
 - **What:** Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files)
