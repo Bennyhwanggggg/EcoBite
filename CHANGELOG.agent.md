@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Upgrade simulation to Ecosystem-2 spatial agent model (14 files) (PR #10)
+
+- **What:** Upgrade simulation to Ecosystem-2 spatial agent model (14 files)
+- **Why:** Upgrades EcoBite's client-local simulation in `mobile/world/src/sim/` from aggregate stock math to a deterministic, individual spatial-agent ecosystem inspired by Seb Lague's `Ecosystem-2`:
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Fix Insights animal counts showing 0 while meshes remain (9 files) (PR #9)
 
 - **What:** Fix Insights animal counts showing 0 while meshes remain (9 files)
