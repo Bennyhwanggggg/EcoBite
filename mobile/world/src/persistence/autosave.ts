@@ -1,10 +1,11 @@
+import { deserializeSession, serializeSessionToJson } from '../sim';
 import type { GameSession } from '../sim/types';
 
 const KEY = 'ecobite:world-autosave-cache';
 
 export function cacheSessionLocally(session: GameSession): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(session));
+    localStorage.setItem(KEY, serializeSessionToJson(session));
   } catch {
     // Private mode / quota — RN shell still receives postMessage saves.
   }
@@ -13,7 +14,8 @@ export function cacheSessionLocally(session: GameSession): void {
 export function readLocalCache(): GameSession | null {
   try {
     const raw = localStorage.getItem(KEY);
-    return raw ? (JSON.parse(raw) as GameSession) : null;
+    if (!raw) return null;
+    return deserializeSession(raw);
   } catch {
     return null;
   }
