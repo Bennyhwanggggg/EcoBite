@@ -8,31 +8,67 @@ const htmlPath = join(worldDir, 'index.html');
 
 let html = readFileSync(htmlPath, 'utf8');
 
-// Inline built JS/CSS so WebView can load via source={{ html }} without file:// quirks.
+/**
+ * Inline built JS/CSS so WebView can load via source={{ html }} without file:// quirks.
+ *
+ * Important: never pass the JS/CSS body as a String.replace replacement *string* —
+ * minified bundles contain `$&` (and can contain `$`` / `$'`), which String.replace
+ * treats as special insertion tokens and corrupts the HTML (raw JS leaks into the DOM).
+ * Always use a replacer function. Also escape `</script` / `</style` so the HTML
+ * parser cannot close the tag early.
+ *
+ * Classic (non-module) scripts run immediately when parsed. Vite leaves the script in
+ * `<head>`, which runs before `#app` exists. Move the inlined classic script to the end
+ * of `<body>` so `document.getElementById('app')` succeeds. (ES modules are deferred,
+ * but WKWebView `source={{html}}` is more reliable with classic scripts.)
+ */
+function escapeInlineScript(js) {
+  return js.replace(/<\/(script)/gi, '<\\/$1');
+}
+
+function escapeInlineStyle(css) {
+  return css.replace(/<\/(style)/gi, '<\\/$1');
+}
+
+function escapeFileForRegExp(file) {
+  return file.replace(/\./g, '\\.');
+}
+
 const assetsDir = join(worldDir, 'assets');
 const assetFiles = readdirSync(assetsDir);
+const pendingBodyScripts = [];
 
 for (const file of assetFiles) {
   const full = join(assetsDir, file);
   if (file.endsWith('.js')) {
-    const js = readFileSync(full, 'utf8');
-    html = html.replace(
-      new RegExp(`<script type="module" crossorigin src="\\./assets/${file}"></script>`),
-      `<script type="module">\n${js}\n</script>`,
-    );
-    // Vite may emit classic script tags depending on config.
-    html = html.replace(
-      new RegExp(`<script[^>]*src="\\./assets/${file}"[^>]*></script>`),
-      `<script>\n${js}\n</script>`,
-    );
+    const js = escapeInlineScript(readFileSync(full, 'utf8'));
+    const fileRe = escapeFileForRegExp(file);
+    const scriptTag = new RegExp(`<script[^>]*src="\\./assets/${fileRe}"[^>]*><\\/script>`);
+    if (!scriptTag.test(html)) {
+      throw new Error(`embed-world: no script tag found for ./assets/${file}`);
+    }
+    // Strip the external tag from wherever Vite put it (usually <head>).
+    html = html.replace(scriptTag, () => '');
+    pendingBodyScripts.push(`<script>\n${js}\n</script>`);
   }
   if (file.endsWith('.css')) {
-    const css = readFileSync(full, 'utf8');
-    html = html.replace(
-      new RegExp(`<link rel="stylesheet"[^>]*href="\\./assets/${file}"[^>]*>`),
-      `<style>\n${css}\n</style>`,
+    const css = escapeInlineStyle(readFileSync(full, 'utf8'));
+    const linkTag = new RegExp(
+      `<link rel="stylesheet"[^>]*href="\\./assets/${escapeFileForRegExp(file)}"[^>]*>`,
     );
+    html = html.replace(linkTag, () => `<style>\n${css}\n</style>`);
   }
+}
+
+if (pendingBodyScripts.length > 0) {
+  if (!html.includes('</body>')) {
+    throw new Error('embed-world: missing </body> to place inlined scripts');
+  }
+  html = html.replace('</body>', () => `${pendingBodyScripts.join('\n')}\n</body>`);
+}
+
+if (html.includes('src="./assets/') || html.includes("src='./assets/")) {
+  throw new Error('embed-world: residual external script src after inlining');
 }
 
 const outTs = join(root, 'src', 'bridge', 'generatedWorldHtml.ts');
