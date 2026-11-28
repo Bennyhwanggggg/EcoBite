@@ -1,11 +1,24 @@
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
 
-import { formatAttributeLabel, RandomAttributeProvider } from '../../attributes/random';
+import {
+  formatAttributeLabel,
+  RandomAttributeProvider,
+} from '../../attributes/random';
 import type { AttributeVector } from '../../attributes/types';
-import { colors, fonts, spacing } from '../../theme/tokens';
+import { colors, fonts, radii, touch } from '../../theme/tokens';
+import {
+  ArrowRightIcon,
+  HeartLeafIcon,
+  LockLinkIcon,
+  SproutCrestIcon,
+  WaterDropIcon,
+} from '../Icons';
 import { PrimaryButton } from '../PrimaryButton';
 import { BottomSheet } from './BottomSheet';
+
+type CategoryId = 'movement' | 'heart' | 'recovery';
 
 type Props = {
   visible: boolean;
@@ -13,126 +26,463 @@ type Props = {
   onApply: (attrs: AttributeVector) => void;
 };
 
-export function HealthSheet({ visible, onClose, onApply }: Props) {
-  const [attrs, setAttrs] = useState<AttributeVector | null>(null);
+const WORKOUT_TYPES: Record<CategoryId, string[]> = {
+  movement: ['Brisk Forest Walk', 'Trail Hike', 'Morning Mobility'],
+  heart: ['Tempo Cycling', 'Ridge Trail Run', 'Coastal Swim'],
+  recovery: ['Restorative Yoga', 'Breath & Stretch', 'Easy Stroll'],
+};
 
-  const generate = () => {
-    setAttrs(new RandomAttributeProvider('health', Date.now()).reroll());
+const ATTRIBUTE_ORDER: (keyof AttributeVector)[] = [
+  'energy',
+  'recovery',
+  'waterDemand',
+  'landIntensity',
+  'trophicPressure',
+  'pollution',
+];
+
+function ActivityRing({ score }: { score: number }) {
+  const radius = 34;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(0.08, Math.min(1, score / 100));
+  const strokeDashoffset = circumference * (1 - clamped);
+
+  return (
+    <View style={styles.ringWrap}>
+      <Svg width={84} height={84} viewBox="0 0 84 84">
+        <Circle
+          cx={42}
+          cy={42}
+          r={radius}
+          stroke="rgba(58, 139, 184, 0.18)"
+          strokeWidth={8}
+          fill="none"
+        />
+        <Circle
+          cx={42}
+          cy={42}
+          r={radius}
+          stroke={colors.water}
+          strokeWidth={8}
+          strokeDasharray={`${circumference} ${circumference}`}
+          strokeDashoffset={strokeDashoffset}
+          strokeLinecap="round"
+          fill="none"
+          rotation="-90"
+          origin="42, 42"
+        />
+      </Svg>
+      <View pointerEvents="none" style={styles.ringCenter}>
+        <Text style={styles.ringValue}>{score}%</Text>
+        <Text style={styles.ringSub}>Vitality</Text>
+      </View>
+    </View>
+  );
+}
+
+export function HealthSheet({ visible, onClose, onApply }: Props) {
+  const [category, setCategory] = useState<CategoryId>('movement');
+  const [rollCount, setRollCount] = useState(1);
+  const [attrs, setAttrs] = useState<AttributeVector>(() =>
+    new RandomAttributeProvider('health', 0x11e1_7001).reroll(),
+  );
+
+  const reroll = (nextCat: CategoryId = category) => {
+    const nextRoll = rollCount + 1;
+    setCategory(nextCat);
+    setRollCount(nextRoll);
+    setAttrs(
+      new RandomAttributeProvider('health', 0x11e1_7001 + nextRoll * 97).reroll(),
+    );
   };
+
+  const activeMinutes = Math.round(22 + attrs.energy * 46);
+  const kcalDelta = Math.round(130 + attrs.energy * 240);
+  const recoveryScore = Math.round(52 + attrs.recovery * 45);
+  const activityList = WORKOUT_TYPES[category];
+  const activityName =
+    activityList[Math.round(attrs.energy * 10 + rollCount) % activityList.length]!;
 
   return (
     <BottomSheet
       visible={visible}
-      title="Health & exercise"
-      subtitle="Exercise influence on the biosphere — simulated until Health connects."
+      title="Exercise influence"
+      subtitle="Activity that shapes your day — simulated until native Health connects."
+      accentColor={colors.water}
       onClose={onClose}
-      disclaimer="Values are simulated until Apple Health / Health Connect ships. Not medical advice."
+      disclaimer="Coming later: Apple Health & Health Connect sync. Values are simulated in MVP; small moves, real impact — not medical advice."
       footer={
-        attrs ? (
-          <PrimaryButton
-            label="Apply to world"
-            onPress={() => {
-              onApply(attrs);
-              onClose();
-            }}
-          />
-        ) : null
+        <PrimaryButton
+          label="Apply to Today"
+          variant="water"
+          trailingIcon={<ArrowRightIcon size={17} color={colors.mist} />}
+          onPress={() => {
+            onApply(attrs);
+            onClose();
+          }}
+        />
       }
     >
-      <View style={styles.glyphs}>
-        <View style={styles.glyphCard}>
-          <View style={[styles.glyphMark, { backgroundColor: colors.water }]} />
-          <Text style={styles.glyphLabel}>Activity</Text>
-        </View>
-        <View style={styles.glyphCard}>
-          <View style={[styles.glyphMark, { backgroundColor: colors.leaf }]} />
-          <Text style={styles.glyphLabel}>Recovery</Text>
+      {/* Connected Movement · Heart · Recovery category nodes */}
+      <View style={styles.nodesCard}>
+        <View pointerEvents="none" style={styles.dottedConnector} />
+        {(
+          [
+            { id: 'movement', label: 'Movement' },
+            { id: 'heart', label: 'Heart' },
+            { id: 'recovery', label: 'Recovery' },
+          ] as const
+        ).map((node) => {
+          const active = category === node.id;
+          return (
+            <Pressable
+              key={node.id}
+              onPress={() => reroll(node.id)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`${node.label} activity profile`}
+              style={styles.nodeItem}
+            >
+              <View
+                style={[
+                  styles.nodeCircle,
+                  active && styles.nodeCircleActive,
+                ]}
+              >
+                {node.id === 'movement' ? (
+                  <WaterDropIcon
+                    size={18}
+                    color={active ? colors.mist : colors.water}
+                  />
+                ) : node.id === 'heart' ? (
+                  <HeartLeafIcon
+                    size={18}
+                    color={active ? colors.mist : colors.water}
+                  />
+                ) : (
+                  <SproutCrestIcon
+                    size={18}
+                    color={active ? colors.mist : colors.leaf}
+                  />
+                )}
+              </View>
+              <Text
+                style={[
+                  styles.nodeLabel,
+                  active && styles.nodeLabelActive,
+                ]}
+              >
+                {node.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Activity Ring + Workout Metrics Card */}
+      <View style={styles.workoutHeroCard}>
+        <ActivityRing score={recoveryScore} />
+
+        <View style={styles.workoutMetricsCol}>
+          <View style={styles.workoutPill}>
+            <Text style={styles.workoutPillText}>SIMULATED WORKOUT</Text>
+          </View>
+          <Text style={styles.workoutTitle}>{activityName}</Text>
+          <View style={styles.metricRowInline}>
+            <Text style={styles.metricInlineVal}>{activeMinutes} min</Text>
+            <Text style={styles.metricInlineDot}>·</Text>
+            <Text style={styles.metricInlineVal}>+{kcalDelta} kcal</Text>
+          </View>
+          <Text style={styles.workoutHint}>
+            Boosts world recovery & ecosystem resilience
+          </Text>
         </View>
       </View>
 
-      <PrimaryButton
-        label="Generate exercise attributes"
-        onPress={generate}
-        accessibilityHint="Creates random exercise-derived attributes via RandomAttributeProvider"
-      />
+      {/* Exercise-derived metric grid */}
+      <View style={styles.metricsGrid}>
+        <View style={styles.metricTile}>
+          <Text style={styles.tileKey}>Active Minutes</Text>
+          <Text style={styles.tileVal}>{activeMinutes} min</Text>
+        </View>
+        <View style={styles.metricTile}>
+          <Text style={styles.tileKey}>Energy Influence</Text>
+          <Text style={styles.tileVal}>+{kcalDelta} kcal</Text>
+        </View>
+        <View style={styles.metricTile}>
+          <Text style={styles.tileKey}>Recovery Score</Text>
+          <Text style={styles.tileVal}>{recoveryScore}%</Text>
+        </View>
+        <View style={styles.metricTile}>
+          <Text style={styles.tileKey}>Activity Type</Text>
+          <Text style={styles.tileVal} numberOfLines={1}>
+            {activityName.split(' ').slice(-1)[0]}
+          </Text>
+        </View>
+      </View>
 
+      {/* Attribute Impact Bars */}
+      <View style={styles.barsCard}>
+        <View style={styles.barsHeader}>
+          <Text style={styles.sectionCaps}>EXERCISE-DERIVED ATTRIBUTES</Text>
+          <Pressable
+            onPress={() => reroll(category)}
+            accessibilityRole="button"
+            accessibilityLabel="Generate new exercise attributes"
+            style={({ pressed }) => [
+              styles.rerollPill,
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            <Text style={styles.rerollText}>Generate New</Text>
+          </Pressable>
+        </View>
+
+        {ATTRIBUTE_ORDER.map((key) => {
+          const val = attrs[key];
+          const pct = Math.round(val * 100);
+          const highlight = key === 'energy' || key === 'recovery';
+          const barColor = highlight ? colors.water : colors.leaf;
+          return (
+            <View key={key} style={styles.attrRow}>
+              <View style={styles.attrTop}>
+                <Text style={styles.attrLabel}>{formatAttributeLabel(key)}</Text>
+                <Text style={[styles.attrVal, { color: barColor }]}>
+                  {val.toFixed(2)}
+                </Text>
+              </View>
+              <View style={styles.attrTrack}>
+                <View
+                  style={[
+                    styles.attrFill,
+                    { width: `${pct}%`, backgroundColor: barColor },
+                  ]}
+                />
+              </View>
+            </View>
+          );
+        })}
+      </View>
+
+      {/* Locked native Health integration CTA */}
       <PrimaryButton
-        label="Connect Health — Coming later"
-        variant="secondary"
+        label="Connect Health App — Coming Later"
+        variant="locked"
         disabled
+        leadingIcon={<LockLinkIcon size={16} color={colors.ash} />}
         onPress={() => undefined}
       />
-
-      {attrs ? (
-        <View style={styles.result}>
-          <Text style={styles.section}>Simulated readout</Text>
-          {(Object.keys(attrs) as (keyof AttributeVector)[]).map((key) => (
-            <View key={key} style={styles.attrRow}>
-              <Text style={styles.attrLabel}>{formatAttributeLabel(key)}</Text>
-              <Text style={styles.attrValue}>{attrs[key].toFixed(2)}</Text>
-            </View>
-          ))}
-        </View>
-      ) : (
-        <Text style={styles.idle}>
-          Generate a mock activity vector to nudge energy and recovery in the world.
-        </Text>
-      )}
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  glyphs: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  glyphCard: {
+  nodesCard: {
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-around',
+    backgroundColor: colors.card,
+    borderRadius: radii.lg,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 139, 184, 0.2)',
   },
-  glyphMark: {
-    width: 14,
-    height: 14,
-    borderRadius: 4,
+  dottedConnector: {
+    position: 'absolute',
+    top: 34,
+    left: '22%',
+    right: '22%',
+    height: 1,
+    borderStyle: 'dashed',
+    borderWidth: 1,
+    borderColor: 'rgba(58, 139, 184, 0.35)',
   },
-  glyphLabel: {
+  nodeItem: {
+    alignItems: 'center',
+    gap: 6,
+    minWidth: 72,
+  },
+  nodeCircle: {
+    width: touch.min,
+    height: touch.min,
+    borderRadius: touch.min / 2,
+    backgroundColor: colors.waterSoft,
+    borderWidth: 1.5,
+    borderColor: 'rgba(58, 139, 184, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nodeCircleActive: {
+    backgroundColor: colors.water,
+    borderColor: colors.water,
+  },
+  nodeLabel: {
     fontFamily: fonts.bodyMedium,
-    fontSize: 14,
+    fontSize: 12,
+    color: colors.ash,
+  },
+  nodeLabelActive: {
+    fontFamily: fonts.bodyBold,
     color: colors.deep,
   },
-  result: {
-    gap: 4,
-    marginTop: spacing.sm,
-  },
-  section: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 14,
-    color: colors.ink,
-    marginBottom: 4,
-  },
-  attrRow: {
+  workoutHeroCard: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 4,
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: colors.card,
+    borderRadius: radii.lg,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 139, 184, 0.22)',
   },
-  attrLabel: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: colors.ink,
+  ringWrap: {
+    width: 84,
+    height: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  attrValue: {
+  ringCenter: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringValue: {
     fontFamily: fonts.bodyBold,
-    fontSize: 14,
-    color: colors.moss,
+    fontSize: 16,
+    color: colors.deep,
     fontVariant: ['tabular-nums'],
   },
-  idle: {
+  ringSub: {
     fontFamily: fonts.body,
-    fontSize: 13,
+    fontSize: 10,
     color: colors.ash,
-    lineHeight: 18,
+  },
+  workoutMetricsCol: {
+    flex: 1,
+    gap: 3,
+  },
+  workoutPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: colors.waterSoft,
+  },
+  workoutPillText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 10,
+    letterSpacing: 0.8,
+    color: colors.waterDark,
+  },
+  workoutTitle: {
+    fontFamily: fonts.displaySoft,
+    fontSize: 18,
+    color: colors.ink,
+  },
+  metricRowInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  metricInlineVal: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 13.5,
+    color: colors.waterDark,
+    fontVariant: ['tabular-nums'],
+  },
+  metricInlineDot: {
+    color: colors.ash,
+  },
+  workoutHint: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.ash,
+  },
+  metricsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  metricTile: {
+    width: '47%',
+    flexGrow: 1,
+    backgroundColor: colors.card,
+    borderRadius: radii.md,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 139, 184, 0.16)',
+    gap: 2,
+  },
+  tileKey: {
+    fontFamily: fonts.body,
+    fontSize: 11.5,
+    color: colors.ash,
+  },
+  tileVal: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15.5,
+    color: colors.deep,
+    fontVariant: ['tabular-nums'],
+  },
+  barsCard: {
+    backgroundColor: colors.card,
+    borderRadius: radii.lg,
+    padding: 13,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 139, 184, 0.18)',
+    gap: 10,
+  },
+  barsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sectionCaps: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    letterSpacing: 1,
+    color: colors.ash,
+  },
+  rerollPill: {
+    minHeight: 32,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.waterSoft,
+    justifyContent: 'center',
+  },
+  rerollText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 12,
+    color: colors.waterDark,
+  },
+  attrRow: {
+    gap: 4,
+  },
+  attrTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  attrLabel: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+    color: colors.ink,
+  },
+  attrVal: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  attrTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(58, 139, 184, 0.12)',
+    overflow: 'hidden',
+  },
+  attrFill: {
+    height: '100%',
+    borderRadius: 4,
   },
 });

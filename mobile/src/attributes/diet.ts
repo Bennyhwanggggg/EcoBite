@@ -1,4 +1,5 @@
-import type { AttributeVector, DietShares } from './types';
+import type { AttributeVector, DietPresetId, DietShares } from './types';
+import { DIET_PRESETS, DIET_PRESET_ORDER } from './types';
 
 /**
  * Shell mirror of world `normalizeDietShares` / `dietToAttributes`
@@ -31,6 +32,45 @@ export function normalizeDiet(shares: DietShares): DietShares {
   return cleaned;
 }
 
+/**
+ * Adjust a single food group's share to `targetShare` in [0.02, 0.92] while
+ * proportionally rebalancing the remaining groups so shares always sum to 1.
+ */
+export function setFoodGroupShare(
+  current: DietShares,
+  targetKey: keyof DietShares,
+  targetShare: number,
+): DietShares {
+  const normalized = normalizeDiet(current);
+  const clampedTarget = Math.min(0.92, Math.max(0.02, targetShare));
+  const remainingBudget = 1 - clampedTarget;
+  const others = DIET_KEYS.filter((k) => k !== targetKey);
+  const otherSum = others.reduce((acc, k) => acc + normalized[k], 0);
+
+  const next: DietShares = { ...normalized, [targetKey]: clampedTarget };
+  if (otherSum <= 0.0001) {
+    const evenOther = remainingBudget / others.length;
+    for (const k of others) next[k] = evenOther;
+  } else {
+    for (const k of others) {
+      next[k] = Math.max(0.01, (normalized[k] / otherSum) * remainingBudget);
+    }
+  }
+  return normalizeDiet(next);
+}
+
+export function findMatchingPreset(shares: DietShares): DietPresetId | null {
+  const norm = normalizeDiet(shares);
+  for (const id of DIET_PRESET_ORDER) {
+    const preset = normalizeDiet(DIET_PRESETS[id].shares);
+    const maxDiff = Math.max(
+      ...DIET_KEYS.map((k) => Math.abs(norm[k] - preset[k])),
+    );
+    if (maxDiff <= 0.025) return id;
+  }
+  return null;
+}
+
 export function dietToAttributes(shares: DietShares): AttributeVector {
   const d = normalizeDiet(shares);
   const animalShare = d.meat + d.dairy + d.seafood;
@@ -45,6 +85,55 @@ export function dietToAttributes(shares: DietShares): AttributeVector {
     recovery: clamp01(0.15 + d.plants * 0.65 + d.seafood * 0.1 - d.processed * 0.2),
     energy: clamp01(0.35 + d.plants * 0.25 + animalShare * 0.15),
   };
+}
+
+export type ImpactBadgeSummary = {
+  id: 'land' | 'water' | 'biodiversity' | 'lava';
+  label: string;
+  level: 'Low' | 'Moderate' | 'High';
+  scorePct: number;
+  favorable: boolean;
+};
+
+/** Immediate ecological impact preview badges for the Diet Sheet. */
+export function buildDietImpactPreview(shares: DietShares): ImpactBadgeSummary[] {
+  const attrs = dietToAttributes(shares);
+  const biodiversity = clamp01(
+    attrs.recovery * 0.72 + (1 - attrs.trophicPressure) * 0.28,
+  );
+  const level3 = (v: number): 'Low' | 'Moderate' | 'High' =>
+    v < 0.34 ? 'Low' : v < 0.58 ? 'Moderate' : 'High';
+
+  return [
+    {
+      id: 'land',
+      label: 'Land Use',
+      level: level3(attrs.landIntensity),
+      scorePct: Math.round(attrs.landIntensity * 100),
+      favorable: attrs.landIntensity < 0.42,
+    },
+    {
+      id: 'water',
+      label: 'Water Draw',
+      level: level3(attrs.waterDemand),
+      scorePct: Math.round(attrs.waterDemand * 100),
+      favorable: attrs.waterDemand < 0.42,
+    },
+    {
+      id: 'biodiversity',
+      label: 'Biodiversity',
+      level: biodiversity >= 0.58 ? 'High' : biodiversity >= 0.38 ? 'Moderate' : 'Low',
+      scorePct: Math.round(biodiversity * 100),
+      favorable: biodiversity >= 0.48,
+    },
+    {
+      id: 'lava',
+      label: 'Carbon / Lava',
+      level: level3(attrs.pollution),
+      scorePct: Math.round(attrs.pollution * 100),
+      favorable: attrs.pollution < 0.32,
+    },
+  ];
 }
 
 /** Thin DietAttributeProvider stand-in for the RN shell. */

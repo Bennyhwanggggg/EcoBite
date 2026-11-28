@@ -22,6 +22,11 @@ export type LandCover = {
   dirtArea: number;
   lavaArea: number;
   flowerArea: number;
+  /** Optional extended terrain channels when spatial/mountain terrain is active. */
+  meadowArea?: number;
+  grassArea?: number;
+  mountainArea?: number;
+  rockArea?: number;
 };
 
 export type SimSample = {
@@ -30,10 +35,23 @@ export type SimSample = {
   landCover: LandCover;
 };
 
+export type TimeSeriesLandSample = {
+  treeArea: number;
+  waterArea: number;
+  lavaArea: number;
+  forestArea?: number;
+  dirtArea?: number;
+  flowerArea?: number;
+  meadowArea?: number;
+  grassArea?: number;
+  mountainArea?: number;
+  rockArea?: number;
+};
+
 export type TimeSeriesSample = {
   t: number;
   populations: Record<string, number>;
-  land: Pick<LandCover, 'treeArea' | 'waterArea' | 'lavaArea'>;
+  land: TimeSeriesLandSample;
 };
 
 export type InsightCallout = {
@@ -50,27 +68,42 @@ export type InsightsSnapshot = {
   callouts: InsightCallout[];
 };
 
+export type GameSessionState = {
+  populations: PopulationStock[];
+  landCover: LandCover;
+  entities?: unknown[];
+  terrain?: unknown;
+  nextEntitySeq?: number;
+  rngState?: number;
+  migrationTimers?: Record<string, number>;
+};
+
 /** Matches world `serializeSession` / `SerializedGameSession`. */
 export type GameSessionSnapshot = {
   worldSeed: number;
   simTime: number;
   attributes: AttributeVector;
-  state: {
-    populations: PopulationStock[];
-    landCover: LandCover;
-  };
+  state: GameSessionState;
   samples?: SimSample[];
   version: 1;
 };
 
+export type WorldMode = 'preview' | 'play';
+
+export type BiomeFocusId = 'forest' | 'lake' | 'mountains' | 'volcano';
+
+export type CameraAction = 'reset' | 'zoomIn' | 'zoomOut' | 'focusBiome';
+
 export type ShellToWorldMessage =
   | { type: 'shell:ready' }
+  | { type: 'shell:mode'; mode: WorldMode }
   | { type: 'shell:load'; session: GameSessionSnapshot | null }
   | { type: 'shell:pause' }
   | { type: 'shell:resume' }
   | { type: 'shell:setAttributes'; attributes: AttributeVector }
   | { type: 'shell:requestAutosave' }
   | { type: 'shell:reduceMotion'; reduceMotion: boolean }
+  | { type: 'shell:camera'; action: CameraAction; biome?: BiomeFocusId }
   | { type: 'shell:reset' };
 
 export type WorldToShellMessage =
