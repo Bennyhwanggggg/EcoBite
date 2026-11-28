@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files) (PR #11)
+
+- **What:** Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files)
+- **Why:** Redesigns and polishes EcoBite's Expo React Native UI (`mobile/src/**`) to match the Visual Design Pack across all screens and bottom sheets, adds a persistent live multi-animal Homescreen diorama preview, ensures WebView single-finger drag
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (24). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Upgrade simulation to Ecosystem-2 spatial agent model (14 files) (PR #10)
 
 - **What:** Upgrade simulation to Ecosystem-2 spatial agent model (14 files)
