@@ -18,14 +18,17 @@ Rationale: mid-tier phones can hit the ≥30 FPS bar with a budgeted scene (sphe
 
 ```text
 mobile/
-  src/app/           Expo Router screens
+  src/app/           Expo Router screens (title → tour → play)
   src/bridge/        RN ↔ WebView messages + WorldWebView
-  src/ui/            Native chrome stubs (sheets later)
-  src/persistence/   Single-slot AsyncStorage autosave
+  src/ui/            Title, FAB chrome, diet/food/health/insights/settings sheets
+  src/attributes/    Diet + RandomAttributeProvider (mock food/health)
+  src/insights/      Callouts + land-cover helpers
+  src/persistence/   Single-slot AsyncStorage autosave (interval + background)
+  src/state/         Game controller (bridge + sheets + save)
   world/             Three.js + Vite world bundle
     src/render/      Sphere, patch camera, biome, animals, sim adapter
-    src/sim/         Ecosystem tick stub (owned by sim workers)
-    src/attributes/  AttributeVector helpers
+    src/sim/         Food-web engine + serializeSession (public API)
+    src/attributes/  DietAttributeProvider + RandomAttributeProvider
     src/ui/          In-WebView HUD stub
     src/persistence/ localStorage cache (mirrors RN autosave)
 ```
