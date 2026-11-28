@@ -46,6 +46,8 @@ function start(): void {
   let lastInsights = 0;
   let lastVisualBucket = -1;
   let prevAttrs: AttributeVector | null = null;
+  /** When true, sim tick + interval autosave/insights stop (PRD: pause when backgrounded). */
+  let simPaused = false;
   const callouts: InsightCallout[] = [];
 
   const syncVisual = () => {
@@ -62,32 +64,69 @@ function start(): void {
     });
   };
 
+  const maybePushCallout = (id: string, text: string) => {
+    const last = callouts[callouts.length - 1];
+    const cooled = !last || session.simTime - last.at >= 12;
+    if (!cooled) return;
+    callouts.push({ id, at: session.simTime, text });
+    if (callouts.length > 20) callouts.shift();
+  };
+
   const emitInsights = () => {
-    if (prevAttrs) {
-      const pollutionDelta = session.attributes.pollution - prevAttrs.pollution;
-      const landDelta = session.attributes.landIntensity - prevAttrs.landIntensity;
-      const last = callouts[callouts.length - 1];
-      const cooled = !last || session.simTime - last.at >= 12;
-      if (cooled && Math.abs(pollutionDelta) >= 0.12) {
-        callouts.push({
-          id: `pollution-${Math.floor(session.simTime * 10)}`,
-          at: session.simTime,
-          text:
-            pollutionDelta > 0
-              ? 'Pollution rose — flowers fade and lava scars can expand.'
-              : 'Pollution dropped — clearer water and denser blooms follow.',
-        });
-      } else if (cooled && Math.abs(landDelta) >= 0.12) {
-        callouts.push({
-          id: `land-${Math.floor(session.simTime * 10)}`,
-          at: session.simTime,
-          text:
-            landDelta > 0
-              ? 'Pasture and cropland demand rose — forest cover is likely to shrink.'
-              : 'Land pressure eased — forests and meadows can reclaim ground.',
-        });
+    const baseline = prevAttrs;
+    if (baseline) {
+      const deltas: { key: keyof AttributeVector; delta: number }[] = (
+        Object.keys(session.attributes) as (keyof AttributeVector)[]
+      ).map((key) => ({
+        key,
+        delta: session.attributes[key] - baseline[key],
+      }));
+      deltas.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+      const top = deltas[0];
+
+      if (top && Math.abs(top.delta) >= 0.12) {
+        const up = top.delta > 0;
+        const textByKey: Record<keyof AttributeVector, string> = {
+          landIntensity: up
+            ? 'Pasture and cropland demand rose — forest cover is likely to shrink.'
+            : 'Land pressure eased — forests and meadows can reclaim ground.',
+          waterDemand: up
+            ? 'Water demand climbed — lakes may shrink under stress.'
+            : 'Water demand fell — shorelines and fish habitat can recover.',
+          trophicPressure: up
+            ? 'Hunting and livestock pressure increased — predator–prey balance is shifting.'
+            : 'Trophic pressure eased — food-web links can restabilize.',
+          pollution: up
+            ? 'Pollution rose — flowers fade and lava scars can expand.'
+            : 'Pollution dropped — clearer water and denser blooms follow.',
+          recovery: up
+            ? 'Recovery bias rose — plants and canopy are primed to rebound.'
+            : 'Recovery slowed — the biosphere needs more plant-forward choices.',
+          energy: up
+            ? 'Activity energy rose — wellness framing nudges recovery upward.'
+            : 'Energy dipped — the world responds more slowly for now.',
+        };
+        maybePushCallout(
+          `${top.key}-${Math.floor(session.simTime * 10)}`,
+          textByKey[top.key],
+        );
+      } else if (session.state.landCover.lavaArea > 0.28) {
+        maybePushCallout(
+          `lava-${Math.floor(session.simTime)}`,
+          'Lava scars are spreading — pollution and extractive pressure are stressing habitat.',
+        );
+      } else {
+        const rabbits =
+          session.state.populations.find((p) => p.speciesId === 'rabbit')?.count ?? 0;
+        const wolves =
+          session.state.populations.find((p) => p.speciesId === 'wolf')?.count ?? 0;
+        if (rabbits > 30 && wolves < 8) {
+          maybePushCallout(
+            `prey-${Math.floor(session.simTime)}`,
+            'Herbivores are booming while predators stay low — plants may thin next.',
+          );
+        }
       }
-      if (callouts.length > 20) callouts.shift();
     }
     prevAttrs = { ...session.attributes };
 
@@ -170,14 +209,23 @@ function start(): void {
       world.setReduceMotion(value);
     }
 
-    if (message.type === 'shell:pause') world.setPaused(true);
-    if (message.type === 'shell:resume') world.setPaused(false);
+    if (message.type === 'shell:pause') {
+      simPaused = true;
+      world.setPaused(true);
+    }
+    if (message.type === 'shell:resume') {
+      simPaused = false;
+      world.setPaused(false);
+    }
   };
 
   window.addEventListener('message', onShellMessage);
 
   const loop = () => {
     requestAnimationFrame(loop);
+
+    // Renderer pause alone is not enough — stop sim time while backgrounded.
+    if (simPaused) return;
 
     session = tick(session, 1 / 60);
 
