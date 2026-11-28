@@ -168,6 +168,10 @@ export function isWaterBiome(biome: BiomeType): boolean {
   return biome === 'water_deep' || biome === 'water_shallow';
 }
 
+export function tileWaterDepth(tile: Pick<TerrainTile, 'elevation'>): number {
+  return tile.elevation < 0 ? -tile.elevation : 0;
+}
+
 export function isMountainBiome(biome: BiomeType): boolean {
   return biome === 'mountain' || biome === 'snow_peak';
 }

@@ -1,9 +1,288 @@
 import type { AttributeVector } from '../attributes/types';
 import type {
   AnimalSpeciesId,
+  FloraChannelId,
   LocomotionDomain,
   SpeciesId,
 } from './species';
+
+export const FLORA_GROUPS = [
+  'temperate_tree',
+  'asian_tree',
+  'shrub',
+  'flower',
+  'grass_bamboo',
+  'fern_moss',
+  'climber',
+  'wetland_aquatic',
+  'australian_pack',
+  'tropical_pack',
+  'desert_pack',
+] as const;
+
+export type FloraGroupId = (typeof FLORA_GROUPS)[number];
+
+export const TEMPERATE_TREE_SPECIES = [
+  'english_oak',
+  'silver_birch',
+  'scots_pine',
+  'common_alder',
+  'white_willow',
+  'rowan',
+] as const;
+
+export const ASIAN_TREE_SPECIES = [
+  'japanese_maple',
+  'japanese_mountain_cherry',
+  'japanese_black_pine',
+  'ginkgo',
+] as const;
+
+export const SHRUB_SPECIES = [
+  'hawthorn',
+  'heather',
+  'bilberry',
+  'japanese_camellia',
+  'satsuki_azalea',
+  'bigleaf_hydrangea',
+] as const;
+
+export const FLOWER_SPECIES = [
+  'english_bluebell',
+  'foxglove',
+  'oxeye_daisy',
+  'red_clover',
+  'japanese_iris',
+  'sacred_lotus',
+] as const;
+
+export const GRASS_BAMBOO_SPECIES = [
+  'red_fescue',
+  'lesser_pond_sedge',
+  'madake_bamboo',
+  'japanese_forest_grass',
+] as const;
+
+export const FERN_MOSS_SPECIES = [
+  'male_fern',
+  'sphagnum_moss',
+  'siebold_hosta',
+] as const;
+
+export const CLIMBER_SPECIES = ['common_ivy', 'japanese_wisteria'] as const;
+
+export const WETLAND_AQUATIC_SPECIES = [
+  'common_reed',
+  'broadleaf_cattail',
+  'white_water_lily',
+  'rigid_hornwort',
+  'common_duckweed',
+] as const;
+
+export const AUSTRALIAN_PACK_SPECIES = [
+  'sydney_red_gum',
+  'old_man_banksia',
+  'flannel_flower',
+] as const;
+
+export const TROPICAL_PACK_SPECIES = [
+  'kapok',
+  'hanging_lobster_claw',
+  'bromeliad',
+] as const;
+
+export const DESERT_PACK_SPECIES = [
+  'saguaro',
+  'foothill_palo_verde',
+  'brittlebush',
+] as const;
+
+export const FLORA_SPECIES_IDS = [
+  ...TEMPERATE_TREE_SPECIES,
+  ...ASIAN_TREE_SPECIES,
+  ...SHRUB_SPECIES,
+  ...FLOWER_SPECIES,
+  ...GRASS_BAMBOO_SPECIES,
+  ...FERN_MOSS_SPECIES,
+  ...CLIMBER_SPECIES,
+  ...WETLAND_AQUATIC_SPECIES,
+  ...AUSTRALIAN_PACK_SPECIES,
+  ...TROPICAL_PACK_SPECIES,
+  ...DESERT_PACK_SPECIES,
+] as const;
+
+export type FloraSpeciesId = (typeof FLORA_SPECIES_IDS)[number];
+
+export const WETLAND_ZONES = [
+  'upland',
+  'damp_bank',
+  'saturated_soil',
+  'shallow_water',
+  'deep_water',
+] as const;
+
+export type WetlandZone = (typeof WETLAND_ZONES)[number];
+
+export const REGIONAL_PACKS = [
+  'temperate',
+  'japanese_temperate',
+  'australian',
+  'tropical',
+  'desert',
+] as const;
+
+export type RegionalPackId = (typeof REGIONAL_PACKS)[number];
+
+export const FLORA_LAYERS = [
+  'canopy',
+  'shrub',
+  'herb_flower',
+  'grass_bamboo',
+  'ground_fern_moss',
+  'climber',
+  'emergent_wetland',
+  'floating_aquatic',
+  'submerged_aquatic',
+] as const;
+
+export type FloraLayer = (typeof FLORA_LAYERS)[number];
+
+export type SoilAcidityPreference = 'acidic' | 'neutral' | 'alkaline' | 'broad';
+export type SoilFertilityPreference = 'poor' | 'moderate' | 'fertile' | 'broad';
+export type SeasonName = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export type FloraFoodResources = {
+  foliage: number;
+  flowers: number;
+  fruit: number;
+  seeds: number;
+  rhizomes: number;
+  toxicFoliage: boolean;
+  toxicSeeds: boolean;
+};
+
+export type FloraSpeciesSpec = {
+  id: FloraSpeciesId;
+  group: FloraGroupId;
+  commonName: string;
+  coldTolerance: number;
+  heatTolerance: number;
+  droughtTolerance: number;
+  floodingTolerance: number;
+  humidityPreference: number;
+  lightPreference: number;
+  soilAcidityPreference: SoilAcidityPreference;
+  soilFertilityPreference: SoilFertilityPreference;
+  wetlandZone: WetlandZone;
+  regionalPack: RegionalPackId;
+  layer: FloraLayer;
+  foodResources: FloraFoodResources;
+  /** Aggregate Insights/terrain channel fed by this botanical species. */
+  floraChannel: FloraChannelId;
+  /** Intrinsic vegetative growth rate per sim-second under ideal conditions. */
+  growthRate: number;
+  /** Overstory canopy shade & treeDensity contribution in [0, 1] at full maturity. */
+  canopyContribution: number;
+  /** Sward/root crowding vigour in [0, 1] on fertile open ground. */
+  competitiveVigour: number;
+  /** Leaf scorch sensitivity in [0, 1] to hot drying wind (summerHeat + dry air/drought). */
+  windDesiccationSensitivity: number;
+  /** Minimum summerHeat/warmth in [0, 1] required for vigorous active growth & bloom. */
+  minWarmthForGrowth: number;
+  /** True when submerged rhizomes survive temperate winter in unfrozen shallow water. */
+  winterDormancySurvivesWater: boolean;
+  /** True when woodland herb peaks in spring light before full deciduous leaf-out. */
+  springEphemeral: boolean;
+  /** True when desert shrub/tree casts protective nurse micro-shade for seedlings. */
+  nursePlant: boolean;
+};
+
+export type TileMicroclimate = {
+  gx: number;
+  gy: number;
+  regionalZone: RegionalPackId;
+  /** Winter freeze intensity in [0, 1]. */
+  winterCold: number;
+  /** Warm/hot growing-season solar intensity in [0, 1]. */
+  summerHeat: number;
+  /** Root-zone moisture deficit in [0, 1]. */
+  drought: number;
+  /** Hot drying wind evaporative stress in [0, 1]. */
+  dryingWind: number;
+  /** Available soil moisture / saturation in [0, 1]. */
+  soilWetness: number;
+  /** Standing water depth in meters (0 on land). */
+  waterDepth: number;
+  /** Distance in meters to nearest water tile (0 on water). */
+  waterDistance: number;
+  wetlandZone: WetlandZone;
+  /** Relative atmospheric humidity in [0, 1]. */
+  humidity: number;
+  /** Overstory canopy cover in [0, 1]. */
+  canopyCover: number;
+  /** Solar light reaching understory/ground in [0, 1] after canopy attenuation. */
+  understoryLight: number;
+  /** Soil acidity in [0, 1] (1 = strongly acidic peat/granite, 0.5 = neutral, 0 = strongly alkaline). */
+  soilAcidity: number;
+  soilReaction: 'acidic' | 'neutral' | 'alkaline';
+  /** Soil nutrient fertility in [0, 1] (0 = poor/oligotrophic, 0.5 = moderate, 1 = fertile/eutrophic). */
+  soilFertility: number;
+  soilFertilityClass: 'poor' | 'moderate' | 'fertile';
+  /** Ameliorating nurse-plant micro-shade in [0, 1] from nearby desert nurse trees. */
+  nurseShade: number;
+};
+
+export type PondWaterState = {
+  /** Pond dissolved oxygen in [0, 1] (<0.38 stresses fish). */
+  dissolvedOxygen: number;
+  /** Fraction of pond surface covered by floating mats/pads in [0, 1]. */
+  floatingCover: number;
+  /** Submerged oxygenating macrophyte biomass in [0, 1]. */
+  submergedBiomass: number;
+  /** Decomposing aquatic plant detritus consuming dissolved oxygen in [0, 1]. */
+  plantDetritus: number;
+  /** Light reaching submerged macrophytes in [0, 1] after floatingCover & turbidity attenuation. */
+  underwaterLight: number;
+};
+
+export type FloraStand = {
+  id: string;
+  speciesId: FloraSpeciesId;
+  gridX: number;
+  gridY: number;
+  x: number;
+  y: number;
+  z: number;
+  theta: number;
+  phi: number;
+  /** Normalized vegetative size / maturity in [0, 1]. */
+  growth: number;
+  /** Physiological vigor in [0, 1]; 0 triggers dieback. */
+  health: number;
+  /** Current flowering bloom intensity in [0, 1]. */
+  flowering: number;
+  /** Current fruit / berry / seed / acorn load in [0, 1]. */
+  fruiting: number;
+  /** Stand age in sim-seconds. */
+  age: number;
+};
+
+export type SerializedFloraStand = {
+  id: string;
+  speciesId: FloraSpeciesId;
+  gridX: number;
+  gridY: number;
+  x?: number;
+  y?: number;
+  z?: number;
+  theta?: number;
+  phi?: number;
+  growth: number;
+  health: number;
+  flowering: number;
+  fruiting: number;
+  age?: number;
+};
 
 export const BIOME_TYPES = [
   'water_deep',
@@ -166,9 +445,13 @@ export type LandCover = {
 export type EcosystemState = {
   entities: AnimalEntity[];
   terrain: TerrainGrid;
+  floraStands: FloraStand[];
+  pondState: PondWaterState;
+  tileMicroclimates: TileMicroclimate[];
   populations: PopulationStock[];
   landCover: LandCover;
   nextEntitySeq: number;
+  nextFloraSeq: number;
   rngState: number;
   migrationTimers: Partial<Record<AnimalSpeciesId, number>>;
 };
@@ -195,9 +478,12 @@ export type GameSession = {
 export type SerializedEcosystemState = {
   entities?: AnimalEntity[];
   terrain?: SerializedTerrainGrid;
+  floraStands?: SerializedFloraStand[];
+  pondState?: PondWaterState;
   populations: PopulationStock[];
   landCover: LandCover;
   nextEntitySeq?: number;
+  nextFloraSeq?: number;
   rngState?: number;
   migrationTimers?: Partial<Record<AnimalSpeciesId, number>>;
 };

@@ -1,6 +1,16 @@
 import { DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
 import { mergeAttributes } from '../attributes/merge';
 import {
+  buildFloraTileIndex,
+  computeFishHypoxiaStress,
+  computeFloraStocksFromStands,
+  consumeTileFloraForAnimal,
+  createInitialFloraState,
+  DEFAULT_POND_WATER_STATE,
+  evaluateTileForageValue,
+  stepFloraState,
+} from './flora';
+import {
   ALL_SPECIES,
   ANIMAL_SPECIES,
   PREDATORS_BY_PREY,
@@ -31,8 +41,10 @@ import type {
   AnimalEntity,
   BiomeType,
   EcosystemState,
+  FloraStand,
   GameSession,
   LandCover,
+  PondWaterState,
   PopulationStock,
   SimSample,
   TerrainGrid,
@@ -187,6 +199,7 @@ export function speciesCarryingCapacity(
   speciesId: AnimalSpeciesId,
   cover: LandCover,
   attrs: AttributeVector,
+  pondState?: PondWaterState,
 ): number {
   const def = SPECIES_DEFS[speciesId];
   const h = def.habitat;
@@ -195,6 +208,9 @@ export function speciesCarryingCapacity(
   let habitatSuitability = 0.5;
   if (def.domain === 'aquatic') {
     habitatSuitability = clamp(cover.waterArea * 4.8 * (1 - attrs.pollution * 0.45), 0, 1.6);
+    if (speciesId === 'fish' && pondState) {
+      habitatSuitability *= computeFishHypoxiaStress(pondState).capacityMultiplier;
+    }
   } else if (def.domain === 'amphibious') {
     const waterEdge = Math.min(cover.waterArea * 3.2, 0.85) + cover.grassArea * 0.7 + cover.dirtArea * 0.4;
     habitatSuitability = clamp(waterEdge * (1 - attrs.pollution * 0.35), 0, 1.5);
@@ -342,12 +358,16 @@ function spawnInitialEntities(
   return { entities, nextEntitySeq: seq };
 }
 
-/** Build exact PopulationStock[] from live entities (1:1 integer counts) + terrain flora. */
+/** Build exact PopulationStock[] from live entities (1:1 integer counts) + terrain/stand flora. */
 export function buildPopulationStocks(
   entities: readonly AnimalEntity[],
   terrain: TerrainGrid,
+  floraStands?: readonly FloraStand[],
 ): PopulationStock[] {
-  const floraStocks = computeFloraStocksFromTerrain(terrain);
+  const floraStocks =
+    floraStands && floraStands.length > 0
+      ? computeFloraStocksFromStands(terrain, floraStands)
+      : computeFloraStocksFromTerrain(terrain);
   const floraById = new Map<SpeciesId, PopulationStock>(
     floraStocks.map((f) => [f.speciesId, f]),
   );
@@ -387,15 +407,24 @@ export function createInitialState(
   const rng = { value: (seed ^ 0x51a7_ec02) >>> 0 };
   const terrain = createTerrainGrid(seed, attrs);
   const { entities, nextEntitySeq } = spawnInitialEntities(terrain, rng);
+  const floraInit = createInitialFloraState(terrain, seed, attrs);
   const landCover = computeLandCoverFromTerrain(terrain);
-  const populations = buildPopulationStocks(entities, terrain);
+  const populations = buildPopulationStocks(
+    entities,
+    terrain,
+    floraInit.floraStands,
+  );
 
   return {
     entities,
     terrain,
+    floraStands: floraInit.floraStands,
+    pondState: floraInit.pondState,
+    tileMicroclimates: floraInit.tileMicroclimates,
     populations,
     landCover,
     nextEntitySeq,
+    nextFloraSeq: floraInit.nextFloraSeq,
     rngState: rng.value,
     migrationTimers: {},
   };
@@ -468,9 +497,20 @@ function isPreyReachable(
   }
 }
 
-function canGrazeTile(speciesId: AnimalSpeciesId, tile: TerrainTile): boolean {
+function canGrazeTile(
+  speciesId: AnimalSpeciesId,
+  tile: TerrainTile,
+  tileStands?: readonly FloraStand[],
+): boolean {
   const def = SPECIES_DEFS[speciesId];
-  if (!def.eatFlora || tile.biome === 'lava' || tile.grassBiomass <= 0.05) {
+  if (!def.eatFlora || tile.biome === 'lava') {
+    return false;
+  }
+  const forageEval = evaluateTileForageValue(speciesId, tileStands, tile);
+  if (forageEval.edibleScore <= 0.04) {
+    return false;
+  }
+  if (tile.grassBiomass <= 0.05 && (!tileStands || tileStands.length === 0)) {
     return false;
   }
   if (def.domain === 'aquatic') return isWaterBiome(tile.biome);
@@ -483,19 +523,23 @@ function canGrazeTile(speciesId: AnimalSpeciesId, tile: TerrainTile): boolean {
 function findBestForageTile(
   entity: AnimalEntity,
   terrain: TerrainGrid,
+  floraTileIndex?: Map<number, FloraStand[]>,
 ): TerrainTile | null {
   const { gx, gy } = worldToGrid(entity.position.x, entity.position.z, terrain);
   const tileRadius = Math.max(2, Math.ceil(entity.sensoryRadius / terrain.tileSize));
   let best: TerrainTile | null = null;
-  let bestScore = 0.08;
+  let bestScore = 0.06;
 
   for (let dy = -tileRadius; dy <= tileRadius; dy += 1) {
     for (let dx = -tileRadius; dx <= tileRadius; dx += 1) {
       const tile = getTileByGrid(terrain, gx + dx, gy + dy);
-      if (!tile || !canGrazeTile(entity.speciesId, tile)) continue;
+      if (!tile) continue;
+      const tileStands = floraTileIndex?.get(tile.gy * terrain.width + tile.gx);
+      if (!canGrazeTile(entity.speciesId, tile, tileStands)) continue;
       const dist = Math.hypot(tile.x - entity.position.x, tile.z - entity.position.z);
       if (dist > entity.sensoryRadius) continue;
-      const score = tile.grassBiomass / (1 + dist * 0.28);
+      const forageEval = evaluateTileForageValue(entity.speciesId, tileStands, tile);
+      const score = forageEval.edibleScore / (1 + dist * 0.28);
       if (score > bestScore) {
         bestScore = score;
         best = tile;
@@ -636,6 +680,14 @@ export function step(session: GameSession): GameSession {
 
   const terrain = stepTerrainGrid(session.state.terrain, session.worldSeed, attrs, dt);
   const landCover = computeLandCoverFromTerrain(terrain);
+  const prevPond = session.state.pondState ?? DEFAULT_POND_WATER_STATE;
+  const workingFloraStands = (session.state.floraStands ?? []).map((s) => ({ ...s }));
+  const floraTileIndex = buildFloraTileIndex(
+    workingFloraStands,
+    terrain.width,
+    terrain.height,
+  );
+  const fishHypoxia = computeFishHypoxiaStress(prevPond);
 
   const liveCounts = new Map<AnimalSpeciesId, number>();
   for (const id of ANIMAL_SPECIES) liveCounts.set(id, 0);
@@ -645,7 +697,7 @@ export function step(session: GameSession): GameSession {
 
   const capBySpecies = new Map<AnimalSpeciesId, number>();
   for (const id of ANIMAL_SPECIES) {
-    capBySpecies.set(id, speciesCarryingCapacity(id, landCover, attrs));
+    capBySpecies.set(id, speciesCarryingCapacity(id, landCover, attrs, prevPond));
   }
 
   const spatialIndex = new SpatialEntityIndex(session.state.entities);
@@ -680,7 +732,12 @@ export function step(session: GameSession): GameSession {
         : attrs.pollution * 0.004;
 
     let hunger = clamp01(
-      prev.hunger + (def.hungerRate + crowding * 0.018 + trophicStress) * dt,
+      prev.hunger +
+        (def.hungerRate +
+          crowding * 0.018 +
+          trophicStress +
+          (prev.speciesId === 'fish' ? fishHypoxia.hungerPenaltyPerSec : 0)) *
+          dt,
     );
     let thirst = prev.thirst;
     if (def.domain === 'terrestrial') {
@@ -704,12 +761,14 @@ export function step(session: GameSession): GameSession {
       reproductiveUrge = Math.max(0, reproductiveUrge - 0.02 * dt);
     }
 
-    // Rapid lethal damage if standing on or engulfed by lava!
+    // Rapid lethal damage if standing on or engulfed by lava, or hypoxia stress for fish!
     if (currentTile.biome === 'lava') {
       health = Math.max(0, health - LAVA_DAMAGE_PER_SEC * dt);
     } else if (def.domain === 'aquatic' && !isWaterBiome(currentTile.biome)) {
       // Stranded aquatic organism if water dried up completely beneath it.
       health = Math.max(0, health - 0.35 * dt);
+    } else if (prev.speciesId === 'fish' && fishHypoxia.healthLossPerSec > 0) {
+      health = Math.max(0, health - fishHypoxia.healthLossPerSec * dt);
     }
 
     // Immediate mortality check.
@@ -839,17 +898,35 @@ export function step(session: GameSession): GameSession {
           def.eatFlora &&
           hunger >= (def.preySpecies.length > 0 ? 0.36 : 0.18);
         if (wantsFlora) {
-          if (canGrazeTile(prev.speciesId, currentTile) && currentTile.grassBiomass >= 0.08) {
+          const currentStands = floraTileIndex.get(
+            currentTile.gy * terrain.width + currentTile.gx,
+          );
+          const currentEval = evaluateTileForageValue(
+            prev.speciesId,
+            currentStands,
+            currentTile,
+          );
+          if (
+            canGrazeTile(prev.speciesId, currentTile, currentStands) &&
+            (currentTile.grassBiomass >= 0.08 || currentEval.edibleScore >= 0.12)
+          ) {
             actedOnFood = true;
             state = 'eat';
             const demand = def.eatRate * 0.42 * dt;
-            const consumed = Math.min(currentTile.grassBiomass, demand);
-            currentTile.grassBiomass = Math.max(0, currentTile.grassBiomass - consumed);
-            hunger = Math.max(0, hunger - consumed * 2.8);
+            const bite = consumeTileFloraForAnimal(
+              prev.speciesId,
+              currentStands,
+              currentTile,
+              demand,
+            );
+            hunger = Math.max(0, hunger - bite.nutritionGain);
+            if (bite.toxicityPenalty > 0) {
+              health = Math.max(0, health - bite.toxicityPenalty);
+            }
             energy = Math.min(1, energy + 0.15 * dt);
             desiredSpeedScale = 0.08;
           } else {
-            const forageTile = findBestForageTile(prev, terrain);
+            const forageTile = findBestForageTile(prev, terrain, floraTileIndex);
             if (forageTile) {
               actedOnFood = true;
               state = def.domain === 'aerial' ? 'fly' : 'forage';
@@ -1156,8 +1233,26 @@ export function step(session: GameSession): GameSession {
     }
   }
 
-  const populations = buildPopulationStocks(entities, terrain);
-  const samples = maybeSample(session.samples, simTime, entities, populations, landCover);
+  const fishCountAfter = entities.filter((e) => e.speciesId === 'fish').length;
+  const steppedFlora = stepFloraState({
+    terrain,
+    floraStands: workingFloraStands,
+    pondState: prevPond,
+    attrs,
+    simTime,
+    dt,
+    fishCount: fishCountAfter,
+    nextFloraSeq: session.state.nextFloraSeq ?? workingFloraStands.length + 1,
+    rng,
+  });
+
+  const finalLandCover = computeLandCoverFromTerrain(terrain);
+  const populations = buildPopulationStocks(
+    entities,
+    terrain,
+    steppedFlora.floraStands,
+  );
+  const samples = maybeSample(session.samples, simTime, entities, populations, finalLandCover);
 
   return {
     ...session,
@@ -1165,9 +1260,13 @@ export function step(session: GameSession): GameSession {
     state: {
       entities,
       terrain,
+      floraStands: steppedFlora.floraStands,
+      pondState: steppedFlora.pondState,
+      tileMicroclimates: steppedFlora.tileMicroclimates,
       populations,
-      landCover,
+      landCover: finalLandCover,
       nextEntitySeq: nextSeq,
+      nextFloraSeq: steppedFlora.nextFloraSeq,
       rngState: rng.value,
       migrationTimers,
     },
