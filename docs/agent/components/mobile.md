@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-11-29** — Fix Insights animal counts showing 0 while meshes remain (9 files) (PR #9). Touched components: mobile. Top path buckets: mobile (9). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Fix WebView world embed for iOS Simulator (2 files) (PR #8). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-28** — Fix P0 sim pause and insights callout merge (5 files) (PR #7). Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-28** — Implement EcoBite app UI and single autosave (35 files) (PR #6). Touched components: mobile. Top path buckets: mobile (35). Re-read AGENTS.md index + component notes before follow-up work.

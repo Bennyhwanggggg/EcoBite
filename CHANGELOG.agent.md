@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Fix Insights animal counts showing 0 while meshes remain (9 files) (PR #9)
+
+- **What:** Fix Insights animal counts showing 0 while meshes remain (9 files)
+- **Why:** Mac Simulator verify found Insights animal counts often at **0** while the WebView still showed animal meshes. Root causes:
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (9). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Fix WebView world embed for iOS Simulator (2 files) (PR #8)
 
 - **What:** Fix WebView world embed for iOS Simulator (2 files)
