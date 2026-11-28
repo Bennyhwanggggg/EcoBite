@@ -60,20 +60,64 @@ export type InsightCallout = {
   text: string;
 };
 
+export type HypoxiaRiskLevel = 'none' | 'moderate' | 'severe';
+
+export type BotanicalBucketId =
+  | 'canopy_trees'
+  | 'shrubs_climbers'
+  | 'meadow_flowers'
+  | 'grass_fern_moss'
+  | 'wetland_aquatic'
+  | 'regional_biomes';
+
+export type BotanicalGroupSummary = {
+  id: BotanicalBucketId;
+  label: string;
+  standCount: number;
+  speciesCount: number;
+  catalogCount?: number;
+};
+
+export type BotanicalTelemetry = {
+  totalStands: number;
+  activeSpeciesCount: number;
+  catalogSpeciesTotal?: number;
+  meanHealth?: number;
+  floweringCount?: number;
+  fruitingCount?: number;
+  groups?: BotanicalGroupSummary[];
+};
+
+export type PondTelemetry = {
+  dissolvedOxygen: number;
+  floatingCover: number;
+  underwaterLight: number;
+  submergedBiomass?: number;
+  plantDetritus?: number;
+  hypoxiaRisk?: HypoxiaRiskLevel;
+};
+
 export type InsightsSnapshot = {
   simTime: number;
   populations: PopulationStock[];
   landCover: LandCover;
+  botanical?: BotanicalTelemetry;
+  pond?: PondTelemetry;
   timeSeries: TimeSeriesSample[];
   callouts: InsightCallout[];
 };
+
+export type WorldSnapshot = InsightsSnapshot;
 
 export type GameSessionState = {
   populations: PopulationStock[];
   landCover: LandCover;
   entities?: unknown[];
   terrain?: unknown;
+  floraStands?: unknown[];
+  pondState?: PondTelemetry | unknown;
   nextEntitySeq?: number;
+  nextFloraSeq?: number;
   rngState?: number;
   migrationTimers?: Record<string, number>;
 };

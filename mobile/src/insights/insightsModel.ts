@@ -13,9 +13,13 @@
  */
 
 import type {
+  BotanicalGroupSummary,
+  BotanicalTelemetry,
+  HypoxiaRiskLevel,
   InsightCallout,
   InsightsSnapshot,
   LandCover,
+  PondTelemetry,
   PopulationStock,
   TimeSeriesLandSample,
   TimeSeriesSample,
@@ -177,6 +181,30 @@ export type EcosystemHealthBadge = {
   day: number;
 };
 
+export type BotanicalViewModel = {
+  reported: boolean;
+  totalStands: number;
+  activeSpeciesCount: number;
+  catalogSpeciesTotal: number;
+  meanHealthPercent: number;
+  floweringCount: number;
+  fruitingCount: number;
+  groups: BotanicalGroupSummary[];
+};
+
+export type PondViewModel = {
+  reported: boolean;
+  dissolvedOxygen: number;
+  dissolvedOxygenPercent: number;
+  floatingCover: number;
+  floatingCoverPercent: number;
+  underwaterLight: number;
+  underwaterLightPercent: number;
+  submergedBiomassPercent: number;
+  hypoxiaRisk: HypoxiaRiskLevel;
+  statusLabel: 'Oxygenated' | 'Low O₂ Watch' | 'Hypoxia Risk';
+};
+
 export type InsightsViewModel = {
   hasWorldData: boolean;
   simTime: number;
@@ -185,6 +213,8 @@ export type InsightsViewModel = {
   reportedWildlifeSpeciesCount: number;
   domains: DomainPopulationGroup[];
   flora: FloraStockEntry[];
+  botanical: BotanicalViewModel;
+  pond: PondViewModel;
   terrain: TerrainMetric[];
   health: EcosystemHealthBadge;
   timeSeries: TimeSeriesSample[];
@@ -339,6 +369,100 @@ export function computeEcosystemHealth(
   return { score, status };
 }
 
+const CATALOG_FLORA_TOTAL = 45;
+
+function clampUnit(n: number | undefined | null): number {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
+
+export function extractBotanicalViewModel(
+  raw: BotanicalTelemetry | null | undefined,
+): BotanicalViewModel {
+  if (!raw) {
+    return {
+      reported: false,
+      totalStands: 0,
+      activeSpeciesCount: 0,
+      catalogSpeciesTotal: CATALOG_FLORA_TOTAL,
+      meanHealthPercent: 0,
+      floweringCount: 0,
+      fruitingCount: 0,
+      groups: [],
+    };
+  }
+
+  return {
+    reported: true,
+    totalStands: toExactCount(raw.totalStands),
+    activeSpeciesCount: toExactCount(raw.activeSpeciesCount),
+    catalogSpeciesTotal:
+      typeof raw.catalogSpeciesTotal === 'number' && raw.catalogSpeciesTotal > 0
+        ? toExactCount(raw.catalogSpeciesTotal)
+        : CATALOG_FLORA_TOTAL,
+    meanHealthPercent: Math.round(clampUnit(raw.meanHealth ?? 1) * 100),
+    floweringCount: toExactCount(raw.floweringCount),
+    fruitingCount: toExactCount(raw.fruitingCount),
+    groups: (raw.groups ?? []).map((g) => ({
+      id: g.id,
+      label: g.label,
+      standCount: toExactCount(g.standCount),
+      speciesCount: toExactCount(g.speciesCount),
+      catalogCount: typeof g.catalogCount === 'number' ? toExactCount(g.catalogCount) : undefined,
+    })),
+  };
+}
+
+export function extractPondViewModel(raw: PondTelemetry | null | undefined): PondViewModel {
+  if (!raw) {
+    return {
+      reported: false,
+      dissolvedOxygen: 0,
+      dissolvedOxygenPercent: 0,
+      floatingCover: 0,
+      floatingCoverPercent: 0,
+      underwaterLight: 0,
+      underwaterLightPercent: 0,
+      submergedBiomassPercent: 0,
+      hypoxiaRisk: 'none',
+      statusLabel: 'Oxygenated',
+    };
+  }
+
+  const dissolvedOxygen = clampUnit(raw.dissolvedOxygen);
+  const floatingCover = clampUnit(raw.floatingCover);
+  const underwaterLight = clampUnit(raw.underwaterLight);
+  const submergedBiomass = clampUnit(raw.submergedBiomass);
+
+  const hypoxiaRisk: HypoxiaRiskLevel =
+    raw.hypoxiaRisk ??
+    (dissolvedOxygen < 0.3
+      ? 'severe'
+      : dissolvedOxygen < 0.45
+        ? 'moderate'
+        : 'none');
+
+  const statusLabel: PondViewModel['statusLabel'] =
+    hypoxiaRisk === 'severe'
+      ? 'Hypoxia Risk'
+      : hypoxiaRisk === 'moderate'
+        ? 'Low O₂ Watch'
+        : 'Oxygenated';
+
+  return {
+    reported: true,
+    dissolvedOxygen,
+    dissolvedOxygenPercent: Math.round(dissolvedOxygen * 100),
+    floatingCover,
+    floatingCoverPercent: Math.round(floatingCover * 100),
+    underwaterLight,
+    underwaterLightPercent: Math.round(underwaterLight * 100),
+    submergedBiomassPercent: Math.round(submergedBiomass * 100),
+    hypoxiaRisk,
+    statusLabel,
+  };
+}
+
 /**
  * Build the complete Insights & HUD model from the live `InsightsSnapshot`
  * without altering or inventing world counts.
@@ -366,6 +490,8 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
       reportedWildlifeSpeciesCount: 0,
       domains: emptyDomains,
       flora: [],
+      botanical: extractBotanicalViewModel(null),
+      pond: extractPondViewModel(null),
       terrain: extractTerrainMetrics(null),
       health: { score: 0, status: 'Balanced', season, day },
       timeSeries: [],
@@ -467,6 +593,8 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
     reportedWildlifeSpeciesCount,
     domains,
     flora,
+    botanical: extractBotanicalViewModel(snapshot.botanical),
+    pond: extractPondViewModel(snapshot.pond),
     terrain,
     health: { score, status, season, day },
     timeSeries: snapshot.timeSeries ?? [],
@@ -476,8 +604,8 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
 
 /**
  * Reconcile an incoming `world:insights` payload with shell-side callouts.
- * Guarantees `populations`, `landCover`, `simTime`, and `timeSeries` come 100%
- * verbatim from the world simulation without shell mutation.
+ * Guarantees `populations`, `landCover`, `botanical`, `pond`, `simTime`, and
+ * `timeSeries` come 100% verbatim from the world simulation without shell mutation.
  */
 export function reconcileWorldInsightsSnapshot(
   shellCallouts: InsightCallout[],
@@ -488,6 +616,8 @@ export function reconcileWorldInsightsSnapshot(
     simTime: worldSnapshot.simTime,
     populations: worldSnapshot.populations,
     landCover: worldSnapshot.landCover,
+    botanical: worldSnapshot.botanical,
+    pond: worldSnapshot.pond,
     timeSeries: worldSnapshot.timeSeries,
     callouts,
   };

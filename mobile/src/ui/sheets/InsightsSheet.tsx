@@ -18,6 +18,7 @@ import {
   WaterDropIcon,
 } from '../Icons';
 import { SimpleLineChart, type ChartSeries } from '../charts/SimpleLineChart';
+import { BotanicalPondSection } from './BotanicalPondSection';
 import { BottomSheet } from './BottomSheet';
 
 type Props = {
@@ -287,20 +288,12 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
             </View>
           </View>
 
-          {/* Flora Biomass Stocks (kept distinct from animal counts) */}
-          {vm.flora.length > 0 ? (
-            <View style={styles.floraCard}>
-              <Text style={styles.sectionCaps}>FLORA & CANOPY BIOMASS</Text>
-              <View style={styles.floraGrid}>
-                {vm.flora.map((fl) => (
-                  <View key={fl.id} style={styles.floraCell}>
-                    <Text style={styles.floraVal}>{fl.count}</Text>
-                    <Text style={styles.floraLabel}>{fl.label}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          ) : null}
+          {/* Botanical Diversity (45 Catalog Species) & Pond Oxygen Health */}
+          <BotanicalPondSection
+            botanical={vm.botanical}
+            pond={vm.pond}
+            flora={vm.flora}
+          />
 
           {/* Impact Over Time — Multi-Series Growth Charts */}
           <View style={styles.chartsHeaderRow}>
@@ -667,38 +660,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyBold,
     fontSize: 16,
     fontVariant: ['tabular-nums'],
-  },
-  floraCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 8,
-  },
-  floraGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  floraCell: {
-    width: '46%',
-    flexGrow: 1,
-    padding: 9,
-    borderRadius: radii.sm,
-    backgroundColor: colors.mist,
-    gap: 1,
-  },
-  floraVal: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 15,
-    color: colors.moss,
-    fontVariant: ['tabular-nums'],
-  },
-  floraLabel: {
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: colors.ash,
   },
   chartsHeaderRow: {
     flexDirection: 'row',

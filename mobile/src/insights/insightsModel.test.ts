@@ -274,5 +274,28 @@ describe('Insights 14-species count fidelity', () => {
     expect(vm.terrain.every((t) => t.reportedByWorld)).toBe(true);
     const pctSum = vm.terrain.reduce((sum, t) => sum + t.fraction, 0);
     expect(pctSum).toBeCloseTo(1, 3);
+
+    // Botanical & pond telemetry flows end-to-end with 45-species catalog breakdown.
+    expect(vm.botanical.reported).toBe(true);
+    expect(vm.botanical.catalogSpeciesTotal).toBe(45);
+    expect(vm.botanical.totalStands).toBe(session.state.floraStands.length);
+    expect(vm.botanical.activeSpeciesCount).toBeGreaterThan(10);
+    expect(vm.botanical.groups).toHaveLength(6);
+    expect(vm.pond.reported).toBe(true);
+    expect(vm.pond.dissolvedOxygenPercent).toBeGreaterThan(0);
+
+    // Hypoxia risk classification surfaces low dissolved oxygen while legacy snapshots default cleanly.
+    const hypoxicVm = buildInsightsViewModel({
+      ...shellSnap,
+      pond: {
+        dissolvedOxygen: 0.24,
+        floatingCover: 0.86,
+        underwaterLight: 0.18,
+      },
+    });
+    expect(hypoxicVm.pond.hypoxiaRisk).toBe('severe');
+    expect(hypoxicVm.pond.statusLabel).toBe('Hypoxia Risk');
+    expect(buildInsightsViewModel(full14Snapshot).botanical.reported).toBe(false);
+    expect(buildInsightsViewModel(full14Snapshot).pond.reported).toBe(false);
   });
 });

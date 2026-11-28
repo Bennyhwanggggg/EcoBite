@@ -61,6 +61,16 @@ function start(): void {
 
   const world = createWorld(root, { initialMode });
   let session: GameSession = createSession();
+  if (initialMode === 'preview') {
+    session = setAttributes(session, {
+      landIntensity: 0.18,
+      waterDemand: 0.28,
+      trophicPressure: 0.2,
+      pollution: 0.06,
+      recovery: 0.82,
+      energy: 0.72,
+    });
+  }
   world.applySnapshot(gameSessionToVisualSnapshot(session));
 
   let lastSave = 0;
@@ -136,6 +146,11 @@ function start(): void {
         maybePushCallout(
           `lava-${Math.floor(session.simTime)}`,
           'Lava scars are spreading — pollution and extractive pressure are stressing habitat.',
+        );
+      } else if (session.state.pondState.dissolvedOxygen < 0.38) {
+        maybePushCallout(
+          `hypoxia-${Math.floor(session.simTime)}`,
+          'Pond dissolved oxygen dropped under dense surface shading — fish habitat faces hypoxia stress.',
         );
       } else {
         const counts = populationCounts(session);
@@ -267,7 +282,7 @@ function start(): void {
     const counts = populationCounts(session);
     const rabbits = counts.rabbit ?? 0;
     setHudText(
-      `${world.greyboxLabel} · ${world.getMode()} · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · rabbits ${rabbits}`,
+      `${world.greyboxLabel} · ${world.getMode()} · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · flora ${session.state.floraStands.length} · rabbits ${rabbits}`,
     );
 
     const now = performance.now();
