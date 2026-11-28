@@ -58,12 +58,17 @@ describe('simAdapter & Ecosystem-2 spherical terrain integration', () => {
 
     expect(snap.entities).toBe(session.state.entities);
     expect(snap.terrain).toBe(session.state.terrain);
+    expect(snap.floraStands).toBe(session.state.floraStands);
+    expect(snap.pondState).toBe(session.state.pondState);
+    expect((snap.floraStands?.length ?? 0)).toBeGreaterThan(50);
     for (const row of snap.populations) {
       expect(row.count).toBe(counts[row.speciesId as keyof typeof counts]);
     }
 
     const viaGeneric = sessionToVisualSnapshot(session);
     expect(viaGeneric.entities?.length).toBe(session.state.entities.length);
+    expect(viaGeneric.floraStands?.length).toBe(session.state.floraStands.length);
+    expect(viaGeneric.pondState).toEqual(session.state.pondState);
     expect(viaGeneric.terrain?.tiles.length).toBe(1024);
   });
 

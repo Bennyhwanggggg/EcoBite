@@ -5,13 +5,21 @@
  */
 
 import { populationCounts } from '../sim/engine';
+import {
+  createInitialFloraState,
+  seasonNameFromPhase,
+  seasonPhaseFromSimTime,
+} from '../sim/flora';
 import { DEFAULT_LAND_COVER } from '../sim/landCover';
 import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
 import { createTerrainGrid } from '../sim/terrain';
 import type {
   AnimalEntity,
+  FloraStand,
   GameSession,
   LandCover,
+  PondWaterState,
+  SeasonName,
   TerrainGrid,
 } from '../sim/types';
 
@@ -38,6 +46,9 @@ export type WorldVisualSnapshot = {
   landCover: LandCoverFractions;
   entities?: AnimalEntity[];
   terrain?: TerrainGrid;
+  floraStands?: FloraStand[];
+  pondState?: PondWaterState;
+  season?: SeasonName;
 };
 
 export type SimSnapshotSource = {
@@ -103,6 +114,8 @@ export function sessionToVisualSnapshot(session: {
     landCover?: Partial<LandCover>;
     entities?: AnimalEntity[];
     terrain?: TerrainGrid;
+    floraStands?: FloraStand[];
+    pondState?: PondWaterState;
   };
   attributes?: {
     landIntensity?: number;
@@ -152,10 +165,13 @@ export function sessionToVisualSnapshot(session: {
     landCover,
     entities: session.state?.entities,
     terrain: session.state?.terrain,
+    floraStands: session.state?.floraStands,
+    pondState: session.state?.pondState,
+    season: seasonNameFromPhase(seasonPhaseFromSimTime(session.simTime)),
   };
 }
 
-/** Convenience: typed GameSession → visual snapshot via populationCounts + live entities & terrain. */
+/** Convenience: typed GameSession → visual snapshot via populationCounts + live entities, flora & terrain. */
 export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSnapshot {
   const counts = populationCounts(session);
   return {
@@ -168,12 +184,23 @@ export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSn
     landCover: landCoverToFractions(session.state.landCover),
     entities: session.state.entities,
     terrain: session.state.terrain,
+    floraStands: session.state.floraStands,
+    pondState: session.state.pondState,
+    season: seasonNameFromPhase(seasonPhaseFromSimTime(session.simTime)),
   };
 }
 
-/** Deterministic mock for isolated render QA across all 14 species + spatial terrain. */
+/** Deterministic mock for isolated render QA across all 14 animal species + 45-species flora + spatial terrain. */
 export function createMockVisualSnapshot(seed = 20261128, simTime = 0): WorldVisualSnapshot {
   const terrain = createTerrainGrid(seed);
+  const { floraStands, pondState } = createInitialFloraState(terrain, seed, {
+    landIntensity: 0.18,
+    waterDemand: 0.28,
+    trophicPressure: 0.2,
+    pollution: 0.06,
+    recovery: 0.82,
+    energy: 0.72,
+  });
   return {
     simTime,
     worldSeed: seed,
@@ -183,5 +210,8 @@ export function createMockVisualSnapshot(seed = 20261128, simTime = 0): WorldVis
     })),
     landCover: landCoverToFractions(DEFAULT_LAND_COVER),
     terrain,
+    floraStands,
+    pondState,
+    season: seasonNameFromPhase(seasonPhaseFromSimTime(simTime)),
   };
 }

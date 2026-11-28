@@ -26,6 +26,26 @@ describe('populationCounts → insights bridge', () => {
     expect(snapshot.populations).toEqual(rows);
     expect(snapshot.simTime).toBe(session.simTime);
     expect(snapshot.landCover).toEqual(session.state.landCover);
+    expect(snapshot.botanical?.catalogSpeciesTotal).toBe(45);
+    expect(snapshot.botanical?.totalStands).toBe(session.state.floraStands.length);
+    expect(snapshot.botanical?.activeSpeciesCount).toBeGreaterThan(10);
+    const groupStandSum = (snapshot.botanical?.groups ?? []).reduce(
+      (sum, g) => sum + g.standCount,
+      0,
+    );
+    expect(groupStandSum).toBe(snapshot.botanical?.totalStands);
+    expect(snapshot.pond?.dissolvedOxygen).toBeCloseTo(
+      session.state.pondState.dissolvedOxygen,
+      5,
+    );
+    expect(snapshot.pond?.floatingCover).toBeCloseTo(
+      session.state.pondState.floatingCover,
+      5,
+    );
+    expect(snapshot.pond?.underwaterLight).toBeCloseTo(
+      session.state.pondState.underwaterLight,
+      5,
+    );
   });
 
   it('keeps animal stocks chartable after ~90s of default play', () => {

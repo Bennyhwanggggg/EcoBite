@@ -7,6 +7,7 @@ import {
   PatchCameraControls,
   type CameraMode,
 } from './cameraControls';
+import { createFloraSystem, type FloraRenderSystem } from './floraSystem';
 import { Palette, WORLD } from './palette';
 import type { SimSnapshotConsumer, WorldVisualSnapshot } from './simAdapter';
 import { createMockVisualSnapshot } from './simAdapter';
@@ -27,6 +28,7 @@ export type WorldHandle = SimSnapshotConsumer & {
   camera: THREE.PerspectiveCamera;
   controls: PatchCameraControls;
   biome: BiomeSystem;
+  flora: FloraRenderSystem;
   animals: AnimalSystem;
   terrain: TerrainField;
   dispose: () => void;
@@ -137,6 +139,9 @@ export function createWorld(
   const biome = createBiome(seed, terrain);
   localRoot.add(biome.group);
 
+  const flora = createFloraSystem({ seed, terrain });
+  localRoot.add(flora.group);
+
   const animals = createAnimalSystem({
     maxAgents: 512,
     seed,
@@ -187,7 +192,13 @@ export function createWorld(
 
   const applySnapshot = (snapshot: WorldVisualSnapshot) => {
     lastSnapshot = snapshot;
-    biome.applyLandCover(snapshot.landCover, snapshot.terrain);
+    biome.applyLandCover(snapshot.landCover, snapshot.terrain, snapshot.pondState);
+    if (snapshot.floraStands !== undefined) {
+      flora.syncStands(snapshot.floraStands, {
+        season: snapshot.season,
+        immediate: reduceMotion,
+      });
+    }
     syncAnimals(snapshot);
   };
 
@@ -208,6 +219,12 @@ export function createWorld(
   (window as unknown as { __ecobiteWorld?: unknown }).__ecobiteWorld = {
     get animalCount() {
       return animals.getVisibleCount();
+    },
+    get floraCount() {
+      return flora.getVisibleStandCount();
+    },
+    get floraSpeciesCount() {
+      return flora.getActiveSpeciesIds().length;
     },
     biomeChildren: biome.group.children.length,
     patchChildren: localRoot.children.length,
@@ -258,6 +275,7 @@ export function createWorld(
     const t = clock.elapsedTime;
     controls.update(dt, reduceMotion);
     biome.update(t, reduceMotion);
+    flora.update(dt, t, reduceMotion);
     animals.update(dt, reduceMotion);
     renderer.render(scene, camera);
   };
@@ -269,6 +287,7 @@ export function createWorld(
     camera,
     controls,
     biome,
+    flora,
     animals,
     terrain,
     greyboxLabel,
@@ -289,6 +308,7 @@ export function createWorld(
       window.removeEventListener('resize', resize);
       controls.dispose();
       animals.dispose();
+      flora.dispose();
       biome.dispose();
       skyDome.geometry.dispose();
       (skyDome.material as THREE.Material).dispose();

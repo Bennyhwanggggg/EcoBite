@@ -1,15 +1,29 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-import type { TerrainGrid } from '../sim/types';
+import { DEFAULT_POND_WATER_STATE } from '../sim/flora';
+import type { PondWaterState, TerrainGrid } from '../sim/types';
 import { Palette, RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
 import type { LandCoverFractions } from './simAdapter';
 import { createTerrainField, type TerrainField } from './terrain';
 
+export type WaterVisualState = {
+  clarity: number;
+  opacity: number;
+  roughness: number;
+  tintHex: number;
+};
+
 export type BiomeSystem = {
   group: THREE.Group;
   terrain: TerrainField;
-  applyLandCover: (cover: LandCoverFractions, simTerrain?: TerrainGrid) => void;
+  applyLandCover: (
+    cover: LandCoverFractions,
+    simTerrain?: TerrainGrid,
+    pondState?: PondWaterState,
+  ) => void;
+  applyPondState: (pondState?: PondWaterState) => void;
+  getWaterVisualState: () => WaterVisualState;
   update: (time: number, reduceMotion: boolean) => void;
   dispose: () => void;
 };
@@ -274,52 +288,8 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   smokeMesh.name = 'volcano-smoke';
   group.add(smokeMesh);
 
-  // --- 4. Multi-Tier Pine Trees, Broadleaf Trees & Dead Snags ---
-  const pineTrunkGeo = new THREE.CylinderGeometry(0.11, 0.2, 1.05, 5);
-  pineTrunkGeo.translate(0, 0.52, 0);
-
-  const tier1 = new THREE.ConeGeometry(0.88, 1.35, 6);
-  tier1.translate(0, 1.45, 0);
-  const tier2 = new THREE.ConeGeometry(0.68, 1.18, 6);
-  tier2.translate(0, 2.2, 0);
-  const tier3 = new THREE.ConeGeometry(0.46, 0.96, 6);
-  tier3.translate(0, 2.86, 0);
-  const pineCanopyGeo = mergeGeometries([tier1, tier2, tier3])!;
-  tier1.dispose();
-  tier2.dispose();
-  tier3.dispose();
-
-  const trunkMat = new THREE.MeshStandardMaterial({
-    color: Palette.trunk,
-    flatShading: true,
-    roughness: 0.92,
-  });
-  const pineCanopyMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    flatShading: true,
-    roughness: 0.86,
-  });
-
-  const broadTrunkGeo = new THREE.CylinderGeometry(0.12, 0.22, 1.25, 5);
-  broadTrunkGeo.translate(0, 0.62, 0);
-
-  const lobeA = new THREE.IcosahedronGeometry(0.78, 0);
-  lobeA.translate(0, 1.75, 0);
-  const lobeB = new THREE.IcosahedronGeometry(0.56, 0);
-  lobeB.translate(0.42, 1.55, 0.22);
-  const lobeC = new THREE.IcosahedronGeometry(0.52, 0);
-  lobeC.translate(-0.38, 1.62, -0.2);
-  const broadCrownGeo = mergeGeometries([lobeA, lobeB, lobeC])!;
-  lobeA.dispose();
-  lobeB.dispose();
-  lobeC.dispose();
-
-  const broadCanopyMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    flatShading: true,
-    roughness: 0.84,
-  });
-
+  // --- 4. Burned-Scar Dead Snags, Subtle Turf Blades & Boulders ---
+  // (All live trees, shrubs, flowers, bamboo, reeds & aquatics render via `floraSystem.ts`.)
   const snagMain = new THREE.CylinderGeometry(0.06, 0.17, 1.7, 5);
   snagMain.translate(0, 0.85, 0);
   const snagBranchL = new THREE.CylinderGeometry(0.03, 0.07, 0.72, 4);
@@ -340,26 +310,21 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     roughness: 0.94,
   });
 
-  const pinePlacements: PropPlacement[] = [];
-  const broadPlacements: PropPlacement[] = [];
   const deadPlacements: PropPlacement[] = [];
   const grassPlacements: PropPlacement[] = [];
-  const flowerPlacements: PropPlacement[] = [];
-  const reedPlacements: PropPlacement[] = [];
   const rockPlacements: PropPlacement[] = [];
 
-  for (let i = 0; i < 850; i += 1) {
+  for (let i = 0; i < 650 && deadPlacements.length < 28; i += 1) {
     const rad = Math.sqrt(rng()) * (extent - 8);
     const ang = rng() * Math.PI * 2;
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
-    // Keep foreground preview corridor open so meadow/cove animals read clearly.
     if (Math.hypot(x - 1.5, z - 5) < 5.5) continue;
 
     const s = terrain.sample(x, z);
     if (s.height < 0.35 || s.slope > 0.62 || s.biome === 'snow_peak') continue;
 
-    if ((s.biome === 'dirt' || (s.biome === 'lava' && s.lavaIntensity < 0.18)) && deadPlacements.length < 34) {
+    if (s.biome === 'dirt' || (s.biome === 'lava' && s.lavaIntensity < 0.18)) {
       deadPlacements.push({
         x,
         z,
@@ -370,41 +335,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         tiltZ: (rng() - 0.5) * 0.14,
         priority: rng(),
       });
-      continue;
-    }
-
-    if (s.biome === 'lava' || s.lavaIntensity > 0.08) continue;
-
-    if ((s.biome === 'forest' || s.biome === 'mountain' || s.treeDensity > 0.18) && pinePlacements.length < 185) {
-      pinePlacements.push({
-        x,
-        z,
-        baseY: s.height - 0.06,
-        scale: 0.76 + rng() * 0.68,
-        rotY: rng() * Math.PI * 2,
-        tiltX: 0,
-        tiltZ: 0,
-        priority: rng(),
-      });
-    } else if (
-      (s.biome === 'forest' || s.biome === 'flower_meadow' || (s.biome === 'grass' && rng() < 0.3)) &&
-      s.height < 4.8 &&
-      broadPlacements.length < 84
-    ) {
-      broadPlacements.push({
-        x,
-        z,
-        baseY: s.height - 0.06,
-        scale: 0.74 + rng() * 0.6,
-        rotY: rng() * Math.PI * 2,
-        tiltX: 0,
-        tiltZ: 0,
-        priority: rng(),
-      });
     }
   }
 
-  for (let i = 0; i < 1200 && grassPlacements.length < 520; i += 1) {
+  for (let i = 0; i < 900 && grassPlacements.length < 320; i += 1) {
     const rad = Math.sqrt(rng()) * (extent - 10);
     const ang = rng() * Math.PI * 2;
     const x = Math.cos(ang) * rad;
@@ -423,54 +357,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       x,
       z,
       baseY: s.height - 0.02,
-      scale: 0.72 + rng() * 0.68,
+      scale: 0.58 + rng() * 0.45,
       rotY: rng() * Math.PI * 2,
       tiltX: 0,
       tiltZ: 0,
-      priority: rng(),
-    });
-  }
-
-  for (let i = 0; i < 800 && flowerPlacements.length < 210; i += 1) {
-    const rad = Math.sqrt(rng()) * (extent - 12);
-    const ang = rng() * Math.PI * 2;
-    const x = Math.cos(ang) * rad;
-    const z = Math.sin(ang) * rad;
-    const s = terrain.sample(x, z);
-    if (
-      (s.biome !== 'flower_meadow' && s.biome !== 'grass' && s.biome !== 'forest') ||
-      s.height < 0.28 ||
-      s.height > 4.6
-    ) {
-      continue;
-    }
-    flowerPlacements.push({
-      x,
-      z,
-      baseY: s.height,
-      scale: 0.75 + rng() * 0.65,
-      rotY: rng() * Math.PI * 2,
-      tiltX: 0,
-      tiltZ: 0,
-      priority: rng(),
-    });
-  }
-
-  for (let i = 0; i < 950 && reedPlacements.length < 130; i += 1) {
-    const rad = Math.sqrt(rng()) * (extent - 10);
-    const ang = rng() * Math.PI * 2;
-    const x = Math.cos(ang) * rad;
-    const z = Math.sin(ang) * rad;
-    const s = terrain.sample(x, z);
-    if (s.height < -0.35 || s.height > 0.35 || s.biome === 'lava') continue;
-    reedPlacements.push({
-      x,
-      z,
-      baseY: Math.max(s.height, WORLD.waterLevel - 0.18),
-      scale: 0.75 + rng() * 0.65,
-      rotY: rng() * Math.PI * 2,
-      tiltX: (rng() - 0.5) * 0.14,
-      tiltZ: (rng() - 0.5) * 0.14,
       priority: rng(),
     });
   }
@@ -521,44 +411,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     return dummy.matrix;
   }
 
-  const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, trunkMat, Math.max(1, pinePlacements.length));
-  const pineCanopies = new THREE.InstancedMesh(pineCanopyGeo, pineCanopyMat, Math.max(1, pinePlacements.length));
-  pineTrunks.name = 'trees-trunks';
-  pineCanopies.name = 'trees-canopies';
-
-  const pineHues = [Palette.moss, Palette.pineDark, 0x357a56];
-  pinePlacements.forEach((p, idx) => {
-    const mat = applySphericalMatrix(p, p.baseY);
-    pineTrunks.setMatrixAt(idx, mat);
-    pineCanopies.setMatrixAt(idx, mat);
-    cTmp.setHex(pineHues[idx % pineHues.length]!);
-    cTmp.offsetHSL(0, 0, ((idx * 13) % 7 - 3) * 0.012);
-    pineCanopies.setColorAt(idx, cTmp);
-  });
-  pineTrunks.instanceMatrix.needsUpdate = true;
-  pineCanopies.instanceMatrix.needsUpdate = true;
-  if (pineCanopies.instanceColor) pineCanopies.instanceColor.needsUpdate = true;
-  group.add(pineTrunks, pineCanopies);
-
-  const broadTrunks = new THREE.InstancedMesh(broadTrunkGeo, trunkMat, Math.max(1, broadPlacements.length));
-  const broadCanopies = new THREE.InstancedMesh(broadCrownGeo, broadCanopyMat, Math.max(1, broadPlacements.length));
-  broadTrunks.name = 'broadleaf-trunks';
-  broadCanopies.name = 'broadleaf-canopies';
-
-  const broadHues = [Palette.leaf, Palette.meadowLush, Palette.moss];
-  broadPlacements.forEach((p, idx) => {
-    const mat = applySphericalMatrix(p, p.baseY);
-    broadTrunks.setMatrixAt(idx, mat);
-    broadCanopies.setMatrixAt(idx, mat);
-    cTmp.setHex(broadHues[idx % broadHues.length]!);
-    cTmp.offsetHSL(0, 0, ((idx * 19) % 7 - 3) * 0.015);
-    broadCanopies.setColorAt(idx, cTmp);
-  });
-  broadTrunks.instanceMatrix.needsUpdate = true;
-  broadCanopies.instanceMatrix.needsUpdate = true;
-  if (broadCanopies.instanceColor) broadCanopies.instanceColor.needsUpdate = true;
-  group.add(broadTrunks, broadCanopies);
-
   const deadTrees = new THREE.InstancedMesh(deadTreeGeo, deadTreeMat, Math.max(1, deadPlacements.length));
   deadTrees.name = 'dead-trees';
   deadPlacements.forEach((p, idx) => {
@@ -567,16 +419,16 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   deadTrees.instanceMatrix.needsUpdate = true;
   group.add(deadTrees);
 
-  // Edible Grass Tufts (3-blade cluster InstancedMesh).
-  const blade1 = new THREE.ConeGeometry(0.08, 0.46, 3);
-  blade1.translate(0, 0.22, 0);
+  // Subtle ground turf blades responding to `tile.grassBiomass`.
+  const blade1 = new THREE.ConeGeometry(0.07, 0.36, 3);
+  blade1.translate(0, 0.17, 0);
   blade1.rotateZ(0.18);
-  const blade2 = new THREE.ConeGeometry(0.075, 0.52, 3);
-  blade2.translate(0, 0.25, 0);
+  const blade2 = new THREE.ConeGeometry(0.065, 0.4, 3);
+  blade2.translate(0, 0.19, 0);
   blade2.rotateZ(-0.16);
   blade2.rotateY(2.1);
-  const blade3 = new THREE.ConeGeometry(0.07, 0.4, 3);
-  blade3.translate(0, 0.19, 0);
+  const blade3 = new THREE.ConeGeometry(0.06, 0.32, 3);
+  blade3.translate(0, 0.15, 0);
   blade3.rotateX(0.2);
   blade3.rotateY(-2.0);
   const grassTuftGeo = mergeGeometries([blade1, blade2, blade3])!;
@@ -596,55 +448,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   });
   grassMesh.instanceMatrix.needsUpdate = true;
   group.add(grassMesh);
-
-  // Wildflowers.
-  const bloomCenter = new THREE.OctahedronGeometry(0.13, 0);
-  bloomCenter.translate(0, 0.28, 0);
-  const bloomSide = new THREE.OctahedronGeometry(0.1, 0);
-  bloomSide.translate(0.13, 0.22, 0.06);
-  const flowerGeo = mergeGeometries([bloomCenter, bloomSide])!;
-  bloomCenter.dispose();
-  bloomSide.dispose();
-
-  const flowerMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    flatShading: true,
-    roughness: 0.8,
-  });
-  const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, Math.max(1, flowerPlacements.length));
-  flowers.name = 'flowers';
-  const flowerPalette = [Palette.flowerPink, Palette.flowerYellow, Palette.flowerWhite];
-  flowerPlacements.forEach((p, idx) => {
-    flowers.setMatrixAt(idx, applySphericalMatrix(p, p.baseY));
-    cTmp.setHex(flowerPalette[idx % flowerPalette.length]!);
-    flowers.setColorAt(idx, cTmp);
-  });
-  flowers.instanceMatrix.needsUpdate = true;
-  if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
-  group.add(flowers);
-
-  // Reeds & Boulders.
-  const reedStalkA = new THREE.CylinderGeometry(0.025, 0.04, 0.95, 4);
-  reedStalkA.translate(0, 0.47, 0);
-  const reedStalkB = new THREE.CylinderGeometry(0.022, 0.035, 0.82, 4);
-  reedStalkB.rotateZ(0.14);
-  reedStalkB.translate(0.09, 0.4, 0.05);
-  const reedGeo = mergeGeometries([reedStalkA, reedStalkB])!;
-  reedStalkA.dispose();
-  reedStalkB.dispose();
-
-  const reedMat = new THREE.MeshStandardMaterial({
-    color: Palette.reed,
-    flatShading: true,
-    roughness: 0.88,
-  });
-  const reeds = new THREE.InstancedMesh(reedGeo, reedMat, Math.max(1, reedPlacements.length));
-  reeds.name = 'reeds';
-  reedPlacements.forEach((p, idx) => {
-    reeds.setMatrixAt(idx, applySphericalMatrix(p, p.baseY));
-  });
-  reeds.instanceMatrix.needsUpdate = true;
-  group.add(reeds);
 
   const rockGeo = new THREE.DodecahedronGeometry(0.55, 0);
   const rockMat = new THREE.MeshStandardMaterial({
@@ -781,45 +584,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     // 2. Rebuild molten lava fissure veins for active `lava` tiles & SW caldera.
     rebuildLavaFissures();
 
-    // 3. Per-tile `treeDensity` drives multi-tier pines & broadleaf trees!
-    const globalForestMul = THREE.MathUtils.clamp(0.55 + currentCover.forest * 1.9, 0.25, 1.35);
-    pinePlacements.forEach((p, idx) => {
-      const s = terrain.sample(p.x, p.z);
-      const density =
-        s.biome === 'lava' || s.height < 0.2
-          ? 0
-          : Math.max(s.treeDensity, s.biome === 'mountain' ? 0.25 : 0.12) * globalForestMul;
-      if (p.priority <= density) {
-        const m = applySphericalMatrix(p, s.height - 0.06, 0.78 + Math.min(0.4, density * 0.35));
-        pineTrunks.setMatrixAt(idx, m);
-        pineCanopies.setMatrixAt(idx, m);
-      } else {
-        pineTrunks.setMatrixAt(idx, hideMatrix);
-        pineCanopies.setMatrixAt(idx, hideMatrix);
-      }
-    });
-    pineTrunks.instanceMatrix.needsUpdate = true;
-    pineCanopies.instanceMatrix.needsUpdate = true;
-
-    broadPlacements.forEach((p, idx) => {
-      const s = terrain.sample(p.x, p.z);
-      const density =
-        s.biome === 'lava' || s.height < 0.2
-          ? 0
-          : Math.max(s.treeDensity, s.biome === 'flower_meadow' ? 0.32 : 0.14) * globalForestMul;
-      if (p.priority <= density) {
-        const m = applySphericalMatrix(p, s.height - 0.06, 0.76 + Math.min(0.38, density * 0.32));
-        broadTrunks.setMatrixAt(idx, m);
-        broadCanopies.setMatrixAt(idx, m);
-      } else {
-        broadTrunks.setMatrixAt(idx, hideMatrix);
-        broadCanopies.setMatrixAt(idx, hideMatrix);
-      }
-    });
-    broadTrunks.instanceMatrix.needsUpdate = true;
-    broadCanopies.instanceMatrix.needsUpdate = true;
-
-    // 4. Dead snags appear on stressed dirt / cooled lava edges.
+    // 3. Dead snags appear on stressed dirt / cooled lava edges.
     const stressRatio = THREE.MathUtils.clamp(
       0.3 + (currentCover.dirt + currentCover.lava * 2.2) * 1.3,
       0.18,
@@ -832,17 +597,17 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     });
     deadTrees.instanceMatrix.needsUpdate = true;
 
-    // 5. Edible grass tufts respond directly to local `tile.grassBiomass` (visibly thinning when grazed & regrowing)!
+    // 4. Ground turf responds directly to local `tile.grassBiomass` alongside `floraSystem` stands.
     let meanGrass = 0;
     grassPlacements.forEach((p, idx) => {
       const s = terrain.sample(p.x, p.z);
       const localBio = s.biome === 'lava' || s.height < 0.12 ? 0 : s.grassBiomass;
       meanGrass += localBio;
-      if (localBio > 0.05 && p.priority <= localBio * 1.15) {
-        const bladeHeight = 0.32 + localBio * 0.88;
+      if (localBio > 0.05 && p.priority <= localBio * 1.1) {
+        const bladeHeight = 0.3 + localBio * 0.72;
         grassMesh.setMatrixAt(
           idx,
-          applySphericalMatrix(p, s.height - 0.02, 0.75 + localBio * 0.35, bladeHeight),
+          applySphericalMatrix(p, s.height - 0.02, 0.72 + localBio * 0.28, bladeHeight),
         );
       } else {
         grassMesh.setMatrixAt(idx, hideMatrix);
@@ -854,34 +619,71 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       .lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
     grassMesh.instanceMatrix.needsUpdate = true;
 
-    // 6. Wildflower clusters scale with `flower_meadow` & local `grassBiomass`.
-    const flowerGlobal = THREE.MathUtils.clamp(0.45 + currentCover.meadow * 2.4, 0.12, 1.25);
-    flowerPlacements.forEach((p, idx) => {
-      const s = terrain.sample(p.x, p.z);
-      const bloomChance =
-        s.biome === 'lava' || s.height < 0.2
-          ? 0
-          : (s.biome === 'flower_meadow' ? 0.95 : 0.42) * s.grassBiomass * flowerGlobal;
-      flowers.setMatrixAt(
-        idx,
-        p.priority <= bloomChance
-          ? applySphericalMatrix(p, s.height, 0.72 + Math.min(0.4, s.grassBiomass * 0.4))
-          : hideMatrix,
-      );
-    });
-    flowers.instanceMatrix.needsUpdate = true;
-
     terrainDirty = false;
   }
 
-  // Initial build so first rendered frame has full terrain & flora.
+  let currentPond: PondWaterState = { ...DEFAULT_POND_WATER_STATE };
+  const colClearTint = new THREE.Color(0xffffff);
+  const colEutrophicTint = new THREE.Color(0x95b884);
+  const colHypoxicTint = new THREE.Color(0x6e8575);
+
+  function computeWaterVisuals(pond: PondWaterState): {
+    clarity: number;
+    baseOpacity: number;
+    roughness: number;
+    tint: THREE.Color;
+  } {
+    const oxygen = THREE.MathUtils.clamp(pond.dissolvedOxygen, 0, 1);
+    const light = THREE.MathUtils.clamp(pond.underwaterLight, 0, 1);
+    const cover = THREE.MathUtils.clamp(pond.floatingCover, 0, 1);
+
+    const clarity = THREE.MathUtils.clamp(
+      oxygen * 0.48 + light * 0.37 + (1 - cover) * 0.15,
+      0,
+      1,
+    );
+    const baseOpacity = THREE.MathUtils.lerp(0.92, 0.78, clarity);
+    const roughness = THREE.MathUtils.lerp(0.42, 0.21, clarity);
+
+    const eutrophicMix = THREE.MathUtils.clamp(cover * 0.65 + (1 - light) * 0.28, 0, 0.82);
+    const hypoxicMix = THREE.MathUtils.clamp((0.48 - oxygen) * 1.45, 0, 0.75);
+
+    const tint = colClearTint
+      .clone()
+      .lerp(colEutrophicTint, eutrophicMix)
+      .lerp(colHypoxicTint, hypoxicMix);
+
+    return { clarity, baseOpacity, roughness, tint };
+  }
+
+  let waterVisuals = computeWaterVisuals(currentPond);
+
+  const applyPondState = (pondState?: PondWaterState) => {
+    if (!pondState) return;
+    currentPond = { ...pondState };
+    waterVisuals = computeWaterVisuals(currentPond);
+    waterMat.color.copy(waterVisuals.tint);
+    waterMat.roughness = waterVisuals.roughness;
+    waterMat.opacity = waterVisuals.baseOpacity;
+  };
+
+  applyPondState(currentPond);
+
+  // Initial build so first rendered frame has full terrain & props.
   rebuildTerrainSurfaceAndProps();
 
-  const applyLandCover = (cover: LandCoverFractions, simTerrain?: TerrainGrid) => {
+  const applyLandCover = (
+    cover: LandCoverFractions,
+    simTerrain?: TerrainGrid,
+    pondState?: PondWaterState,
+  ) => {
     targetCover = { ...cover };
     if (simTerrain) {
       const gridChanged = terrain.setSimGrid(simTerrain);
       if (gridChanged) terrainDirty = true;
+    }
+    if (pondState) {
+      applyPondState(pondState);
     }
 
     if (!hasAppliedOnce) {
@@ -952,19 +754,20 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     smokeMesh.instanceMatrix.needsUpdate = true;
 
     if (reduceMotion) {
-      waterMat.opacity = 0.84;
+      waterMat.opacity = waterVisuals.baseOpacity;
       lavaMat.emissiveIntensity = 0.55;
       return;
     }
 
-    // Crystalline water facet wave shimmer.
+    // Crystalline water facet wave shimmer (damped slightly under dense floating duckweed/pads).
+    const waveCoverDamp = 1 - THREE.MathUtils.clamp(currentPond.floatingCover, 0, 1) * 0.55;
     const wPos = waterGeo.getAttribute('position') as THREE.BufferAttribute;
     const wVertCount = wPos.count;
     for (let v = 0; v < wVertCount; v += 1) {
       const vx = waterBaseXZ[v * 2]!;
       const vz = waterBaseXZ[v * 2 + 1]!;
       const depth = waterDepths[v]!;
-      const amp = Math.min(0.065, 0.015 + depth * 0.02);
+      const amp = Math.min(0.065, 0.015 + depth * 0.02) * waveCoverDamp;
       const wave =
         Math.sin(vx * 0.42 + time * 1.85) * Math.cos(vz * 0.38 - time * 1.45) * amp;
       terrain.spherePoint(vx, vz, terrain.waterLevel + 0.02 + wave, scratchPos);
@@ -972,11 +775,18 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     }
     wPos.needsUpdate = true;
 
-    waterMat.opacity = 0.82 + Math.sin(time * 1.3) * 0.04;
+    waterMat.opacity = waterVisuals.baseOpacity + Math.sin(time * 1.3) * 0.025;
     lavaMat.emissiveIntensity =
       (0.56 + Math.sin(time * 2.9) * 0.18 + Math.cos(time * 5.1) * 0.07) *
       THREE.MathUtils.clamp(0.75 + currentCover.lava * 4.5, 0.7, 1.75);
   };
+
+  const getWaterVisualState = (): WaterVisualState => ({
+    clarity: waterVisuals.clarity,
+    opacity: waterMat.opacity,
+    roughness: waterMat.roughness,
+    tintHex: waterMat.color.getHex(),
+  });
 
   const dispose = () => {
     const geometries = new Set<THREE.BufferGeometry>();
@@ -994,7 +804,15 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     group.clear();
   };
 
-  return { group, terrain, applyLandCover, update, dispose };
+  return {
+    group,
+    terrain,
+    applyLandCover,
+    applyPondState,
+    getWaterVisualState,
+    update,
+    dispose,
+  };
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
