@@ -12,6 +12,7 @@ import {
   FLORA_SPECIES_IDS,
   buildFloraMesh,
   clearFloraGeometryCache,
+  createFloraMesh,
   disposeFloraMesh,
   getFloraGeometryCacheSize,
   getFloraSpec,
@@ -194,11 +195,18 @@ describe('EcoBite botanical catalog & procedural 3D flora models', () => {
 
         const pos = obj.geometry.getAttribute('position');
         expect(pos.count).toBeGreaterThan(0);
+        let allFinite = true;
         for (let i = 0; i < pos.count; i += 1) {
-          expect(Number.isFinite(pos.getX(i))).toBe(true);
-          expect(Number.isFinite(pos.getY(i))).toBe(true);
-          expect(Number.isFinite(pos.getZ(i))).toBe(true);
+          if (
+            !Number.isFinite(pos.getX(i)) ||
+            !Number.isFinite(pos.getY(i)) ||
+            !Number.isFinite(pos.getZ(i))
+          ) {
+            allFinite = false;
+            break;
+          }
         }
+        expect(allFinite).toBe(true);
       });
 
       expect(meshCount).toBeGreaterThanOrEqual(4);
@@ -227,7 +235,7 @@ describe('EcoBite botanical catalog & procedural 3D flora models', () => {
     expect(cachedCountAfterFirstPass).toBeGreaterThan(10);
 
     for (const id of FLORA_SPECIES_IDS) {
-      const second = buildFloraMesh(id);
+      const second = createFloraMesh(id);
       disposeFloraMesh(second);
     }
     expect(getFloraGeometryCacheSize()).toBe(cachedCountAfterFirstPass);

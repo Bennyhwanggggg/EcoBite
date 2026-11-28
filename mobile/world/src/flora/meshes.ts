@@ -1587,6 +1587,9 @@ export function buildFloraMesh(
   });
 }
 
+/** Alias for `buildFloraMesh` matching world renderer factory conventions. */
+export const createFloraMesh = buildFloraMesh;
+
 /**
  * Disposes instance materials on a `FloraMeshGroup` without destroying shared
  * cached `BufferGeometry` buffers (unless `disposeSharedGeometries: true`).
