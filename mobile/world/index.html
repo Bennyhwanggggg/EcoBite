@@ -4,27 +4,50 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <title>EcoBite World</title>
+    <link rel="icon" href="data:," />
     <style>
       html,
-      body,
-      #app {
+      body {
+        position: fixed;
+        inset: 0;
         margin: 0;
+        padding: 0;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #1a2e1f;
+        background: #c8e0d8;
         touch-action: none;
+        overscroll-behavior: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
         font-family: Georgia, 'Times New Roman', serif;
+      }
+      #app {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        touch-action: none;
+        overscroll-behavior: none;
       }
       canvas {
         display: block;
         width: 100%;
         height: 100%;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        outline: none;
       }
       #hud {
+        display: none;
         position: absolute;
         left: 16px;
         bottom: 24px;
@@ -35,11 +58,14 @@
         pointer-events: none;
         max-width: 90%;
       }
+      body.show-debug #hud {
+        display: block;
+      }
     </style>
   </head>
   <body>
     <div id="app">
-      <div id="hud">EcoBite sphere patch · loading…</div>
+      <div id="hud">EcoBite world</div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

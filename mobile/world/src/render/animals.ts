@@ -1,345 +1,739 @@
 import * as THREE from 'three';
 
 import { ANIMAL_SPECIES, type AnimalSpeciesId } from '../sim/species';
-import { Palette } from './palette';
+import type { AnimalEntity } from '../sim/types';
+import {
+  RENDER_ELEVATION_SCALE,
+  RENDER_HORIZONTAL_SCALE,
+  WORLD,
+} from './palette';
+import {
+  buildAnimalRig,
+  buildRigAnimationClips,
+  isRenderAnimalSpecies,
+  ModelResourcePool,
+  poseAnimalRig,
+  RENDER_ANIMAL_SPECIES,
+  SPECIES_RENDER_SPECS,
+  type AnimalActionState,
+  type AnimalRig,
+  type RenderAnimalSpeciesId,
+} from './speciesModels';
+import { createTerrainField, type TerrainField } from './terrain';
 
-/** Species rendered as low-poly placeholders — aligned with sim ANIMAL_SPECIES. */
+export {
+  buildAnimalRig,
+  isRenderAnimalSpecies,
+  ModelResourcePool,
+  poseAnimalRig,
+  RENDER_ANIMAL_SPECIES,
+  SPECIES_RENDER_SPECS,
+  type AnimalActionState,
+  type AnimalRig,
+  type RenderAnimalSpeciesId,
+};
+
+/** All 14 low-poly species aligned 1:1 with `sim/species.ts`. */
 export const ANIMAL_TYPES = ANIMAL_SPECIES;
 
 export type AnimalType = AnimalSpeciesId;
 
+/** Flexible entity input supporting both `sim/types.ts` `AnimalEntity` and lightweight test inputs. */
+export type SimpleEntityInput = {
+  id: string;
+  speciesId: string;
+  x: number;
+  z: number;
+  y?: number;
+  vx?: number;
+  vz?: number;
+  heading?: number;
+  state?: string;
+  animState?: string;
+  scale?: number;
+  juvenile?: boolean;
+  alive?: boolean;
+  health?: number;
+};
+
+export type RenderEntityInput = AnimalEntity | SimpleEntityInput;
+
 /**
- * Map aggregate sim stock → capped on-sphere agent count.
- * Near-zero stocks hide (no forced placeholder) so Insights 0 matches the world.
+ * Exact integer agent count for a species stock:
+ * - `< 0.5` or non-finite → `0` (never invent meshes when count is 0!)
+ * - `>= 0.5` → exact `Math.round(count)` without artificial clamping (unless an explicit `cap` is passed).
  */
-export function representativeAgentCount(count: number, cap = 6): number {
+export function representativeAgentCount(count: number, cap?: number): number {
   if (!Number.isFinite(count) || count < 0.5) return 0;
-  return Math.min(cap, Math.max(1, Math.round(count)));
+  const exact = Math.max(1, Math.round(count));
+  return typeof cap === 'number' ? Math.min(cap, exact) : exact;
 }
 
 export type AnimalAgent = {
+  id: string;
   speciesId: AnimalType;
+  rig: AnimalRig;
   root: THREE.Group;
   mixer: THREE.AnimationMixer;
   idleAction: THREE.AnimationAction;
   walkAction: THREE.AnimationAction;
-  /** Wander center in local tangent space. */
+  /** Current position in render spherical patch coordinates `(x, z)`. */
+  x: number;
+  z: number;
+  targetX: number;
+  targetZ: number;
+  /** Optional explicit flight/swim altitude in render units above sea level. */
+  targetAltitude: number | null;
+  currentAltitude: number | null;
+  vx: number;
+  vz: number;
+  heading: number;
+  turnRate: number;
+  actionState: AnimalActionState;
+  juvenile: boolean;
+  scaleFactor: number;
+  dyingProgress: number;
   home: THREE.Vector3;
   phase: number;
   speed: number;
+  liveDriven: boolean;
+  stateTimer: number;
 };
 
 export type AnimalSystem = {
   group: THREE.Group;
   agents: AnimalAgent[];
-  /** Cap visible agents for mid-tier devices. */
   maxAgents: number;
+  terrain: TerrainField;
   update: (dt: number, reduceMotion: boolean) => void;
-  /** Sync representative counts from sim snapshot (capped). */
+  /** Sync exact integer species counts when spatial entities are not provided. */
   syncCounts: (counts: Record<string, number>) => void;
+  /** Sync 1:1 with `session.state.entities` (`AnimalEntity[]`). */
+  syncEntities: (entities: readonly RenderEntityInput[]) => void;
+  /** Count currently visible agents, optionally filtered by speciesId. */
+  getVisibleCount: (speciesId?: string) => number;
   dispose: () => void;
 };
 
-const BODY: Record<AnimalType, { color: number; scale: number }> = {
-  rabbit: { color: 0xc8b89a, scale: 0.55 },
-  deer: { color: 0xa67c52, scale: 1.05 },
-  fox: { color: 0xd97336, scale: 0.72 },
-  wolf: { color: 0x6d7278, scale: 0.9 },
-  bear: { color: 0x4a3728, scale: 1.25 },
-  fish: { color: 0x3a8bb8, scale: 0.5 },
-  dolphin: { color: 0x5c8fa8, scale: 0.95 },
-  shark: { color: 0x4b5d6b, scale: 1.15 },
-  turtle: { color: 0x4f7a52, scale: 0.6 },
-  crocodile: { color: 0x3d5c3a, scale: 1.0 },
-  frog: { color: 0x6ab04c, scale: 0.38 },
-  bird: { color: 0x5fa86b, scale: 0.45 },
-  falcon: { color: 0x8b6a4a, scale: 0.55 },
-  seagull: { color: 0xe8eef2, scale: 0.5 },
-};
+function isFullSimEntity(e: RenderEntityInput): e is AnimalEntity {
+  return 'position' in e && typeof e.position === 'object' && e.position !== null;
+}
 
-function makeBody(species: AnimalType): THREE.Group {
-  const root = new THREE.Group();
-  root.name = `placeholder:${species}`;
-  const { color, scale } = BODY[species];
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    flatShading: true,
-    roughness: 0.85,
-  });
+function resolveActionState(
+  species: RenderAnimalSpeciesId,
+  rawState: string | undefined,
+  rawAnimState: string | undefined,
+  speedMag: number,
+  inWater: boolean,
+  airborne: boolean,
+  alive: boolean,
+): AnimalActionState {
+  if (!alive || rawState === 'dying' || rawAnimState === 'dying') return 'dying';
+  const habitat = SPECIES_RENDER_SPECS[species].habitat;
 
-  if (species === 'fish') {
-    const body = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.55, 5), mat);
-    body.rotation.z = Math.PI / 2;
-    const fin = new THREE.Mesh(
-      new THREE.ConeGeometry(0.1, 0.22, 4),
-      new THREE.MeshStandardMaterial({ color: Palette.deep, flatShading: true }),
-    );
-    fin.position.set(-0.28, 0.05, 0);
-    root.add(body, fin);
-  } else if (species === 'bird' || species === 'falcon' || species === 'seagull') {
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 4), mat);
-    body.scale.set(1.2, 0.7, 0.9);
-    const wingGeo = new THREE.BoxGeometry(0.55, 0.04, 0.18);
-    const wingL = new THREE.Mesh(wingGeo, mat);
-    const wingR = new THREE.Mesh(wingGeo, mat);
-    wingL.position.set(-0.22, 0.02, 0);
-    wingR.position.set(0.22, 0.02, 0);
-    wingL.name = 'wingL';
-    wingR.name = 'wingR';
-    const beak = new THREE.Mesh(
-      new THREE.ConeGeometry(0.04, 0.12, 4),
-      new THREE.MeshStandardMaterial({ color: 0xe8c547, flatShading: true }),
-    );
-    beak.rotation.z = -Math.PI / 2;
-    beak.position.set(0.22, 0, 0);
-    root.add(body, wingL, wingR, beak);
-  } else {
-    // Quadruped family: body + head + simple legs.
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.28, 0.28), mat);
-    torso.position.y = 0.28;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.2), mat);
-    head.position.set(0.32, 0.38, 0);
-    const legGeo = new THREE.BoxGeometry(0.08, 0.28, 0.08);
-    const legs = [-1, 1].flatMap((x) =>
-      [-1, 1].map((z) => {
-        const leg = new THREE.Mesh(legGeo, mat);
-        leg.position.set(x * 0.18, 0.14, z * 0.1);
-        return leg;
-      }),
-    );
-    if (species === 'deer') {
-      const antlerMat = new THREE.MeshStandardMaterial({
-        color: Palette.sand,
-        flatShading: true,
-      });
-      const a1 = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.28, 4), antlerMat);
-      const a2 = a1.clone();
-      a1.position.set(0.28, 0.58, -0.06);
-      a2.position.set(0.28, 0.58, 0.06);
-      root.add(a1, a2);
+  if (habitat === 'aerial') {
+    if (!airborne) {
+      if (rawState === 'eat' || rawState === 'forage' || rawAnimState === 'eat') return 'eat';
+      return speedMag > 0.2 ? 'walk' : 'idle';
     }
-    if (species === 'bear') {
-      torso.scale.set(1.15, 1.2, 1.25);
-      head.scale.set(1.15, 1.1, 1.1);
-    }
-    if (species === 'rabbit') {
-      const ear = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, 0.22, 0.04),
-        mat,
-      );
-      const ear2 = ear.clone();
-      ear.position.set(0.28, 0.55, -0.05);
-      ear2.position.set(0.28, 0.55, 0.05);
-      root.add(ear, ear2);
-      torso.scale.set(0.75, 0.85, 0.9);
-    }
-    root.add(torso, head, ...legs);
+    if (rawState === 'hunt') return 'hunt';
+    return 'fly';
   }
 
-  root.scale.setScalar(scale);
-  return root;
-}
+  if (habitat === 'aquatic') {
+    if (rawState === 'hunt' || rawState === 'eat') return 'hunt';
+    return 'swim';
+  }
 
-function makeClips(root: THREE.Object3D): {
-  idle: THREE.AnimationClip;
-  walk: THREE.AnimationClip;
-} {
-  // Procedural clips on the placeholder root — same mixer API as future glTF.
-  const idle = new THREE.AnimationClip('idle', 1.2, [
-    new THREE.NumberKeyframeTrack(
-      '.position[y]',
-      [0, 0.6, 1.2],
-      [0, 0.06, 0],
-    ),
-    new THREE.NumberKeyframeTrack(
-      '.rotation[x]',
-      [0, 0.6, 1.2],
-      [0, 0.04, 0],
-    ),
-  ]);
+  if (habitat === 'amphibious' && inWater) {
+    if (rawState === 'hunt') return 'hunt';
+    return 'swim';
+  }
 
-  const walk = new THREE.AnimationClip('walk', 0.8, [
-    new THREE.NumberKeyframeTrack(
-      '.position[y]',
-      [0, 0.2, 0.4, 0.6, 0.8],
-      [0, 0.08, 0, 0.08, 0],
-    ),
-    new THREE.NumberKeyframeTrack(
-      '.rotation[y]',
-      [0, 0.4, 0.8],
-      [-0.08, 0.08, -0.08],
-    ),
-  ]);
-
-  // Keep root reference so tracks resolve; unused param documents GLB swap point.
-  void root;
-  return { idle, walk };
-}
-
-function placeOnRing(
-  index: number,
-  total: number,
-  radius: number,
-  jitter: number,
-): THREE.Vector3 {
-  const a = (index / Math.max(total, 1)) * Math.PI * 2;
-  const r = radius + ((index * 17) % 7) * jitter;
-  return new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
+  if (rawState === 'hunt') return 'hunt';
+  if (rawState === 'eat' || rawState === 'forage' || rawAnimState === 'eat') return 'eat';
+  if (rawState === 'flee' || rawAnimState === 'run') return 'run';
+  if (rawAnimState === 'walk' || rawState === 'wander' || rawState === 'mate' || speedMag > 0.25) {
+    return 'walk';
+  }
+  return 'idle';
 }
 
 export function createAnimalSystem(options?: {
   maxAgents?: number;
   seed?: number;
+  terrain?: TerrainField;
 }): AnimalSystem {
-  const maxAgents = options?.maxAgents ?? 48;
+  const maxAgents = options?.maxAgents ?? 512;
+  const seed = options?.seed ?? 20261128;
+  const terrain =
+    options?.terrain ??
+    createTerrainField(seed, undefined, WORLD.sphereRadius, WORLD.worldRadius);
+
   const group = new THREE.Group();
   group.name = 'animals';
+
+  const pool = new ModelResourcePool();
   const agents: AnimalAgent[] = [];
+  const inactiveBySpecies = new Map<AnimalType, AnimalAgent[]>();
+  const activeByEntityId = new Map<string, AnimalAgent>();
+  let spawnCounter = 0;
 
-  // Seed one of each type so diversity is visible even before sim sync.
-  ANIMAL_TYPES.forEach((species, i) => {
-    const home = placeOnRing(i, ANIMAL_TYPES.length, 3.2, 0.35);
-    // Fish prefer water (+X shore in biome layout).
-    if (species === 'fish') home.set(4.2, 0.15, -1.5);
-    if (species === 'seagull') home.set(5.2, 0.8, -2.2);
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const scratchPos = new THREE.Vector3();
+  const scratchNormal = new THREE.Vector3();
+  const alignQuat = new THREE.Quaternion();
+  const yawQuat = new THREE.Quaternion();
 
-    const root = makeBody(species);
-    root.position.copy(home);
-    if (species === 'fish') root.position.y = 0.25;
-    else if (species === 'bird' || species === 'falcon' || species === 'seagull') {
-      root.position.y = 1.2 + (i % 3) * 0.25;
+  function placeAgentOnSphere(agent: AnimalAgent, verticalOffset = 0): void {
+    const spec = agent.rig.spec;
+    const sample = terrain.sample(agent.x, agent.z);
+    let baseElevation: number;
+
+    if (spec.habitat === 'aquatic') {
+      const floorClearance = sample.height + 0.16;
+      baseElevation = Math.max(floorClearance, terrain.waterLevel + spec.swimDepth);
+    } else if (spec.habitat === 'aerial') {
+      const groundOrWater = Math.max(sample.height, terrain.waterLevel);
+      if (
+        agent.actionState === 'idle' ||
+        agent.actionState === 'eat' ||
+        agent.actionState === 'walk'
+      ) {
+        baseElevation = groundOrWater + 0.14;
+      } else if (agent.currentAltitude !== null) {
+        baseElevation = Math.max(groundOrWater + 1.4, agent.currentAltitude);
+      } else {
+        baseElevation = groundOrWater + spec.flightAltitude;
+      }
+    } else if (spec.habitat === 'amphibious') {
+      if (sample.height < terrain.waterLevel - 0.04) {
+        baseElevation = terrain.waterLevel + spec.swimDepth;
+      } else {
+        baseElevation = Math.max(sample.height, terrain.waterLevel);
+      }
     } else {
-      root.position.y = 0;
+      baseElevation = Math.max(sample.height, terrain.waterLevel + 0.03);
     }
 
-    const mixer = new THREE.AnimationMixer(root);
-    const clips = makeClips(root);
-    const idleAction = mixer.clipAction(clips.idle);
-    const walkAction = mixer.clipAction(clips.walk);
-    idleAction.play();
-    walkAction.setEffectiveWeight(0);
-    walkAction.play();
+    terrain.spherePoint(agent.x, agent.z, baseElevation + verticalOffset, scratchPos);
+    if (
+      spec.habitat === 'terrestrial' ||
+      (spec.habitat === 'amphibious' && sample.height >= terrain.waterLevel)
+    ) {
+      terrain.surfaceNormal(agent.x, agent.z, scratchNormal);
+      const radial = terrain.sphereNormal(agent.x, agent.z);
+      scratchNormal.lerp(radial, 0.48).normalize();
+    } else {
+      terrain.sphereNormal(agent.x, agent.z, scratchNormal);
+    }
 
-    group.add(root);
-    agents.push({
+    alignQuat.setFromUnitVectors(upAxis, scratchNormal);
+    yawQuat.setFromAxisAngle(upAxis, agent.heading);
+    alignQuat.multiply(yawQuat);
+
+    agent.root.position.copy(scratchPos);
+    agent.root.quaternion.copy(alignQuat);
+  }
+
+  function acquireAgent(species: AnimalType, id: string): AnimalAgent {
+    const bucket = inactiveBySpecies.get(species);
+    if (bucket && bucket.length > 0) {
+      const reused = bucket.pop()!;
+      reused.id = id;
+      reused.root.visible = true;
+      reused.dyingProgress = 0;
+      return reused;
+    }
+
+    const idx = spawnCounter++;
+    const rig = buildAnimalRig(species, pool, seed + idx);
+    const clips = buildRigAnimationClips(rig);
+    const mixer = new THREE.AnimationMixer(rig.root);
+    const idleAction = mixer.clipAction(clips.idle);
+    const walkAction = mixer.clipAction(clips.move);
+    idleAction.play();
+    walkAction.play();
+    walkAction.setEffectiveWeight(0);
+
+    const speciesIdx = RENDER_ANIMAL_SPECIES.indexOf(species);
+    const start = terrain.findHabitatPoint(rig.spec.habitat, idx, speciesIdx);
+    group.add(rig.root);
+
+    const agent: AnimalAgent = {
+      id,
       speciesId: species,
-      root,
+      rig,
+      root: rig.root,
       mixer,
       idleAction,
       walkAction,
-      home: home.clone(),
-      phase: i * 0.9,
-      speed: 0.35 + (i % 4) * 0.08,
-    });
-  });
+      x: start.x,
+      z: start.z,
+      targetX: start.x,
+      targetZ: start.z,
+      targetAltitude: null,
+      currentAltitude: null,
+      vx: 0,
+      vz: 0,
+      heading: (idx * 1.7) % (Math.PI * 2),
+      turnRate: 0,
+      actionState: defaultLocomotion(species, start.sample.height - terrain.waterLevel),
+      juvenile: false,
+      scaleFactor: 1,
+      dyingProgress: 0,
+      home: new THREE.Vector3(start.x, 0, start.z),
+      phase: (idx * 1.13) % (Math.PI * 2),
+      speed: rig.spec.cruiseSpeed * (0.85 + ((idx * 7) % 5) * 0.07),
+      liveDriven: false,
+      stateTimer: 1.5 + (idx % 5) * 0.9,
+    };
 
-  const scratch = new THREE.Vector3();
+    const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.5, 0, 0);
+    placeAgentOnSphere(agent, posed.verticalOffset);
+    agents.push(agent);
+    return agent;
+  }
 
-  const update = (dt: number, reduceMotion: boolean) => {
-    for (const agent of agents) {
-      if (!agent.root.visible) continue;
-      if (reduceMotion) {
-        agent.mixer.setTime(0);
-        continue;
+  function releaseAgent(agent: AnimalAgent): void {
+    agent.root.visible = false;
+    agent.liveDriven = false;
+    const list = inactiveBySpecies.get(agent.speciesId) ?? [];
+    list.push(agent);
+    inactiveBySpecies.set(agent.speciesId, list);
+  }
+
+  function defaultLocomotion(species: AnimalType, relHeight: number): AnimalActionState {
+    const habitat = SPECIES_RENDER_SPECS[species].habitat;
+    if (habitat === 'aerial') return 'fly';
+    if (habitat === 'aquatic') return 'swim';
+    if (habitat === 'amphibious') return relHeight < -0.05 ? 'swim' : 'walk';
+    return 'walk';
+  }
+
+  function pickAutonomousWaypoint(agent: AnimalAgent, stepSeed: number): void {
+    const spec = agent.rig.spec;
+    const roamRadius =
+      spec.habitat === 'aerial'
+        ? 16
+        : spec.habitat === 'aquatic'
+          ? 11
+          : spec.habitat === 'amphibious'
+            ? 6.5
+            : 9.5;
+    const ang = agent.heading + Math.sin(stepSeed * 2.3 + agent.phase) * 1.65;
+    const candX = agent.home.x + Math.cos(ang) * roamRadius;
+    const candZ = agent.home.z + Math.sin(ang) * roamRadius;
+    const valid = terrain.constrainToHabitat(candX, candZ, spec.habitat);
+    agent.targetX = valid.x;
+    agent.targetZ = valid.z;
+  }
+
+  const syncEntities = (entities: readonly RenderEntityInput[]) => {
+    for (const a of agents) {
+      if (a.root.visible && !activeByEntityId.has(a.id)) {
+        releaseAgent(a);
       }
-      agent.mixer.update(dt);
+    }
 
-      const flying =
-        agent.speciesId === 'bird' ||
-        agent.speciesId === 'falcon' ||
-        agent.speciesId === 'seagull';
-      const aquatic = agent.speciesId === 'fish';
+    const seenIds = new Set<string>();
+    const limit = Math.min(entities.length, maxAgents);
 
-      agent.phase += dt * agent.speed;
-      const orbitR = aquatic ? 1.2 : flying ? 2.4 : 1.6;
-      const ox = Math.cos(agent.phase) * orbitR;
-      const oz = Math.sin(agent.phase) * orbitR;
-      scratch.set(agent.home.x + ox, agent.root.position.y, agent.home.z + oz);
+    for (let i = 0; i < limit; i += 1) {
+      const entity = entities[i]!;
+      const rawSpecies: string = entity.speciesId;
+      if (!isRenderAnimalSpecies(rawSpecies)) continue;
+      const species: AnimalType = rawSpecies;
 
-      // Blend walk when moving horizontally.
-      const moving = Math.hypot(scratch.x - agent.root.position.x, scratch.z - agent.root.position.z);
-      const walkW = THREE.MathUtils.clamp(moving * 8, 0, 1);
-      agent.walkAction.setEffectiveWeight(walkW);
-      agent.idleAction.setEffectiveWeight(1 - walkW * 0.7);
+      const uniqueId = seenIds.has(entity.id) ? `${entity.id}#${i}` : entity.id;
+      seenIds.add(uniqueId);
 
-      agent.root.position.x = THREE.MathUtils.damp(agent.root.position.x, scratch.x, 4, dt);
-      agent.root.position.z = THREE.MathUtils.damp(agent.root.position.z, scratch.z, 4, dt);
-      if (flying) {
-        agent.root.position.y = agent.home.y + 1.1 + Math.sin(agent.phase * 2) * 0.25;
-      } else if (aquatic) {
-        agent.root.position.y = 0.2 + Math.sin(agent.phase * 3) * 0.05;
+      let agent = activeByEntityId.get(uniqueId);
+      if (agent && agent.speciesId !== species) {
+        activeByEntityId.delete(uniqueId);
+        releaseAgent(agent);
+        agent = undefined;
       }
 
-      const faceX = scratch.x - agent.root.position.x;
-      const faceZ = scratch.z - agent.root.position.z;
-      if (Math.hypot(faceX, faceZ) > 0.001) {
-        agent.root.rotation.y = Math.atan2(faceX, faceZ);
+      const spec = SPECIES_RENDER_SPECS[species];
+      let rx: number;
+      let rz: number;
+      let rvx: number;
+      let rvz: number;
+      let heading: number | undefined;
+      let rawState: string | undefined;
+      let rawAnimState: string | undefined;
+      let scaleMul = 1;
+      let juvenile = false;
+      let alive = true;
+      let targetAlt: number | null = null;
+
+      if (isFullSimEntity(entity)) {
+        // Direct conversion from `sim/terrain.ts` [-24..+24] patch meters into 3D render units.
+        rx = entity.position.x * RENDER_HORIZONTAL_SCALE;
+        rz = entity.position.z * RENDER_HORIZONTAL_SCALE;
+        rvx = entity.velocity.vx * RENDER_HORIZONTAL_SCALE;
+        rvz = entity.velocity.vz * RENDER_HORIZONTAL_SCALE;
+        heading = entity.heading;
+        rawState = entity.state;
+        rawAnimState = entity.animState;
+        juvenile = entity.juvenile;
+        scaleMul =
+          typeof entity.scale === 'number' && entity.scale > 0
+            ? entity.scale
+            : juvenile
+              ? 0.62
+              : 1;
+        alive = entity.health > 0 && entity.state !== 'dying';
+        if (spec.habitat === 'aerial' && entity.state !== 'idle' && entity.state !== 'eat' && entity.state !== 'forage') {
+          targetAlt = Math.max(
+            terrain.heightAt(rx, rz) + spec.flightAltitude * 0.75,
+            entity.position.y * RENDER_ELEVATION_SCALE,
+          );
+        }
+      } else {
+        rx = entity.x;
+        rz = entity.z;
+        rvx = entity.vx ?? 0;
+        rvz = entity.vz ?? 0;
+        heading = entity.heading;
+        rawState = entity.state;
+        rawAnimState = entity.animState;
+        juvenile = Boolean(entity.juvenile);
+        scaleMul =
+          typeof entity.scale === 'number' && entity.scale > 0
+            ? entity.scale
+            : juvenile
+              ? 0.62
+              : 1;
+        alive = entity.alive !== false && (entity.health === undefined || entity.health > 0);
+        if (spec.habitat === 'aerial' && rawState !== 'idle' && rawState !== 'eat') {
+          targetAlt =
+            typeof entity.y === 'number'
+              ? entity.y
+              : Math.max(terrain.heightAt(rx, rz), terrain.waterLevel) + spec.flightAltitude;
+        }
+      }
+
+      // Preserve dying location on lava; otherwise ensure valid water/land contour.
+      const finalPos =
+        !alive || rawState === 'dying'
+          ? { x: rx, z: rz, sample: terrain.sample(rx, rz) }
+          : terrain.constrainToHabitat(rx, rz, spec.habitat);
+
+      const isNewlySpawned = !agent;
+      if (!agent) {
+        agent = acquireAgent(species, uniqueId);
+        agent.x = finalPos.x;
+        agent.z = finalPos.z;
+        agent.currentAltitude = targetAlt;
+        activeByEntityId.set(uniqueId, agent);
+      }
+
+      agent.liveDriven = true;
+      agent.root.visible = true;
+      agent.targetX = finalPos.x;
+      agent.targetZ = finalPos.z;
+      agent.targetAltitude = targetAlt;
+      if (isNewlySpawned || agent.currentAltitude === null) {
+        agent.currentAltitude = targetAlt;
+      }
+      agent.vx = rvx;
+      agent.vz = rvz;
+      agent.juvenile = juvenile;
+      agent.scaleFactor = scaleMul;
+      agent.root.scale.setScalar(spec.scale * scaleMul);
+
+      if (typeof heading === 'number' && Number.isFinite(heading)) {
+        if (isNewlySpawned) {
+          agent.heading = heading;
+        }
+      } else if (Math.hypot(rvx, rvz) > 0.02 && isNewlySpawned) {
+        agent.heading = Math.atan2(rvx, rvz);
+      }
+
+      const inWater = finalPos.sample.height < terrain.waterLevel - 0.03;
+      const airborne = targetAlt !== null;
+      const speedMag = Math.hypot(rvx, rvz);
+
+      agent.actionState = resolveActionState(
+        species,
+        rawState,
+        rawAnimState,
+        speedMag,
+        inWater,
+        airborne,
+        alive,
+      );
+      if (agent.actionState === 'dying') {
+        agent.dyingProgress = Math.max(0.35, agent.dyingProgress);
+      } else {
+        agent.dyingProgress = 0;
+      }
+
+      const posed = poseAnimalRig(
+        agent.rig,
+        agent.actionState,
+        agent.phase,
+        Math.min(1.6, speedMag / Math.max(0.5, spec.cruiseSpeed)),
+        agent.turnRate,
+        agent.dyingProgress,
+      );
+      placeAgentOnSphere(agent, posed.verticalOffset);
+    }
+
+    for (const [id, agent] of [...activeByEntityId.entries()]) {
+      if (!seenIds.has(id)) {
+        activeByEntityId.delete(id);
+        releaseAgent(agent);
       }
     }
   };
 
   const syncCounts = (counts: Record<string, number>) => {
-    // Match populationCounts / Insights — 0 stock ⇒ hidden, else 1..cap agents.
-    const bySpecies = new Map<AnimalType, AnimalAgent[]>();
-    for (const a of agents) {
-      const list = bySpecies.get(a.speciesId) ?? [];
-      list.push(a);
-      bySpecies.set(a.speciesId, list);
+    if (activeByEntityId.size > 0) {
+      for (const [, agent] of activeByEntityId) {
+        releaseAgent(agent);
+      }
+      activeByEntityId.clear();
     }
 
-    for (const species of ANIMAL_TYPES) {
-      const desired = representativeAgentCount(counts[species] ?? 0);
-      let list = bySpecies.get(species) ?? [];
+    const visibleBySpecies = new Map<AnimalType, AnimalAgent[]>();
+    for (const a of agents) {
+      if (!a.root.visible) continue;
+      const list = visibleBySpecies.get(a.speciesId) ?? [];
+      list.push(a);
+      visibleBySpecies.set(a.speciesId, list);
+    }
 
-      while (list.length < desired && agents.length < maxAgents) {
-        const home = placeOnRing(agents.length, maxAgents, 3.5, 0.4);
-        if (species === 'fish') home.set(4.2 + list.length * 0.3, 0.15, -1.5);
-        const root = makeBody(species);
-        root.position.copy(home);
-        const mixer = new THREE.AnimationMixer(root);
-        const clips = makeClips(root);
-        const idleAction = mixer.clipAction(clips.idle);
-        const walkAction = mixer.clipAction(clips.walk);
-        idleAction.play();
-        walkAction.play();
-        walkAction.setEffectiveWeight(0);
-        group.add(root);
-        const agent: AnimalAgent = {
-          speciesId: species,
-          root,
-          mixer,
-          idleAction,
-          walkAction,
-          home: home.clone(),
-          phase: agents.length * 0.7,
-          speed: 0.4,
-        };
-        agents.push(agent);
-        list = [...list, agent];
-        bySpecies.set(species, list);
+    let totalVisible = 0;
+    for (const list of visibleBySpecies.values()) totalVisible += list.length;
+
+    for (let sIdx = 0; sIdx < RENDER_ANIMAL_SPECIES.length; sIdx += 1) {
+      const species = RENDER_ANIMAL_SPECIES[sIdx]!;
+      const desired = representativeAgentCount(counts[species] ?? 0);
+      const current = visibleBySpecies.get(species) ?? [];
+
+      while (current.length > desired) {
+        const removed = current.pop()!;
+        releaseAgent(removed);
+        totalVisible -= 1;
       }
 
-      list.forEach((agent, idx) => {
-        agent.root.visible = idx < desired;
-      });
+      while (current.length < desired && totalVisible < maxAgents) {
+        const slotIndex = current.length;
+        const agent = acquireAgent(species, `count:${species}:${slotIndex}`);
+        agent.liveDriven = false;
+        agent.juvenile = false;
+        agent.scaleFactor = 1;
+        agent.root.scale.setScalar(agent.rig.spec.scale);
+        const homePt = terrain.findHabitatPoint(agent.rig.spec.habitat, slotIndex, sIdx);
+        agent.home.set(homePt.x, 0, homePt.z);
+        agent.x = homePt.x;
+        agent.z = homePt.z;
+        pickAutonomousWaypoint(agent, slotIndex + sIdx);
+        agent.actionState = defaultLocomotion(
+          species,
+          homePt.sample.height - terrain.waterLevel,
+        );
+        const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.6, 0, 0);
+        placeAgentOnSphere(agent, posed.verticalOffset);
+        current.push(agent);
+        totalVisible += 1;
+      }
+
+      visibleBySpecies.set(species, current);
     }
+  };
+
+  let clockAcc = 0;
+
+  const update = (dt: number, reduceMotion: boolean) => {
+    clockAcc += dt;
+
+    for (const agent of agents) {
+      if (!agent.root.visible) continue;
+
+      if (reduceMotion) {
+        agent.mixer.setTime(0);
+        if (agent.liveDriven) {
+          agent.x = agent.targetX;
+          agent.z = agent.targetZ;
+          agent.currentAltitude = agent.targetAltitude;
+        }
+        const posed = poseAnimalRig(agent.rig, 'idle', 0, 0, 0, agent.dyingProgress);
+        placeAgentOnSphere(agent, posed.verticalOffset);
+        continue;
+      }
+
+      agent.mixer.update(dt);
+      const spec = agent.rig.spec;
+
+      if (agent.actionState === 'dying') {
+        agent.dyingProgress = Math.min(1, agent.dyingProgress + dt * 0.9);
+        const posed = poseAnimalRig(agent.rig, 'dying', agent.phase, 0, 0, agent.dyingProgress);
+        placeAgentOnSphere(agent, posed.verticalOffset);
+        continue;
+      }
+
+      const prevX = agent.x;
+      const prevZ = agent.z;
+
+      if (agent.liveDriven) {
+        const nextX = THREE.MathUtils.damp(
+          agent.x + agent.vx * dt * 0.3,
+          agent.targetX,
+          9.0,
+          dt,
+        );
+        const nextZ = THREE.MathUtils.damp(
+          agent.z + agent.vz * dt * 0.3,
+          agent.targetZ,
+          9.0,
+          dt,
+        );
+        const valid = terrain.constrainToHabitat(nextX, nextZ, spec.habitat);
+        agent.x = valid.x;
+        agent.z = valid.z;
+        if (agent.targetAltitude !== null) {
+          agent.currentAltitude =
+            agent.currentAltitude === null
+              ? agent.targetAltitude
+              : THREE.MathUtils.damp(agent.currentAltitude, agent.targetAltitude, 6, dt);
+        } else {
+          agent.currentAltitude = null;
+        }
+      } else {
+        agent.stateTimer -= dt;
+        const dx = agent.targetX - agent.x;
+        const dz = agent.targetZ - agent.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (agent.stateTimer <= 0 || dist < 0.55) {
+          pickAutonomousWaypoint(agent, clockAcc + agent.phase);
+          const sample = terrain.sample(agent.x, agent.z);
+          const relH = sample.height - terrain.waterLevel;
+          const roll = Math.abs(Math.sin(clockAcc * 1.9 + agent.phase * 3.1));
+
+          if (spec.habitat === 'aerial') {
+            agent.actionState = roll > 0.88 ? 'hunt' : 'fly';
+            agent.stateTimer = agent.actionState === 'hunt' ? 1.4 : 4.5;
+          } else if (spec.habitat === 'aquatic') {
+            agent.actionState = roll > 0.85 && agent.speciesId === 'shark' ? 'hunt' : 'swim';
+            agent.stateTimer = 3.8;
+          } else if (spec.habitat === 'amphibious' && relH < -0.06) {
+            agent.actionState = 'swim';
+            agent.stateTimer = 3.2;
+          } else if (roll < 0.22) {
+            const isPred =
+              agent.speciesId === 'fox' ||
+              agent.speciesId === 'wolf' ||
+              agent.speciesId === 'bear' ||
+              agent.speciesId === 'crocodile';
+            agent.actionState = isPred ? 'hunt' : 'eat';
+            agent.stateTimer = 1.8 + roll * 3;
+          } else if (roll < 0.34) {
+            agent.actionState = 'idle';
+            agent.stateTimer = 1.4;
+          } else if (roll > 0.84) {
+            agent.actionState = 'run';
+            agent.stateTimer = 2.2;
+          } else {
+            agent.actionState = 'walk';
+            agent.stateTimer = 3.6;
+          }
+        }
+
+        const canMove =
+          agent.actionState !== 'idle' &&
+          agent.actionState !== 'eat' &&
+          (agent.actionState !== 'hunt' || spec.habitat !== 'terrestrial');
+
+        if (canMove && dist > 0.05) {
+          const mult = agent.actionState === 'run' ? 1.6 : 1;
+          const stepLen = Math.min(dist, agent.speed * mult * dt);
+          const candX = agent.x + (dx / dist) * stepLen;
+          const candZ = agent.z + (dz / dist) * stepLen;
+          const valid = terrain.constrainToHabitat(candX, candZ, spec.habitat);
+          agent.x = valid.x;
+          agent.z = valid.z;
+        }
+      }
+
+      const movedX = agent.x - prevX;
+      const movedZ = agent.z - prevZ;
+      const actualSpeed = dt > 1e-4 ? Math.hypot(movedX, movedZ) / dt : 0;
+      const speedNorm = THREE.MathUtils.clamp(
+        actualSpeed / Math.max(0.4, spec.cruiseSpeed),
+        0,
+        1.8,
+      );
+
+      if (Math.hypot(movedX, movedZ) > 0.0008) {
+        const desiredHeading = Math.atan2(movedX, movedZ);
+        let deltaYaw = desiredHeading - agent.heading;
+        while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+        while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+        const turnStep = deltaYaw * Math.min(1, dt * 8.5);
+        agent.heading += turnStep;
+        agent.turnRate = dt > 1e-4 ? turnStep / dt : 0;
+      } else {
+        agent.turnRate = THREE.MathUtils.damp(agent.turnRate, 0, 6, dt);
+      }
+
+      const walkWeight = THREE.MathUtils.clamp(speedNorm, 0, 1);
+      agent.walkAction.setEffectiveWeight(walkWeight);
+      agent.idleAction.setEffectiveWeight(1 - walkWeight * 0.65);
+
+      const phaseRate =
+        agent.actionState === 'idle' ||
+        agent.actionState === 'eat' ||
+        agent.actionState === 'hunt'
+          ? 2.2
+          : 1.6 + speedNorm * 2.4;
+      agent.phase += dt * phaseRate;
+
+      const posed = poseAnimalRig(
+        agent.rig,
+        agent.actionState,
+        agent.phase,
+        speedNorm,
+        agent.turnRate,
+        agent.dyingProgress,
+      );
+      placeAgentOnSphere(agent, posed.verticalOffset);
+    }
+  };
+
+  const getVisibleCount = (speciesId?: string): number => {
+    let n = 0;
+    for (const a of agents) {
+      if (!a.root.visible) continue;
+      if (!speciesId || a.speciesId === speciesId) n += 1;
+    }
+    return n;
   };
 
   const dispose = () => {
     for (const agent of agents) {
       agent.mixer.stopAllAction();
-      agent.root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          const mat = obj.material;
-          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-          else mat.dispose();
-        }
-      });
     }
     agents.length = 0;
+    activeByEntityId.clear();
+    inactiveBySpecies.clear();
+    pool.dispose();
     group.clear();
   };
 
-  return { group, agents, maxAgents, update, syncCounts, dispose };
+  return {
+    group,
+    agents,
+    maxAgents,
+    terrain,
+    update,
+    syncCounts,
+    syncEntities,
+    getVisibleCount,
+    dispose,
+  };
 }

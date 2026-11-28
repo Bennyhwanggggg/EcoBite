@@ -1,12 +1,13 @@
 /**
  * Bridge contract: render layer consumes sim *snapshots*, never owns tick math.
- * Maps the real `world/src/sim` session shape (landCover + populations) into
- * visual fractions. Mock helper remains for isolated render QA only.
+ * Wires PR #10's Ecosystem-2 spatial simulation (`session.state.entities` +
+ * `session.state.terrain`) directly into the 3D sphere terrain & 14-species renderer.
  */
 
 import { populationCounts } from '../sim/engine';
-import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
 import { DEFAULT_LAND_COVER } from '../sim/landCover';
+import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
+import { createTerrainGrid } from '../sim/terrain';
 import type {
   AnimalEntity,
   GameSession,
@@ -53,9 +54,11 @@ const DEFAULT_LAND: LandCoverFractions = {
   dirt: DEFAULT_LAND_COVER.dirtArea,
   water: DEFAULT_LAND_COVER.waterArea,
   lava: DEFAULT_LAND_COVER.lavaArea,
+  mountain: DEFAULT_LAND_COVER.mountainArea,
+  grass: DEFAULT_LAND_COVER.grassArea,
 };
 
-/** Normalize positive weights so they sum to 1. */
+/** Normalize positive weights so primary 5 channels sum to 1 (preserving optional metadata). */
 export function normalizeLandCover(raw: Partial<LandCoverFractions>): LandCoverFractions {
   const merged = { ...DEFAULT_LAND, ...raw };
   const sum =
@@ -67,24 +70,30 @@ export function normalizeLandCover(raw: Partial<LandCoverFractions>): LandCoverF
     dirt: merged.dirt / sum,
     water: merged.water / sum,
     lava: merged.lava / sum,
+    mountain: merged.mountain,
+    grass: merged.grass,
   };
 }
 
 /** Map sim LandCover channels → render biome fractions. */
 export function landCoverToFractions(cover: LandCover): LandCoverFractions {
-  return normalizeLandCover({
+  const base = normalizeLandCover({
     forest: cover.forestArea,
     meadow: cover.flowerArea,
     dirt: cover.dirtArea,
     water: cover.waterArea,
     lava: cover.lavaArea,
   });
+  return {
+    ...base,
+    mountain: cover.mountainArea,
+    grass: cover.grassArea,
+  };
 }
 
 /**
  * Map a real GameSession (or compatible partial) into a visual snapshot.
- * Prefers `state.landCover` from the food-web sim; falls back to attribute
- * heuristics only when land cover is missing.
+ * Preserves live `state.entities` and `state.terrain` when present.
  */
 export function sessionToVisualSnapshot(session: {
   simTime: number;
@@ -92,6 +101,8 @@ export function sessionToVisualSnapshot(session: {
   state?: {
     populations?: { speciesId: string; count: number }[];
     landCover?: Partial<LandCover>;
+    entities?: AnimalEntity[];
+    terrain?: TerrainGrid;
   };
   attributes?: {
     landIntensity?: number;
@@ -139,10 +150,12 @@ export function sessionToVisualSnapshot(session: {
     worldSeed: session.worldSeed,
     populations,
     landCover,
+    entities: session.state?.entities,
+    terrain: session.state?.terrain,
   };
 }
 
-/** Convenience: typed GameSession → visual snapshot via populationCounts. */
+/** Convenience: typed GameSession → visual snapshot via populationCounts + live entities & terrain. */
 export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSnapshot {
   const counts = populationCounts(session);
   return {
@@ -158,15 +171,17 @@ export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSn
   };
 }
 
-/** Deterministic mock for isolated render QA (not used once sim is wired). */
-export function createMockVisualSnapshot(seed = 42, simTime = 0): WorldVisualSnapshot {
+/** Deterministic mock for isolated render QA across all 14 species + spatial terrain. */
+export function createMockVisualSnapshot(seed = 20261128, simTime = 0): WorldVisualSnapshot {
+  const terrain = createTerrainGrid(seed);
   return {
     simTime,
     worldSeed: seed,
     populations: ANIMAL_SPECIES.map((speciesId, i) => ({
       speciesId,
-      count: 4 + ((seed + i * 13) % 12),
+      count: 2 + ((seed + i * 7) % 6),
     })),
     landCover: landCoverToFractions(DEFAULT_LAND_COVER),
+    terrain,
   };
 }

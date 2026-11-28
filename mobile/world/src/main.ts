@@ -1,11 +1,13 @@
 import type { AttributeVector } from './attributes/types';
-import { cacheSessionLocally } from './persistence/autosave';
-import { createWorld } from './render/createWorld';
-import { gameSessionToVisualSnapshot } from './render/simAdapter';
 import {
   buildWorldInsightsSnapshot,
   type InsightCallout,
 } from './insights/snapshot';
+import { cacheSessionLocally } from './persistence/autosave';
+import type { CameraMode } from './render/cameraControls';
+import { createWorld } from './render/createWorld';
+import { gameSessionToVisualSnapshot } from './render/simAdapter';
+import type { BiomeFocusTarget } from './render/terrain';
 import {
   createSession,
   deserializeSession,
@@ -21,6 +23,7 @@ import { setHudText } from './ui/overlay';
 declare global {
   interface Window {
     ReactNativeWebView?: { postMessage: (message: string) => void };
+    __ecobiteHandlesCamera?: boolean;
   }
 }
 
@@ -29,14 +32,34 @@ function postToShell(payload: unknown): void {
   window.ReactNativeWebView?.postMessage(serialized);
 }
 
+function parseInitialParams(): { mode: CameraMode; debug: boolean } {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawMode = params.get('mode');
+    const mode: CameraMode = rawMode === 'preview' ? 'preview' : 'play';
+    const debug = params.get('debug') === '1';
+    return { mode, debug };
+  } catch {
+    return { mode: 'play', debug: false };
+  }
+}
+
 function start(): void {
+  // Signal RN `WorldWebView` immediately so `shell:camera` defers to native Three.js camera controls.
+  window.__ecobiteHandlesCamera = true;
+
   const root = document.getElementById('app');
   if (!root) {
     postToShell({ type: 'world:error', message: 'Missing #app root' });
     return;
   }
 
-  const world = createWorld(root);
+  const { mode: initialMode, debug } = parseInitialParams();
+  if (debug) {
+    document.body.classList.add('show-debug');
+  }
+
+  const world = createWorld(root, { initialMode });
   let session: GameSession = createSession();
   world.applySnapshot(gameSessionToVisualSnapshot(session));
 
@@ -46,6 +69,7 @@ function start(): void {
   let prevAttrs: AttributeVector | null = null;
   /** When true, sim tick + interval autosave/insights stop (PRD: pause when backgrounded). */
   let simPaused = false;
+  let lastHandledRaw: unknown = null;
   const callouts: InsightCallout[] = [];
 
   const syncVisual = () => {
@@ -133,8 +157,17 @@ function start(): void {
     });
   };
 
-  const onShellMessage = (event: MessageEvent) => {
-    let data: unknown = event.data;
+  const onShellMessage = (event: Event) => {
+    const msgEvent = event as MessageEvent;
+    if (
+      msgEvent.data === undefined ||
+      (msgEvent.data === lastHandledRaw && typeof msgEvent.data === 'object')
+    ) {
+      return;
+    }
+    lastHandledRaw = msgEvent.data;
+
+    let data: unknown = msgEvent.data;
     if (typeof data === 'string') {
       try {
         data = JSON.parse(data);
@@ -149,6 +182,9 @@ function start(): void {
       attributes?: AttributeVector;
       reduceMotion?: boolean;
       enabled?: boolean;
+      mode?: string;
+      action?: string;
+      biome?: BiomeFocusTarget;
     };
 
     if (message.type === 'shell:load') {
@@ -189,6 +225,19 @@ function start(): void {
       world.setReduceMotion(value);
     }
 
+    if (message.type === 'shell:mode' || message.type === 'shell:setMode') {
+      const nextMode: CameraMode = message.mode === 'preview' ? 'preview' : 'play';
+      world.setMode(nextMode);
+    }
+
+    if (message.type === 'shell:preview') {
+      world.setMode(message.enabled ? 'preview' : 'play');
+    }
+
+    if (message.type === 'shell:camera' && message.action) {
+      world.handleCameraCommand(message.action, message.biome);
+    }
+
     if (message.type === 'shell:pause') {
       simPaused = true;
       world.setPaused(true);
@@ -200,11 +249,11 @@ function start(): void {
   };
 
   window.addEventListener('message', onShellMessage);
+  document.addEventListener('message', onShellMessage);
 
   const loop = () => {
     requestAnimationFrame(loop);
 
-    // Renderer pause alone is not enough — stop sim time while backgrounded.
     if (simPaused) return;
 
     session = tick(session, 1 / 60);
@@ -218,7 +267,7 @@ function start(): void {
     const counts = populationCounts(session);
     const rabbits = counts.rabbit ?? 0;
     setHudText(
-      `${world.greyboxLabel} · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · rabbits ${rabbits}`,
+      `${world.greyboxLabel} · ${world.getMode()} · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · rabbits ${rabbits}`,
     );
 
     const now = performance.now();
@@ -226,7 +275,7 @@ function start(): void {
       lastInsights = now;
       emitInsights();
     }
-    if (now - lastSave > 5000) {
+    if (now - lastSave > 5000 && world.getMode() === 'play') {
       lastSave = now;
       emitAutosave();
     }
