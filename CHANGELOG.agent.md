@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Fix WebView world embed for iOS Simulator (2 files) (PR #8)
+
+- **What:** Fix WebView world embed for iOS Simulator (2 files)
+- **Why:** `embed-world.mjs` used `String.replace` with the minified Three.js body as a replacement **string**. The bundle contains `$&`, which re-inserted the original `` tag and leaked raw JS into the WebView DOM.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-28 — Fix P0 sim pause and insights callout merge (5 files) (PR #7)
 
 - **What:** Fix P0 sim pause and insights callout merge (5 files)
