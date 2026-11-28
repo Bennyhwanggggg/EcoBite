@@ -1,0 +1,22 @@
+---
+description: Path-scoped backend rules for EcoBite APIs and simulation services
+globs:
+  - "server/**"
+  - "api/**"
+  - "backend/**"
+  - "services/**"
+  - "functions/**"
+  - "**/migrations/**"
+  - "**/*.{sql,prisma}"
+alwaysApply: false
+---
+
+# Backend (path-scoped)
+
+Follow `principles/backend.md`.
+
+- Add server pieces only when the mobile client has a clear need and degraded/offline story.
+- Mobile-friendly APIs: small payloads, versioning, idempotent writes, consistent errors.
+- Authorize from tokens; never trust client-supplied user identity.
+- Document whether simulation is authoritative, validating, or advisory — one contract.
+- No secrets in source; structured logs without PII.
