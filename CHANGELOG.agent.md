@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-28 — Fix P0 sim pause and insights callout merge (5 files) (PR #7)
+
+- **What:** Fix P0 sim pause and insights callout merge (5 files)
+- **Why:** Focused P0 integration fixes found while auditing `main` against PRD acceptance (sim #4 / world #5 / UI #6).
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-28 — Implement EcoBite app UI and single autosave (35 files) (PR #6)
 
 - **What:** Implement EcoBite app UI and single autosave (35 files)
