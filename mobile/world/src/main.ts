@@ -114,11 +114,10 @@ function start(): void {
           'Lava scars are spreading — pollution and extractive pressure are stressing habitat.',
         );
       } else {
-        const rabbits =
-          session.state.populations.find((p) => p.speciesId === 'rabbit')?.count ?? 0;
-        const wolves =
-          session.state.populations.find((p) => p.speciesId === 'wolf')?.count ?? 0;
-        if (rabbits > 30 && wolves < 8) {
+        const counts = populationCounts(session);
+        const rabbits = counts.rabbit ?? 0;
+        const wolves = counts.wolf ?? 0;
+        if (rabbits > 14 && wolves < 2) {
           maybePushCallout(
             `prey-${Math.floor(session.simTime)}`,
             'Herbivores are booming while predators stay low — plants may thin next.',
@@ -216,10 +215,10 @@ function start(): void {
       world.applySnapshot(gameSessionToVisualSnapshot(session));
     }
 
-    const counts = populationCounts(session.state);
-    const rabbits = Math.round(counts.rabbit ?? 0);
+    const counts = populationCounts(session);
+    const rabbits = counts.rabbit ?? 0;
     setHudText(
-      `${world.greyboxLabel} · t ${session.simTime.toFixed(0)}s · rabbits ${rabbits}`,
+      `${world.greyboxLabel} · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · rabbits ${rabbits}`,
     );
 
     const now = performance.now();

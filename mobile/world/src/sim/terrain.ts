@@ -1,0 +1,687 @@
+import { DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
+import { SPECIES_DEFS, type AnimalSpeciesId, type LocomotionDomain } from './species';
+import type {
+  BiomeType,
+  LandCover,
+  PopulationStock,
+  SphericalPatchPosition,
+  TerrainGrid,
+  TerrainTile,
+} from './types';
+
+export const TERRAIN_GRID_SIZE = 32;
+export const PATCH_SIZE = 48;
+export const PATCH_HALF_SIZE = PATCH_SIZE / 2;
+export const TILE_SIZE = PATCH_SIZE / TERRAIN_GRID_SIZE;
+export const SPHERE_RADIUS = 320;
+
+type TileStaticPotential = {
+  /** Base continent/basin height before dynamic water-level offset. */
+  baseHeight: number;
+  /** Slope magnitude in [0, 1]. */
+  slope: number;
+  /** Volcanic fissure heat potential in [0, 1] (highest near SW caldera). */
+  volcanic: number;
+  /** Moisture / canopy affinity in [0, 1]. */
+  forestAffinity: number;
+  /** Wildflower meadow affinity in [0, 1]. */
+  flowerAffinity: number;
+  /** Arid / bare earth affinity in [0, 1]. */
+  dirtAffinity: number;
+};
+
+const potentialCache = new Map<string, TileStaticPotential[]>();
+
+function hash2D(seed: number, ix: number, iy: number): number {
+  let h = (seed ^ Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function smoothstep(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+function valueNoise2D(seed: number, x: number, y: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = smoothstep(x - ix);
+  const fy = smoothstep(y - iy);
+
+  const v00 = hash2D(seed, ix, iy);
+  const v10 = hash2D(seed, ix + 1, iy);
+  const v01 = hash2D(seed, ix, iy + 1);
+  const v11 = hash2D(seed, ix + 1, iy + 1);
+
+  const nx0 = v00 + (v10 - v00) * fx;
+  const nx1 = v01 + (v11 - v01) * fx;
+  return nx0 + (nx1 - nx0) * fy;
+}
+
+function fbm2D(seed: number, x: number, y: number, octaves = 3): number {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i += 1) {
+    sum += amp * valueNoise2D(seed + i * 1013, x * freq, y * freq);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.03;
+  }
+  return norm > 0 ? sum / norm : 0.5;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+function clamp01(v: number): number {
+  return clamp(v, 0, 1);
+}
+
+export function patchToSpherical(
+  x: number,
+  z: number,
+  sphereRadius = SPHERE_RADIUS,
+): { theta: number; phi: number } {
+  return {
+    theta: x / sphereRadius,
+    phi: z / sphereRadius,
+  };
+}
+
+export function sphericalToPatch(
+  theta: number,
+  phi: number,
+  sphereRadius = SPHERE_RADIUS,
+): { x: number; z: number } {
+  return {
+    x: theta * sphereRadius,
+    z: phi * sphereRadius,
+  };
+}
+
+export function makePatchPosition(
+  x: number,
+  y: number,
+  z: number,
+  sphereRadius = SPHERE_RADIUS,
+): SphericalPatchPosition {
+  const { theta, phi } = patchToSpherical(x, z, sphereRadius);
+  return { x, y, z, theta, phi };
+}
+
+export function gridToWorld(
+  gx: number,
+  gy: number,
+  width = TERRAIN_GRID_SIZE,
+  height = TERRAIN_GRID_SIZE,
+  patchSize = PATCH_SIZE,
+): { x: number; z: number } {
+  const tileW = patchSize / width;
+  const tileH = patchSize / height;
+  return {
+    x: -patchSize / 2 + (gx + 0.5) * tileW,
+    z: -patchSize / 2 + (gy + 0.5) * tileH,
+  };
+}
+
+export function worldToGrid(
+  x: number,
+  z: number,
+  grid: Pick<TerrainGrid, 'width' | 'height' | 'patchSize'> = {
+    width: TERRAIN_GRID_SIZE,
+    height: TERRAIN_GRID_SIZE,
+    patchSize: PATCH_SIZE,
+  },
+): { gx: number; gy: number } {
+  const half = grid.patchSize / 2;
+  const gx = clamp(
+    Math.floor(((x + half) / grid.patchSize) * grid.width),
+    0,
+    grid.width - 1,
+  );
+  const gy = clamp(
+    Math.floor(((z + half) / grid.patchSize) * grid.height),
+    0,
+    grid.height - 1,
+  );
+  return { gx, gy };
+}
+
+export function getTileByGrid(
+  grid: TerrainGrid,
+  gx: number,
+  gy: number,
+): TerrainTile | undefined {
+  if (gx < 0 || gx >= grid.width || gy < 0 || gy >= grid.height) return undefined;
+  return grid.tiles[gy * grid.width + gx];
+}
+
+export function getTileAt(grid: TerrainGrid, x: number, z: number): TerrainTile {
+  const { gx, gy } = worldToGrid(x, z, grid);
+  return grid.tiles[gy * grid.width + gx]!;
+}
+
+export function isWaterBiome(biome: BiomeType): boolean {
+  return biome === 'water_deep' || biome === 'water_shallow';
+}
+
+export function isMountainBiome(biome: BiomeType): boolean {
+  return biome === 'mountain' || biome === 'snow_peak';
+}
+
+export function isSafeForDomain(
+  domain: LocomotionDomain,
+  biome: BiomeType,
+): boolean {
+  if (biome === 'lava') return false;
+  switch (domain) {
+    case 'terrestrial':
+      return !isWaterBiome(biome);
+    case 'aquatic':
+      return isWaterBiome(biome);
+    case 'amphibious':
+      return biome !== 'snow_peak';
+    case 'aerial':
+      return true;
+  }
+}
+
+export function canAerialPerchOn(biome: BiomeType, speciesId: AnimalSpeciesId): boolean {
+  if (biome === 'lava' || biome === 'water_deep') return false;
+  if (speciesId === 'seagull') {
+    return biome === 'shore' || biome === 'water_shallow' || biome === 'grass';
+  }
+  return !isWaterBiome(biome);
+}
+
+/**
+ * Speed multiplier from local terrain & medium.
+ * - Steep mountain slopes slow terrestrial & land-walking amphibious animals.
+ * - Aerial animals fly freely over peaks at full speed.
+ * - Amphibious animals move faster/slower depending on water vs land.
+ */
+export function terrainSpeedMultiplier(
+  speciesId: AnimalSpeciesId,
+  tile: TerrainTile,
+  isFlying = false,
+): number {
+  const domain = SPECIES_DEFS[speciesId].domain;
+  if (domain === 'aerial') {
+    return isFlying ? 1.0 : 0.55;
+  }
+  if (domain === 'aquatic') {
+    if (tile.biome === 'water_deep') return 1.05;
+    if (tile.biome === 'water_shallow') return 0.95;
+    return 0.2;
+  }
+  if (domain === 'amphibious') {
+    const inWater = isWaterBiome(tile.biome);
+    if (speciesId === 'crocodile') {
+      return inWater ? 1.32 : 0.68 / (1 + tile.slope * 1.8);
+    }
+    if (speciesId === 'turtle') {
+      return inWater ? 1.35 : 0.55 / (1 + tile.slope * 2.0);
+    }
+    // frog
+    if (tile.biome === 'water_shallow' || tile.biome === 'shore') return 1.15;
+    if (tile.biome === 'water_deep') return 0.92;
+    return 0.88 / (1 + tile.slope * 1.8);
+  }
+
+  // terrestrial
+  if (isWaterBiome(tile.biome)) return 0.3;
+  const slopeFactor = 1 / (1 + tile.slope * 2.5);
+  const canopyDrag = tile.biome === 'forest' ? 0.9 : 1.0;
+  return slopeFactor * canopyDrag;
+}
+
+function getStaticPotentials(
+  seed: number,
+  width = TERRAIN_GRID_SIZE,
+  height = TERRAIN_GRID_SIZE,
+  patchSize = PATCH_SIZE,
+): TileStaticPotential[] {
+  const key = `${seed >>> 0}:${width}x${height}:${patchSize}`;
+  const cached = potentialCache.get(key);
+  if (cached) return cached;
+
+  const rawHeights = new Float64Array(width * height);
+  const potentials: TileStaticPotential[] = new Array(width * height);
+
+  // Randomize landmark offsets subtly from seed while keeping distinct multi-biome zones.
+  const phaseA = (hash2D(seed, 11, 29) - 0.5) * 3.0;
+  const phaseB = (hash2D(seed, 47, 83) - 0.5) * 3.0;
+
+  for (let gy = 0; gy < height; gy += 1) {
+    for (let gx = 0; gx < width; gx += 1) {
+      const { x, z } = gridToWorld(gx, gy, width, height, patchSize);
+      const nx = x / (patchSize * 0.5); // [-1, 1]
+      const nz = z / (patchSize * 0.5); // [-1, 1]
+
+      const continentNoise = fbm2D(seed + 101, (nx + 1) * 2.1, (nz + 1) * 2.1, 3);
+      const detailNoise = fbm2D(seed + 313, (nx + 1) * 4.4, (nz + 1) * 4.4, 2);
+
+      // Eastern / SE lake & sea basin + winding river/cove inlet.
+      const lakeDist = Math.hypot(
+        (x - (9.5 + phaseA * 0.8)) / 10.8,
+        (z - (-3.5 + phaseB * 0.8)) / 9.8,
+      );
+      const coveDist = Math.hypot(
+        (x - (3.0 + phaseA * 0.5)) / 5.5,
+        (z - (4.5 - phaseB * 0.4)) / 4.8,
+      );
+      const basinDepth =
+        Math.max(0, 1.18 - lakeDist) * 1.65 +
+        Math.max(0, 0.95 - coveDist) * 0.85;
+
+      // Northern / NW mountain range with snow peaks.
+      const ridgeAxis =
+        Math.hypot((x - (-4.5 + phaseB * 0.7)) / 12.5, (z - -15.5) / 5.2);
+      const ridgeNoise = 0.65 + 0.7 * fbm2D(seed + 577, (nx + 1) * 3.6, (nz + 1) * 3.6, 3);
+      const mountainLift = Math.max(0, 1.18 - ridgeAxis) * 2.95 * ridgeNoise;
+
+      const baseHeight =
+        0.42 +
+        (continentNoise - 0.45) * 0.95 +
+        (detailNoise - 0.5) * 0.28 +
+        mountainLift -
+        basinDepth;
+
+      rawHeights[gy * width + gx] = baseHeight;
+    }
+  }
+
+  for (let gy = 0; gy < height; gy += 1) {
+    for (let gx = 0; gx < width; gx += 1) {
+      const idx = gy * width + gx;
+      const { x, z } = gridToWorld(gx, gy, width, height, patchSize);
+      const nx = x / (patchSize * 0.5);
+      const nz = z / (patchSize * 0.5);
+
+      const hL = rawHeights[gy * width + Math.max(0, gx - 1)]!;
+      const hR = rawHeights[gy * width + Math.min(width - 1, gx + 1)]!;
+      const hD = rawHeights[Math.max(0, gy - 1) * width + gx]!;
+      const hU = rawHeights[Math.min(height - 1, gy + 1) * width + gx]!;
+      const grad = Math.hypot(hR - hL, hU - hD) / (2 * (patchSize / width));
+      const slope = clamp01(grad * 1.45);
+
+      // SW volcanic caldera vent (far from water basin so lava expands across land).
+      const lavaDist = Math.hypot((x - -13.5) / 9.5, (z - 12.5) / 8.5);
+      const fissureNoise = fbm2D(seed + 907, (nx + 1) * 3.2, (nz + 1) * 3.2, 3);
+      const volcanic = clamp01((1.22 - lavaDist) * 0.78 + (fissureNoise - 0.5) * 0.34);
+
+      // Western / central forest belt + meadow clearings + dry dirt transitions.
+      const forestNoise = fbm2D(seed + 1201, (nx + 1) * 2.6, (nz + 1) * 2.6, 3);
+      const westBias = clamp01(0.62 - nx * 0.35 - Math.abs(nz + 0.1) * 0.25);
+      const forestAffinity = clamp01(forestNoise * 0.72 + westBias * 0.42 - volcanic * 0.45);
+
+      const flowerNoise = fbm2D(seed + 1553, (nx + 1) * 3.4, (nz + 1) * 3.4, 2);
+      const centralMeadowBias = clamp01(0.65 - Math.hypot(nx + 0.05, nz - 0.05) * 0.55);
+      const flowerAffinity = clamp01(flowerNoise * 0.68 + centralMeadowBias * 0.45 - volcanic * 0.5);
+
+      const dirtNoise = fbm2D(seed + 1907, (nx + 1) * 3.0, (nz + 1) * 3.0, 2);
+      const dirtAffinity = clamp01(dirtNoise * 0.58 + volcanic * 0.52 + (1 - westBias) * 0.18);
+
+      potentials[idx] = {
+        baseHeight: rawHeights[idx]!,
+        slope,
+        volcanic,
+        forestAffinity,
+        flowerAffinity,
+        dirtAffinity,
+      };
+    }
+  }
+
+  potentialCache.set(key, potentials);
+  return potentials;
+}
+
+function classifyTileBiome(
+  pot: TileStaticPotential,
+  effectiveElevation: number,
+  neighborsTouchWater: boolean,
+  attrs: AttributeVector,
+  prevBiome?: BiomeType,
+): BiomeType {
+  // Lava expands under high pollution + landIntensity and cools only under restorative conditions.
+  const lavaThreshold = clamp(
+    0.79 - attrs.pollution * 0.36 - attrs.landIntensity * 0.09 + attrs.recovery * 0.08,
+    0.34,
+    0.9,
+  );
+  if (effectiveElevation > -0.15 && pot.volcanic >= lavaThreshold) {
+    return 'lava';
+  }
+  if (prevBiome === 'lava' && attrs.recovery - attrs.pollution <= 0.35) {
+    return 'lava';
+  }
+
+  if (effectiveElevation < -0.52) return 'water_deep';
+  if (effectiveElevation < 0.0) return 'water_shallow';
+
+  if (effectiveElevation >= 2.35) return 'snow_peak';
+  if (effectiveElevation >= 1.38) return 'mountain';
+
+  if (effectiveElevation < 0.2 || (neighborsTouchWater && effectiveElevation < 0.38)) {
+    return 'shore';
+  }
+
+  // Lowland competition between forest, flower_meadow, dirt, and grass.
+  const forestScore =
+    pot.forestAffinity + attrs.recovery * 0.24 - attrs.landIntensity * 0.32 - attrs.pollution * 0.16;
+  const flowerScore =
+    pot.flowerAffinity + attrs.recovery * 0.26 - attrs.pollution * 0.34 - attrs.landIntensity * 0.14;
+  const dirtScore =
+    pot.dirtAffinity + attrs.landIntensity * 0.34 + attrs.pollution * 0.22 - attrs.recovery * 0.22;
+
+  if (dirtScore > 0.66 && dirtScore >= forestScore && dirtScore >= flowerScore) {
+    return 'dirt';
+  }
+  if (forestScore > 0.56 && forestScore >= flowerScore - 0.04) {
+    return 'forest';
+  }
+  if (flowerScore > 0.62) {
+    return 'flower_meadow';
+  }
+  return 'grass';
+}
+
+export function targetTileBiomass(biome: BiomeType, attrs: AttributeVector): number {
+  const healthBoost = clamp(
+    0.7 + attrs.recovery * 0.42 - attrs.pollution * 0.38 - attrs.landIntensity * 0.12,
+    0.2,
+    1.2,
+  );
+  switch (biome) {
+    case 'flower_meadow':
+      return clamp01(0.88 * healthBoost);
+    case 'grass':
+      return clamp01(0.8 * healthBoost);
+    case 'forest':
+      return clamp01(0.62 * healthBoost);
+    case 'water_shallow':
+      return clamp01(0.76 * (0.8 + attrs.recovery * 0.25 - attrs.pollution * 0.35));
+    case 'water_deep':
+      return clamp01(0.54 * (0.8 + attrs.recovery * 0.2 - attrs.pollution * 0.3));
+    case 'shore':
+      return clamp01(0.32 * healthBoost);
+    case 'mountain':
+      return clamp01(0.18 * healthBoost);
+    case 'dirt':
+      return clamp01(0.08 * healthBoost);
+    case 'snow_peak':
+    case 'lava':
+      return 0;
+  }
+}
+
+export function targetTileTreeDensity(biome: BiomeType, pot: TileStaticPotential, attrs: AttributeVector): number {
+  const canopyHealth = clamp(
+    0.75 + attrs.recovery * 0.35 - attrs.landIntensity * 0.28 - attrs.pollution * 0.22,
+    0.15,
+    1.15,
+  );
+  if (biome === 'forest') {
+    return clamp01((0.62 + pot.forestAffinity * 0.34) * canopyHealth);
+  }
+  if (biome === 'grass' || biome === 'flower_meadow') {
+    return clamp01(pot.forestAffinity * 0.16 * canopyHealth);
+  }
+  if (biome === 'mountain') {
+    return clamp01(0.08 * canopyHealth);
+  }
+  return 0;
+}
+
+export function createTerrainGrid(
+  seed: number,
+  attrs: AttributeVector = DEFAULT_ATTRIBUTES,
+): TerrainGrid {
+  const width = TERRAIN_GRID_SIZE;
+  const height = TERRAIN_GRID_SIZE;
+  const patchSize = PATCH_SIZE;
+  const tileSize = patchSize / width;
+  const potentials = getStaticPotentials(seed, width, height, patchSize);
+
+  const waterShift =
+    (attrs.waterDemand - 0.35) * 0.24 +
+    (attrs.pollution - 0.25) * 0.1 -
+    (attrs.recovery - 0.5) * 0.1;
+
+  const elevations = new Float64Array(width * height);
+  for (let i = 0; i < potentials.length; i += 1) {
+    elevations[i] = potentials[i]!.baseHeight + waterShift;
+  }
+
+  const tiles: TerrainTile[] = new Array(width * height);
+  for (let gy = 0; gy < height; gy += 1) {
+    for (let gx = 0; gx < width; gx += 1) {
+      const idx = gy * width + gx;
+      const pot = potentials[idx]!;
+      const elev = elevations[idx]!;
+
+      let touchesWater = false;
+      for (let dy = -1; dy <= 1 && !touchesWater; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = gx + dx;
+          const ny = gy + dy;
+          if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+            if (elevations[ny * width + nx]! < 0) {
+              touchesWater = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const biome = classifyTileBiome(pot, elev, touchesWater, attrs);
+      const { x, z } = gridToWorld(gx, gy, width, height, patchSize);
+      tiles[idx] = {
+        gx,
+        gy,
+        x,
+        z,
+        biome,
+        elevation: biome === 'lava' ? Math.max(0.08, elev) : elev,
+        slope: pot.slope,
+        grassBiomass: targetTileBiomass(biome, attrs),
+        treeDensity: targetTileTreeDensity(biome, pot, attrs),
+      };
+    }
+  }
+
+  return {
+    width,
+    height,
+    patchSize,
+    tileSize,
+    sphereRadius: SPHERE_RADIUS,
+    tiles,
+  };
+}
+
+/**
+ * Evolve tile biomes, elevation, grassBiomass regrowth, and treeDensity over `dt`.
+ * Preserves local grazing depletion while regrowing toward attribute-governed capacity.
+ */
+export function stepTerrainGrid(
+  grid: TerrainGrid,
+  seed: number,
+  attrs: AttributeVector,
+  dt: number,
+): TerrainGrid {
+  const { width, height, patchSize } = grid;
+  const potentials = getStaticPotentials(seed, width, height, patchSize);
+
+  const targetWaterShift =
+    (attrs.waterDemand - 0.35) * 0.24 +
+    (attrs.pollution - 0.25) * 0.1 -
+    (attrs.recovery - 0.5) * 0.1;
+
+  const elevBlend = 1 - Math.exp(-0.22 * dt);
+  const treeBlend = 1 - Math.exp(-0.18 * dt);
+  const regrowthRate =
+    (0.032 + attrs.recovery * 0.045 + attrs.energy * 0.01) *
+    Math.max(0.15, 1 - attrs.pollution * 0.65);
+
+  const nextElevations = new Float64Array(width * height);
+  for (let i = 0; i < grid.tiles.length; i += 1) {
+    const prevElev = grid.tiles[i]!.elevation;
+    const targetElev = potentials[i]!.baseHeight + targetWaterShift;
+    nextElevations[i] = prevElev + (targetElev - prevElev) * elevBlend;
+  }
+
+  const nextTiles: TerrainTile[] = new Array(grid.tiles.length);
+  for (let gy = 0; gy < height; gy += 1) {
+    for (let gx = 0; gx < width; gx += 1) {
+      const idx = gy * width + gx;
+      const prev = grid.tiles[idx]!;
+      const pot = potentials[idx]!;
+      const elev = nextElevations[idx]!;
+
+      let touchesWater = false;
+      for (let dy = -1; dy <= 1 && !touchesWater; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = gx + dx;
+          const ny = gy + dy;
+          if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+            if (nextElevations[ny * width + nx]! < 0) {
+              touchesWater = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const biome = classifyTileBiome(pot, elev, touchesWater, attrs, prev.biome);
+      const maxBio = targetTileBiomass(biome, attrs);
+      const targetTree = targetTileTreeDensity(biome, pot, attrs);
+
+      let grassBiomass = prev.grassBiomass;
+      let treeDensity = prev.treeDensity;
+
+      if (biome === 'lava' || biome === 'snow_peak') {
+        grassBiomass = 0;
+        treeDensity = 0;
+      } else {
+        if (grassBiomass < maxBio) {
+          grassBiomass = Math.min(
+            maxBio,
+            grassBiomass + regrowthRate * (0.4 + maxBio) * dt,
+          );
+        } else {
+          // Gentle decay when pollution/landIntensity lowers tile carrying capacity.
+          grassBiomass = Math.max(maxBio, grassBiomass - 0.08 * dt);
+        }
+        treeDensity = clamp01(treeDensity + (targetTree - treeDensity) * treeBlend);
+      }
+
+      nextTiles[idx] = {
+        gx,
+        gy,
+        x: prev.x,
+        z: prev.z,
+        biome,
+        elevation: biome === 'lava' ? Math.max(0.08, elev) : elev,
+        slope: pot.slope,
+        grassBiomass,
+        treeDensity,
+      };
+    }
+  }
+
+  return {
+    ...grid,
+    tiles: nextTiles,
+  };
+}
+
+/** Exact land-cover fractions computed directly from live TerrainGrid tiles. */
+export function computeLandCoverFromTerrain(grid: TerrainGrid): LandCover {
+  const total = Math.max(1, grid.tiles.length);
+  let mountainCount = 0;
+  let forestCount = 0;
+  let grassCount = 0;
+  let flowerCount = 0;
+  let waterCount = 0;
+  let lavaCount = 0;
+  let dirtCount = 0;
+  let treeSum = 0;
+
+  for (const tile of grid.tiles) {
+    treeSum += tile.treeDensity;
+    switch (tile.biome) {
+      case 'mountain':
+      case 'snow_peak':
+        mountainCount += 1;
+        break;
+      case 'forest':
+        forestCount += 1;
+        break;
+      case 'flower_meadow':
+        grassCount += 1;
+        flowerCount += 1;
+        break;
+      case 'grass':
+        grassCount += 1;
+        break;
+      case 'water_deep':
+      case 'water_shallow':
+        waterCount += 1;
+        break;
+      case 'lava':
+        lavaCount += 1;
+        break;
+      case 'dirt':
+      case 'shore':
+        dirtCount += 1;
+        break;
+    }
+  }
+
+  return {
+    mountainArea: mountainCount / total,
+    forestArea: forestCount / total,
+    grassArea: grassCount / total,
+    waterArea: waterCount / total,
+    lavaArea: lavaCount / total,
+    dirtArea: dirtCount / total,
+    treeArea: clamp01(treeSum / total),
+    flowerArea: flowerCount / total,
+  };
+}
+
+/** Derive flora stocks directly from the spatial terrain grid so flora numbers reflect real tiles. */
+export function computeFloraStocksFromTerrain(grid: TerrainGrid): PopulationStock[] {
+  let grassBio = 0;
+  let shrubBio = 0;
+  let treeBio = 0;
+  let flowerBio = 0;
+
+  for (const tile of grid.tiles) {
+    grassBio += tile.grassBiomass;
+    treeBio += tile.treeDensity;
+    if (tile.biome === 'forest' || tile.biome === 'grass' || tile.biome === 'mountain') {
+      shrubBio += tile.grassBiomass * 0.45 + tile.treeDensity * 0.35;
+    }
+    if (tile.biome === 'flower_meadow') {
+      flowerBio += tile.grassBiomass * 1.25;
+    } else if (tile.biome === 'grass') {
+      flowerBio += tile.grassBiomass * 0.15;
+    }
+  }
+
+  const scale = 180 / Math.max(1, grid.tiles.length);
+  return [
+    { speciesId: 'grass', count: Math.round(grassBio * scale), hunger: 0 },
+    { speciesId: 'shrubs', count: Math.round(shrubBio * scale), hunger: 0 },
+    { speciesId: 'trees', count: Math.round(treeBio * scale * 1.15), hunger: 0 },
+    { speciesId: 'flowers', count: Math.round(flowerBio * scale * 1.3), hunger: 0 },
+  ];
+}

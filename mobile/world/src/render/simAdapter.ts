@@ -7,7 +7,12 @@
 import { populationCounts } from '../sim/engine';
 import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
 import { DEFAULT_LAND_COVER } from '../sim/landCover';
-import type { GameSession, LandCover } from '../sim/types';
+import type {
+  AnimalEntity,
+  GameSession,
+  LandCover,
+  TerrainGrid,
+} from '../sim/types';
 
 export type LandCoverFractions = {
   forest: number;
@@ -15,6 +20,8 @@ export type LandCoverFractions = {
   dirt: number;
   water: number;
   lava: number;
+  mountain?: number;
+  grass?: number;
 };
 
 export type PopulationVisual = {
@@ -28,6 +35,8 @@ export type WorldVisualSnapshot = {
   worldSeed: number;
   populations: PopulationVisual[];
   landCover: LandCoverFractions;
+  entities?: AnimalEntity[];
+  terrain?: TerrainGrid;
 };
 
 export type SimSnapshotSource = {
@@ -101,7 +110,9 @@ export function sessionToVisualSnapshot(session: {
   if (session.state?.landCover) {
     const c = session.state.landCover;
     landCover = landCoverToFractions({
+      mountainArea: c.mountainArea ?? DEFAULT_LAND_COVER.mountainArea,
       forestArea: c.forestArea ?? DEFAULT_LAND_COVER.forestArea,
+      grassArea: c.grassArea ?? DEFAULT_LAND_COVER.grassArea,
       treeArea: c.treeArea ?? DEFAULT_LAND_COVER.treeArea,
       waterArea: c.waterArea ?? DEFAULT_LAND_COVER.waterArea,
       dirtArea: c.dirtArea ?? DEFAULT_LAND_COVER.dirtArea,
@@ -133,7 +144,7 @@ export function sessionToVisualSnapshot(session: {
 
 /** Convenience: typed GameSession → visual snapshot via populationCounts. */
 export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSnapshot {
-  const counts = populationCounts(session.state);
+  const counts = populationCounts(session);
   return {
     simTime: session.simTime,
     worldSeed: session.worldSeed,
@@ -142,6 +153,8 @@ export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSn
       count: counts[speciesId] ?? 0,
     })),
     landCover: landCoverToFractions(session.state.landCover),
+    entities: session.state.entities,
+    terrain: session.state.terrain,
   };
 }
 
