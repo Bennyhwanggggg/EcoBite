@@ -8,6 +8,15 @@ export const ANIMAL_TYPES = ANIMAL_SPECIES;
 
 export type AnimalType = AnimalSpeciesId;
 
+/**
+ * Map aggregate sim stock → capped on-sphere agent count.
+ * Near-zero stocks hide (no forced placeholder) so Insights 0 matches the world.
+ */
+export function representativeAgentCount(count: number, cap = 6): number {
+  if (!Number.isFinite(count) || count < 0.5) return 0;
+  return Math.min(cap, Math.max(1, Math.round(count)));
+}
+
 export type AnimalAgent = {
   speciesId: AnimalType;
   root: THREE.Group;
@@ -264,7 +273,7 @@ export function createAnimalSystem(options?: {
   };
 
   const syncCounts = (counts: Record<string, number>) => {
-    // Keep ≥1 of each type; spawn extras up to cap; hide overflow.
+    // Match populationCounts / Insights — 0 stock ⇒ hidden, else 1..cap agents.
     const bySpecies = new Map<AnimalType, AnimalAgent[]>();
     for (const a of agents) {
       const list = bySpecies.get(a.speciesId) ?? [];
@@ -273,7 +282,7 @@ export function createAnimalSystem(options?: {
     }
 
     for (const species of ANIMAL_TYPES) {
-      const desired = Math.max(1, Math.min(6, Math.round(counts[species] ?? 1)));
+      const desired = representativeAgentCount(counts[species] ?? 0);
       let list = bySpecies.get(species) ?? [];
 
       while (list.length < desired && agents.length < maxAgents) {

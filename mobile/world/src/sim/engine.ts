@@ -18,6 +18,12 @@ import type {
 /** Fixed simulation step (seconds). Callers may pass any dt; remainder accumulates. */
 export const FIXED_DT = 0.05;
 
+/**
+ * Scales biomass removed per eat step. Without this, init-scale consumers strip
+ * flora in ~10s and Insights animal counts collapse to 0 while meshes remain.
+ */
+export const CONSUMPTION_SCALE = 0.1;
+
 const MAX_SAMPLES = 120;
 const SAMPLE_INTERVAL = 1; // sim-seconds between chart samples
 const MAX_STEPS_PER_TICK = 64;
@@ -123,7 +129,7 @@ function eatFromPrey(
   eatRate: number,
   dt: number,
 ): { consumerHungerDelta: number; preyLoss: number } {
-  const demand = consumer.count * eatRate * dt;
+  const demand = consumer.count * eatRate * CONSUMPTION_SCALE * dt;
   const available = Math.max(0, prey.count);
   const eaten = Math.min(demand, available);
   const satiation = demand > 0 ? eaten / demand : 0;
