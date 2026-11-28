@@ -1,13 +1,16 @@
+import type { AttributeVector } from './attributes/types';
+import { cacheSessionLocally } from './persistence/autosave';
 import { createWorld } from './render/createWorld';
 import { sessionToVisualSnapshot } from './render/simAdapter';
-import { cacheSessionLocally } from './persistence/autosave';
 import {
   createSession,
   deserializeSession,
   populationCounts,
   serializeSession,
+  setAttributes,
   tick,
   type GameSession,
+  type SerializedGameSession,
 } from './sim';
 import { setHudText } from './ui/overlay';
 
@@ -16,6 +19,12 @@ declare global {
     ReactNativeWebView?: { postMessage: (message: string) => void };
   }
 }
+
+type InsightCallout = {
+  id: string;
+  at: number;
+  text: string;
+};
 
 function postToShell(payload: unknown): void {
   const serialized = JSON.stringify(payload);
@@ -34,7 +43,76 @@ function start(): void {
   world.applySnapshot(sessionToVisualSnapshot(session));
 
   let lastSave = 0;
+  let lastInsights = 0;
   let lastVisualBucket = -1;
+  let prevAttrs: AttributeVector | null = null;
+  const callouts: InsightCallout[] = [];
+
+  const syncVisual = () => {
+    world.applySnapshot(sessionToVisualSnapshot(session));
+    lastVisualBucket = Math.floor(session.simTime * 10);
+  };
+
+  const emitAutosave = () => {
+    const blob = serializeSession(session);
+    cacheSessionLocally(session);
+    postToShell({
+      type: 'world:autosave',
+      session: blob,
+    });
+  };
+
+  const emitInsights = () => {
+    if (prevAttrs) {
+      const pollutionDelta = session.attributes.pollution - prevAttrs.pollution;
+      const landDelta = session.attributes.landIntensity - prevAttrs.landIntensity;
+      const last = callouts[callouts.length - 1];
+      const cooled = !last || session.simTime - last.at >= 12;
+      if (cooled && Math.abs(pollutionDelta) >= 0.12) {
+        callouts.push({
+          id: `pollution-${Math.floor(session.simTime * 10)}`,
+          at: session.simTime,
+          text:
+            pollutionDelta > 0
+              ? 'Pollution rose — flowers fade and lava scars can expand.'
+              : 'Pollution dropped — clearer water and denser blooms follow.',
+        });
+      } else if (cooled && Math.abs(landDelta) >= 0.12) {
+        callouts.push({
+          id: `land-${Math.floor(session.simTime * 10)}`,
+          at: session.simTime,
+          text:
+            landDelta > 0
+              ? 'Pasture and cropland demand rose — forest cover is likely to shrink.'
+              : 'Land pressure eased — forests and meadows can reclaim ground.',
+        });
+      }
+      if (callouts.length > 20) callouts.shift();
+    }
+    prevAttrs = { ...session.attributes };
+
+    postToShell({
+      type: 'world:insights',
+      snapshot: {
+        simTime: session.simTime,
+        populations: session.state.populations.map((p) => ({
+          speciesId: p.speciesId,
+          count: p.count,
+        })),
+        landCover: { ...session.state.landCover },
+        timeSeries: session.samples.map((s) => ({
+          t: s.simTime,
+          populations: s.populations,
+          land: {
+            treeArea: s.landCover.treeArea,
+            waterArea: s.landCover.waterArea,
+            lavaArea: s.landCover.lavaArea,
+          },
+        })),
+        callouts: [...callouts],
+      },
+    });
+  };
 
   const onShellMessage = (event: MessageEvent) => {
     let data: unknown = event.data;
@@ -48,20 +126,52 @@ function start(): void {
     if (!data || typeof data !== 'object' || !('type' in data)) return;
     const message = data as {
       type: string;
-      session?: unknown;
+      session?: SerializedGameSession | null;
+      attributes?: AttributeVector;
       reduceMotion?: boolean;
+      enabled?: boolean;
     };
 
     if (message.type === 'shell:load') {
       session = deserializeSession(message.session ?? null);
-      world.applySnapshot(sessionToVisualSnapshot(session));
-      lastVisualBucket = -1;
+      prevAttrs = { ...session.attributes };
+      syncVisual();
+      emitInsights();
     }
+
+    if (message.type === 'shell:setAttributes' && message.attributes) {
+      session = setAttributes(session, message.attributes);
+      syncVisual();
+      emitInsights();
+      emitAutosave();
+    }
+
+    if (message.type === 'shell:requestAutosave') {
+      emitAutosave();
+    }
+
+    if (message.type === 'shell:reset') {
+      session = createSession(Date.now() % 1_000_000);
+      callouts.length = 0;
+      prevAttrs = null;
+      syncVisual();
+      emitInsights();
+      emitAutosave();
+    }
+
+    if (
+      message.type === 'shell:reduceMotion' ||
+      message.type === 'shell:setReduceMotion'
+    ) {
+      const value =
+        typeof message.reduceMotion === 'boolean'
+          ? message.reduceMotion
+          : !!message.enabled;
+      world.setReduceMotion(value);
+    }
+
     if (message.type === 'shell:pause') world.setPaused(true);
     if (message.type === 'shell:resume') world.setPaused(false);
-    if (message.type === 'shell:reduceMotion' && typeof message.reduceMotion === 'boolean') {
-      world.setReduceMotion(message.reduceMotion);
-    }
   };
 
   window.addEventListener('message', onShellMessage);
@@ -84,19 +194,13 @@ function start(): void {
     );
 
     const now = performance.now();
+    if (now - lastInsights > 1000) {
+      lastInsights = now;
+      emitInsights();
+    }
     if (now - lastSave > 5000) {
       lastSave = now;
-      const blob = serializeSession(session);
-      cacheSessionLocally(session);
-      postToShell({
-        type: 'world:autosave',
-        session: {
-          worldSeed: blob.worldSeed,
-          simTime: blob.simTime,
-          attributes: blob.attributes,
-          version: 1 as const,
-        },
-      });
+      emitAutosave();
     }
   };
   loop();

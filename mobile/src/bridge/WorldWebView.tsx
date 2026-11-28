@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+} from 'react';
 import { StyleSheet } from 'react-native';
 import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 
-import { loadSession, saveSession } from '../persistence/autosave';
 import { WORLD_HTML } from './generatedWorldHtml';
 import {
   parseWorldMessage,
@@ -14,11 +20,18 @@ type WebViewHost = {
   injectJavaScript: (script: string) => void;
 };
 
+export type WorldBridgeHandle = {
+  post: (message: ShellToWorldMessage) => void;
+};
+
 type Props = {
   onWorldMessage?: (message: WorldToShellMessage) => void;
 };
 
-export function WorldWebView({ onWorldMessage }: Props) {
+export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldWebView(
+  { onWorldMessage },
+  ref,
+) {
   const webRef = useRef<WebViewHost | null>(null);
 
   const postToWorld = useCallback((message: ShellToWorldMessage) => {
@@ -28,22 +41,15 @@ export function WorldWebView({ onWorldMessage }: Props) {
     webRef.current?.injectJavaScript(js);
   }, []);
 
+  useImperativeHandle(ref, () => ({ post: postToWorld }), [postToWorld]);
+
   const onMessage = useCallback(
-    async (event: WebViewMessageEvent) => {
+    (event: WebViewMessageEvent) => {
       const message = parseWorldMessage(event.nativeEvent.data);
       if (!message) return;
       onWorldMessage?.(message);
-
-      if (message.type === 'world:ready') {
-        const session = await loadSession();
-        postToWorld({ type: 'shell:load', session });
-      }
-
-      if (message.type === 'world:autosave') {
-        await saveSession(message.session);
-      }
     },
-    [onWorldMessage, postToWorld],
+    [onWorldMessage],
   );
 
   useEffect(() => {
@@ -82,7 +88,7 @@ export function WorldWebView({ onWorldMessage }: Props) {
       androidLayerType="hardware"
     />
   );
-}
+});
 
 const styles = StyleSheet.create({
   webview: {

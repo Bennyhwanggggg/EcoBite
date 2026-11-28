@@ -30,6 +30,11 @@
       "favicon": "./assets/favicon.png",
       "bundler": "metro"
     },
-    "plugins": ["expo-router", "expo-asset"]
+    "plugins": [
+      "expo-router",
+      "expo-asset",
+      "expo-font",
+      "expo-splash-screen"
+    ]
   }
 }
