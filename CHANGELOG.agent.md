@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-28 — Implement EcoBite app UI and single autosave (35 files) (PR #6)
+
+- **What:** Implement EcoBite app UI and single autosave (35 files)
+- **Why:** Ships MVP app chrome on the Expo shell: title/onboarding, diet (≥5 food groups), food-photo + health mocks via `RandomAttributeProvider`, insights (counts, land areas, charts, rate-limited callouts), settings (audio, reduce motion, credits,
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (35). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-28 — Sphere world renderer greybox (P0-5 / P0-6) (15 files) (PR #5)
 
 - **What:** Sphere world renderer greybox (P0-5 / P0-6) (15 files)
