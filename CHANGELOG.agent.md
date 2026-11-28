@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files) (PR #12)
+
+- **What:** Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files)
+- **Why:** Upgrades EcoBite's Three.js world renderer (`mobile/world/`), spherical multi-biome mountain terrain, 14-species articulated low-poly animal models & animations, and mobile WebView touch camera controls — wired directly to PR #10's Ecosyste
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files) (PR #11)
 
 - **What:** Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files)

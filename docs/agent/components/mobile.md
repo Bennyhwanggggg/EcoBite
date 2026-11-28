@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-11-29** — Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files) (PR #12). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files) (PR #11). Touched components: mobile. Top path buckets: mobile (24). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Upgrade simulation to Ecosystem-2 spatial agent model (14 files) (PR #10). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Fix Insights animal counts showing 0 while meshes remain (9 files) (PR #9). Touched components: mobile. Top path buckets: mobile (9). Re-read AGENTS.md index + component notes before follow-up work.
