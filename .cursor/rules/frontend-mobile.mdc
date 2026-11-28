@@ -1,0 +1,24 @@
+---
+description: Path-scoped frontend rules for EcoBite mobile UI and 3D world
+globs:
+  - "app/**"
+  - "src/**"
+  - "mobile/**"
+  - "client/**"
+  - "**/*.{tsx,jsx,swift,kt,java}"
+  - "**/components/**"
+  - "**/screens/**"
+  - "**/scene/**"
+  - "**/world/**"
+alwaysApply: false
+---
+
+# Frontend (path-scoped)
+
+Follow `principles/frontend.md`.
+
+- Touch-first, safe-area aware; no hover-only UX.
+- World view stays primary; diet controls drive visible ecosystem change.
+- Protect mid-tier device performance (frame pacing, LOD, background throttle).
+- Accessibility: labels, Reduce Motion, non-color status cues.
+- Keep simulation tick work off the UI thread when the stack allows.

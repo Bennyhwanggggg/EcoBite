@@ -1,0 +1,13 @@
+---
+description: EcoBite always-on agent rules — mobile product intent and context routing
+alwaysApply: true
+---
+
+# EcoBite core (always apply)
+
+- EcoBite is a **mobile-only** 3D diet→ecosystem simulation. Do not default to web app patterns.
+- Read `AGENTS.md` for the root contract. Durable rules live in `principles/`; recipes in `workflows/`.
+- Do **not** rewrite or paste the product PRD into agent context or code comments.
+- Mark unresolved stack choices as **Assumption** until tech design locks them.
+- Prefer smallest changes; feature branch + PR; never push straight to `main`.
+- No secrets in the repo. Offline-tolerant client behavior is the default posture.
