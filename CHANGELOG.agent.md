@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-28 — Add agent-context auto-update pipeline and in-repo PRD (15 files) (PR #2)
+
+- **What:** Add agent-context auto-update pipeline and in-repo PRD (15 files)
+- **Why:** Builds on merged PR #1. Adds the EcoBite PRD to the repo, enriches agent docs into a navigable index, and wires a post-merge GitHub Action that keeps agent context fresh on `main`.
+- **Keep in mind:** Touched components: shared/docs. Top path buckets: docs (6), github (3), cursor (1), AGENTS.md (1), CHANGELOG.agent.md (1), README.md (1), principles (1), workflows (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-28 — Agent-context pipeline + PRD in repo
 
 - **What:** Added `docs/product/ecobite-prd-and-tech-design.md` (EcoBite-only), enriched `AGENTS.md` as a directory index, component architecture notes under `docs/agent/components/`, pipeline docs, and `.github/workflows/agent-context-update.yml` (bot updates changelog + component notes after merge to `main`).
