@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_ATTRIBUTES } from '../attributes/types';
-import { deriveLandCover, maybeBuildCallout } from './callouts';
+import { deriveLandCover, maybeBuildCallout, mergeCallouts } from './callouts';
+
+describe('mergeCallouts', () => {
+  it('unions by id and keeps chronological order', () => {
+    const merged = mergeCallouts(
+      [
+        { id: 'a', at: 5, text: 'shell' },
+        { id: 'b', at: 12, text: 'older-world' },
+      ],
+      [
+        { id: 'b', at: 12, text: 'world' },
+        { id: 'c', at: 20, text: 'newer' },
+      ],
+    );
+    expect(merged.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+    expect(merged.find((c) => c.id === 'b')?.text).toBe('world');
+  });
+});
 
 describe('maybeBuildCallout', () => {
   it('emits when a major attribute swing occurs', () => {

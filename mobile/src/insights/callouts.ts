@@ -3,6 +3,17 @@ import type { InsightCallout, LandCover, PopulationStock } from '../bridge/messa
 
 const RATE_LIMIT_MS = 12_000;
 
+/** Merge shell + world callouts by id; keep chronological order, cap at 20. */
+export function mergeCallouts(
+  existing: InsightCallout[],
+  incoming: InsightCallout[],
+): InsightCallout[] {
+  const byId = new Map<string, InsightCallout>();
+  for (const c of existing) byId.set(c.id, c);
+  for (const c of incoming) byId.set(c.id, c);
+  return [...byId.values()].sort((a, b) => a.at - b.at).slice(-20);
+}
+
 export type CalloutContext = {
   prevAttrs: AttributeVector | null;
   nextAttrs: AttributeVector;

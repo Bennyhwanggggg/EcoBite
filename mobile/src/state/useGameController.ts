@@ -11,7 +11,7 @@ import type {
   InsightsSnapshot,
   WorldToShellMessage,
 } from '../bridge/messages';
-import { maybeBuildCallout } from '../insights/callouts';
+import { maybeBuildCallout, mergeCallouts } from '../insights/callouts';
 import {
   AUTOSAVE_INTERVAL_MS,
   clearShellSave,
@@ -190,15 +190,27 @@ export function useGameController({ bridgeRef }: Options) {
       }
 
       if (message.type === 'world:insights') {
-        setInsights(message.snapshot);
+        // Preserve shell-side callouts that world hasn't echoed yet (P0-9).
+        const callouts = mergeCallouts(
+          saveRef.current.callouts,
+          message.snapshot.callouts,
+        );
+        const snapshot = { ...message.snapshot, callouts };
+        setInsights(snapshot);
         const now = Date.now();
         if (now - lastInsightsPersistRef.current >= AUTOSAVE_INTERVAL_MS) {
           lastInsightsPersistRef.current = now;
           saveRef.current = {
             ...saveRef.current,
-            lastInsights: message.snapshot,
-            insightsHistory: message.snapshot.timeSeries,
-            callouts: message.snapshot.callouts,
+            lastInsights: snapshot,
+            insightsHistory: snapshot.timeSeries,
+            callouts,
+          };
+        } else {
+          saveRef.current = {
+            ...saveRef.current,
+            lastInsights: snapshot,
+            callouts,
           };
         }
       }
