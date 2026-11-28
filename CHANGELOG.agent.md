@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files) (PR #15)
+
+- **What:** Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files)
+- **Why:** Integrates EcoBite's 45-species procedural low-poly botanical catalog (`mobile/world/src/flora/`) and multi-axis flora + pond simulation (`mobile/world/src/sim/flora.ts`, `floraProfiles.ts`) end-to-end into the 3D spherical world renderer, 
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Add botanical metadata catalog and procedural low-poly 3D flora models (7 files) (PR #14)
 
 - **What:** Add botanical metadata catalog and procedural low-poly 3D flora models (7 files)

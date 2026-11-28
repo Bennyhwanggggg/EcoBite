@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-11-29** — Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files) (PR #15). Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Add botanical metadata catalog and procedural low-poly 3D flora models (7 files) (PR #14). Touched components: mobile. Top path buckets: mobile (7). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files) (PR #13). Touched components: mobile. Top path buckets: mobile (10). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files) (PR #12). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-11-28** — Implement EcoBite app UI and single autosave (35 files) (PR #6). Touched components: mobile. Top path buckets: mobile (35). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-28** — Sphere world renderer greybox (P0-5 / P0-6) (15 files) (PR #5). Touched components: mobile. Top path buckets: mobile (15). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-28** — Implement food-web simulation engine (P0-7) (14 files) (PR #4). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-11-28** — Agent-context pipeline + in-repo PRD/index (docs/agent, CHANGELOG, workflow). Mobile notes established; app scaffold not yet present.
 <!-- agent-context:recent:end -->
