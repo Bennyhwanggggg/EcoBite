@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-28 — Sphere world renderer greybox (P0-5 / P0-6) (15 files) (PR #5)
+
+- **What:** Sphere world renderer greybox (P0-5 / P0-6) (15 files)
+- **Why:** Implements the EcoBite Three.js **sphere world renderer** greybox on top of the food-web sim from #4.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (15). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-28 — Implement food-web simulation engine (P0-7) (14 files) (PR #4)
 
 - **What:** Implement food-web simulation engine (P0-7) (14 files)
