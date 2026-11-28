@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Add botanical metadata catalog and procedural low-poly 3D flora models (7 files) (PR #14)
+
+- **What:** Add botanical metadata catalog and procedural low-poly 3D flora models (7 files)
+- **Why:** Adds EcoBite's botanical metadata catalog (`FLORA_CATALOG`) and procedural faceted low-poly Three.js model builders (`buildFloraMesh`, `updateFloraMeshState`, `disposeFloraMesh`) in `mobile/world/src/flora/` matching `sim/flora.ts` 1:1 acro
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (7). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files) (PR #13)
 
 - **What:** Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files)
