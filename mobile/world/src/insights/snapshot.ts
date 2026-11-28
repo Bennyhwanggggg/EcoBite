@@ -1,11 +1,12 @@
 /**
  * World → shell insights payload helpers.
- * Keeps populationCounts as the single stock source for Insights UI.
+ * Keeps populationCounts as the single 1:1 source of truth for Insights UI.
  */
 
 import {
   ALL_SPECIES,
   populationCounts,
+  type EcosystemState,
   type GameSession,
   type SpeciesId,
 } from '../sim';
@@ -27,16 +28,20 @@ export type WorldInsightsSnapshot = {
       treeArea: number;
       waterArea: number;
       lavaArea: number;
+      mountainArea: number;
+      forestArea: number;
+      grassArea: number;
+      dirtArea: number;
     };
   }[];
   callouts: InsightCallout[];
 };
 
-/** Map ecosystem stocks via populationCounts (not a parallel visual placeholder). */
+/** Map ecosystem stocks via populationCounts (exact integer entity counts for animals). */
 export function populationsForInsights(
-  state: GameSession['state'],
+  sessionOrState: GameSession | EcosystemState,
 ): { speciesId: SpeciesId; count: number }[] {
-  const counts = populationCounts(state);
+  const counts = populationCounts(sessionOrState);
   return ALL_SPECIES.map((speciesId) => ({
     speciesId,
     count: counts[speciesId] ?? 0,
@@ -50,7 +55,7 @@ export function buildWorldInsightsSnapshot(
 ): WorldInsightsSnapshot {
   return {
     simTime: session.simTime,
-    populations: populationsForInsights(session.state),
+    populations: populationsForInsights(session),
     landCover: { ...session.state.landCover },
     timeSeries: session.samples.map((s) => ({
       t: s.simTime,
@@ -59,6 +64,10 @@ export function buildWorldInsightsSnapshot(
         treeArea: s.landCover.treeArea,
         waterArea: s.landCover.waterArea,
         lavaArea: s.landCover.lavaArea,
+        mountainArea: s.landCover.mountainArea,
+        forestArea: s.landCover.forestArea,
+        grassArea: s.landCover.grassArea,
+        dirtArea: s.landCover.dirtArea,
       },
     })),
     callouts: [...callouts],

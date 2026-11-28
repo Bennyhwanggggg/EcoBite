@@ -43,10 +43,16 @@ export type AnimalSystem = {
 const BODY: Record<AnimalType, { color: number; scale: number }> = {
   rabbit: { color: 0xc8b89a, scale: 0.55 },
   deer: { color: 0xa67c52, scale: 1.05 },
+  fox: { color: 0xd97336, scale: 0.72 },
   wolf: { color: 0x6d7278, scale: 0.9 },
   bear: { color: 0x4a3728, scale: 1.25 },
-  bird: { color: 0x5fa86b, scale: 0.45 },
   fish: { color: 0x3a8bb8, scale: 0.5 },
+  dolphin: { color: 0x5c8fa8, scale: 0.95 },
+  shark: { color: 0x4b5d6b, scale: 1.15 },
+  turtle: { color: 0x4f7a52, scale: 0.6 },
+  crocodile: { color: 0x3d5c3a, scale: 1.0 },
+  frog: { color: 0x6ab04c, scale: 0.38 },
+  bird: { color: 0x5fa86b, scale: 0.45 },
   falcon: { color: 0x8b6a4a, scale: 0.55 },
   seagull: { color: 0xe8eef2, scale: 0.5 },
 };
