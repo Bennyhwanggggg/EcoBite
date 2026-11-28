@@ -1,7 +1,14 @@
 import { createWorld } from './render/createWorld';
+import { sessionToVisualSnapshot } from './render/simAdapter';
 import { cacheSessionLocally } from './persistence/autosave';
-import { createSession, tick } from './sim/engine';
-import type { GameSession } from './sim/types';
+import {
+  createSession,
+  deserializeSession,
+  populationCounts,
+  serializeSession,
+  tick,
+  type GameSession,
+} from './sim';
 import { setHudText } from './ui/overlay';
 
 declare global {
@@ -24,7 +31,10 @@ function start(): void {
 
   const world = createWorld(root);
   let session: GameSession = createSession();
+  world.applySnapshot(sessionToVisualSnapshot(session));
+
   let lastSave = 0;
+  let lastVisualBucket = -1;
 
   const onShellMessage = (event: MessageEvent) => {
     let data: unknown = event.data;
@@ -36,41 +46,55 @@ function start(): void {
       }
     }
     if (!data || typeof data !== 'object' || !('type' in data)) return;
-    const message = data as { type: string; session?: GameSession | null };
+    const message = data as {
+      type: string;
+      session?: unknown;
+      reduceMotion?: boolean;
+    };
 
-    if (message.type === 'shell:load' && message.session) {
-      session = {
-        ...createSession(message.session.worldSeed),
-        ...message.session,
-        state: session.state,
-      };
+    if (message.type === 'shell:load') {
+      session = deserializeSession(message.session ?? null);
+      world.applySnapshot(sessionToVisualSnapshot(session));
+      lastVisualBucket = -1;
     }
     if (message.type === 'shell:pause') world.setPaused(true);
     if (message.type === 'shell:resume') world.setPaused(false);
+    if (message.type === 'shell:reduceMotion' && typeof message.reduceMotion === 'boolean') {
+      world.setReduceMotion(message.reduceMotion);
+    }
   };
 
   window.addEventListener('message', onShellMessage);
 
   const loop = () => {
     requestAnimationFrame(loop);
+
     session = tick(session, 1 / 60);
+
+    const visualBucket = Math.floor(session.simTime * 10);
+    if (visualBucket !== lastVisualBucket) {
+      lastVisualBucket = visualBucket;
+      world.applySnapshot(sessionToVisualSnapshot(session));
+    }
+
+    const counts = populationCounts(session.state);
+    const rabbits = Math.round(counts.rabbit ?? 0);
     setHudText(
-      `sim ${session.simTime.toFixed(1)}s · rabbits ${Math.round(
-        session.state.populations[0]?.count ?? 0,
-      )}`,
+      `${world.greyboxLabel} · t ${session.simTime.toFixed(0)}s · rabbits ${rabbits}`,
     );
 
     const now = performance.now();
     if (now - lastSave > 5000) {
       lastSave = now;
+      const blob = serializeSession(session);
       cacheSessionLocally(session);
       postToShell({
         type: 'world:autosave',
         session: {
-          worldSeed: session.worldSeed,
-          simTime: session.simTime,
-          attributes: session.attributes,
-          version: 1,
+          worldSeed: blob.worldSeed,
+          simTime: blob.simTime,
+          attributes: blob.attributes,
+          version: 1 as const,
         },
       });
     }

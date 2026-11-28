@@ -23,12 +23,34 @@ mobile/
   src/ui/            Native chrome stubs (sheets later)
   src/persistence/   Single-slot AsyncStorage autosave
   world/             Three.js + Vite world bundle
-    src/render/      Sphere, camera patch, geometric placeholders
-    src/sim/         Ecosystem tick stub
+    src/render/      Sphere, patch camera, biome, animals, sim adapter
+    src/sim/         Ecosystem tick stub (owned by sim workers)
     src/attributes/  AttributeVector helpers
     src/ui/          In-WebView HUD stub
     src/persistence/ localStorage cache (mirrors RN autosave)
 ```
+
+## Sphere world greybox (P0-5 / P0-6)
+
+| Concern | Greybox choice |
+|---|---|
+| Sphere | `r = 320` world units |
+| Camera height | `8–28` clamped (`default 14`) — ratio ≈ **23:1** so the patch reads nearly flat |
+| FOV | `55°` |
+| Touch | One-finger orbit (yaw + soft pitch); pinch / wheel zoom; two-finger pan — all clamped to the patch |
+| Biome | Dirt, meadow, shore+water, lava scar, instanced trees + flowers |
+| Animals | ≥6 low-poly placeholders (`rabbit`, `deer`, `wolf`, `bear`, `bird`, `fish`, `falcon`, `seagull`) on tangent space |
+| Animation | Procedural `idle` / `walk` clips via **`AnimationMixer`** — same hooks swap to skinned glTF clips later |
+| Sim bridge | `render/simAdapter.ts` — maps real `GameSession.state.landCover` + populations via `sessionToVisualSnapshot`; mock helper only for isolated render QA |
+
+### Perf: instancing & LOD notes
+
+- **Instancing:** trees (trunk + canopy) and flowers use `InstancedMesh`. Prefer merging future small props into instances rather than one mesh per plant.
+- **Agent cap:** representative animals are capped (~48). Sim stocks can be large; visuals show a budgeted subset via `syncCounts`.
+- **LOD (next):** distance bands — near: full skinned GLB; mid: low-poly / fewer bones; far: impostor or hide. Hide agents behind the sphere horizon (dot(normal, camDir) cull).
+- **Pixel ratio:** capped at `2`. Shadows off for MVP greybox.
+- **Snapshot rate:** visual sync ~10 Hz; render loop stays on `requestAnimationFrame` with mixer `dt`.
+- **Reduce motion:** freezes mixer poses and water/lava shimmer when the shell sends the flag.
 
 ## Commands
 
@@ -37,7 +59,17 @@ cd mobile
 npm install
 npm run ci          # world build + lint + typecheck + tests
 npm start           # builds world, then Expo
-npm run world:dev   # browser-only Three.js iteration (Vite)
+npm run world:dev   # browser-only Three.js iteration (Vite) — open http://localhost:5173
 ```
 
-Targets: iPhone 13+; Android last 7 major OS versions. Blender assets are not required for this scaffold — geometric placeholders only.
+### Run the world (browser greybox)
+
+```bash
+cd mobile
+npm install
+npm run world:dev
+```
+
+Touch / mouse: drag to orbit, scroll to zoom, two-finger / trackpad pan within the surface patch.
+
+Targets: iPhone 13+; Android last 7 major OS versions. Custom GLBs are not required yet — geometric placeholders are AnimationMixer-ready.
