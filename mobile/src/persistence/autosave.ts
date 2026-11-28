@@ -89,12 +89,14 @@ function normalizeSession(raw: GameSessionSnapshot): GameSessionSnapshot {
     state: raw.state ?? {
       populations: [],
       landCover: {
-        forestArea: 0.3,
+        mountainArea: 0.12,
+        forestArea: 0.28,
+        grassArea: 0.2,
         treeArea: 0.25,
         waterArea: 0.2,
         dirtArea: 0.15,
         lavaArea: 0.05,
-        flowerArea: 0.05,
+        flowerArea: 0.08,
       },
     },
     samples: raw.samples,

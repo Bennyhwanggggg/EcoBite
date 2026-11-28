@@ -4,14 +4,25 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { dietToAttributes } from '../attributes/diet';
 import { mergeAttributes } from '../attributes/merge';
 import type { AttributeVector, DietShares } from '../attributes/types';
-import { DEFAULT_ATTRIBUTES, DEFAULT_DIET } from '../attributes/types';
+import {
+  DEFAULT_ATTRIBUTES,
+  DEFAULT_DIET,
+  PREVIEW_SHOWCASE_ATTRIBUTES,
+} from '../attributes/types';
 import type { WorldBridgeHandle } from '../bridge/WorldWebView';
 import type {
+  BiomeFocusId,
+  CameraAction,
   GameSessionSnapshot,
+  InsightCallout,
   InsightsSnapshot,
   WorldToShellMessage,
 } from '../bridge/messages';
-import { maybeBuildCallout, mergeCallouts } from '../insights/callouts';
+import { maybeBuildCallout } from '../insights/callouts';
+import {
+  countLivingWildlife,
+  reconcileWorldInsightsSnapshot,
+} from '../insights/insightsModel';
 import {
   AUTOSAVE_INTERVAL_MS,
   clearShellSave,
@@ -32,17 +43,46 @@ type Options = {
 
 export function useGameController({ bridgeRef }: Options) {
   const saveRef = useRef<ShellSave>(createEmptyShellSave());
+  const phaseRef = useRef<GamePhase>('loading');
+  const worldReadyRef = useRef(false);
   const attrsRef = useRef<AttributeVector>({ ...DEFAULT_ATTRIBUTES });
   const lastInsightsPersistRef = useRef(0);
+  const lastSeenCalloutIdRef = useRef<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [phase, setPhase] = useState<GamePhase>('loading');
+  const [phase, setPhaseState] = useState<GamePhase>('loading');
+  const [hasSavedWorld, setHasSavedWorld] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [diet, setDiet] = useState<DietShares>({ ...DEFAULT_DIET });
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS });
   const [sheet, setSheet] = useState<SheetId | null>(null);
   const [insights, setInsights] = useState<InsightsSnapshot | null>(null);
+  const [activeCalloutToast, setActiveCalloutToast] = useState<InsightCallout | null>(
+    null,
+  );
+  const [activeBiome, setActiveBiome] = useState<BiomeFocusId | null>(null);
   const [autosavedWhisper, setAutosavedWhisper] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
+
+  const setPhase = useCallback((next: GamePhase) => {
+    phaseRef.current = next;
+    setPhaseState(next);
+  }, []);
+
+  const showCalloutToast = useCallback((callout: InsightCallout) => {
+    if (lastSeenCalloutIdRef.current === callout.id) return;
+    lastSeenCalloutIdRef.current = callout.id;
+    setActiveCalloutToast(callout);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setActiveCalloutToast(null);
+    }, 6500);
+  }, []);
+
+  const dismissCalloutToast = useCallback(() => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setActiveCalloutToast(null);
+  }, []);
 
   const persist = useCallback(
     async (patch?: Partial<ShellSave>, opts?: { whisper?: boolean }) => {
@@ -53,6 +93,7 @@ export function useGameController({ bridgeRef }: Options) {
         diet: patch?.diet ?? saveRef.current.diet,
       };
       saveRef.current = next;
+      setHasSavedWorld(Boolean(next.session || next.onboardingComplete));
       await saveShellSave(next);
       if (opts?.whisper) {
         setAutosavedWhisper(true);
@@ -61,6 +102,67 @@ export function useGameController({ bridgeRef }: Options) {
     },
     [],
   );
+
+  /**
+   * Sync the embedded Three.js WebView into Homescreen `preview` showcase mode
+   * so terrestrial, aquatic, amphibious, and flying wildlife visibly roam
+   * mountains, lakes, and forests right on the Title screen.
+   */
+  const syncTitlePreview = useCallback(() => {
+    if (!worldReadyRef.current) return;
+    const savedSession = saveRef.current.session;
+    const savedHasLife =
+      savedSession != null &&
+      countLivingWildlife(savedSession.state?.populations) > 0;
+
+    bridgeRef.current?.post({ type: 'shell:mode', mode: 'preview' });
+    bridgeRef.current?.post({
+      type: 'shell:reduceMotion',
+      reduceMotion: saveRef.current.settings.reduceMotion,
+    });
+
+    if (savedHasLife) {
+      bridgeRef.current?.post({ type: 'shell:load', session: savedSession });
+      bridgeRef.current?.post({
+        type: 'shell:setAttributes',
+        attributes: savedSession.attributes,
+      });
+    } else {
+      bridgeRef.current?.post({ type: 'shell:load', session: null });
+      bridgeRef.current?.post({
+        type: 'shell:setAttributes',
+        attributes: PREVIEW_SHOWCASE_ATTRIBUTES,
+      });
+    }
+    bridgeRef.current?.post({ type: 'shell:resume' });
+  }, [bridgeRef]);
+
+  /** Activate interactive play mode and ensure the player's real session/diet is active. */
+  const syncPlaySession = useCallback(() => {
+    if (!worldReadyRef.current) return;
+    const savedSession = saveRef.current.session;
+    bridgeRef.current?.post({ type: 'shell:mode', mode: 'play' });
+    bridgeRef.current?.post({
+      type: 'shell:reduceMotion',
+      reduceMotion: saveRef.current.settings.reduceMotion,
+    });
+    if (savedSession) {
+      attrsRef.current = savedSession.attributes;
+      bridgeRef.current?.post({ type: 'shell:load', session: savedSession });
+      bridgeRef.current?.post({
+        type: 'shell:setAttributes',
+        attributes: savedSession.attributes,
+      });
+    } else {
+      const targetAttrs = dietToAttributes(saveRef.current.diet);
+      attrsRef.current = targetAttrs;
+      bridgeRef.current?.post({
+        type: 'shell:setAttributes',
+        attributes: targetAttrs,
+      });
+    }
+    bridgeRef.current?.post({ type: 'shell:resume' });
+  }, [bridgeRef]);
 
   const pushAttributes = useCallback(
     (attrs: AttributeVector, dietShares?: DietShares) => {
@@ -81,7 +183,9 @@ export function useGameController({ bridgeRef }: Options) {
         if (callout) {
           const callouts = [...saveRef.current.callouts, callout].slice(-20);
           void persist({ callouts });
-          setInsights({ ...live, callouts });
+          showCalloutToast(callout);
+          // Never overwrite live world populations/landCover/timeSeries — only append callout.
+          setInsights((curr) => (curr ? { ...curr, callouts } : curr));
         }
       }
 
@@ -95,7 +199,7 @@ export function useGameController({ bridgeRef }: Options) {
         { whisper: true },
       );
     },
-    [bridgeRef, persist],
+    [bridgeRef, persist, showCalloutToast],
   );
 
   useEffect(() => {
@@ -106,22 +210,42 @@ export function useGameController({ bridgeRef }: Options) {
         if (cancelled) return;
         if (loaded) {
           saveRef.current = loaded;
+          setHasSavedWorld(Boolean(loaded.session || loaded.onboardingComplete));
           setDiet(loaded.diet);
           setSettings(loaded.settings);
           setTourStep(loaded.tourStep);
-          setInsights(loaded.lastInsights);
-          attrsRef.current = loaded.session?.attributes ?? dietToAttributes(loaded.diet);
+          if (loaded.lastInsights) {
+            setInsights((curr) => curr ?? loaded.lastInsights);
+            const latestCallout =
+              loaded.lastInsights.callouts[loaded.lastInsights.callouts.length - 1];
+            if (latestCallout) {
+              lastSeenCalloutIdRef.current = latestCallout.id;
+            }
+          }
+          attrsRef.current =
+            loaded.session?.attributes ?? dietToAttributes(loaded.diet);
         }
         setPhase('title');
+        if (worldReadyRef.current) {
+          syncTitlePreview();
+        }
       } catch (error) {
         if (!cancelled) {
-          setBootError(error instanceof Error ? error.message : 'Failed to load save');
+          setBootError(
+            error instanceof Error ? error.message : 'Failed to load save',
+          );
           setPhase('title');
         }
       }
     })();
     return () => {
       cancelled = true;
+    };
+  }, [setPhase, syncTitlePreview]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 
@@ -138,38 +262,35 @@ export function useGameController({ bridgeRef }: Options) {
     const onChange = (next: AppStateStatus) => {
       if (next === 'background' || next === 'inactive') {
         bridgeRef.current?.post({ type: 'shell:pause' });
-        bridgeRef.current?.post({ type: 'shell:requestAutosave' });
-        void persist(undefined, { whisper: true });
+        if (phaseRef.current === 'play' || phaseRef.current === 'tour') {
+          bridgeRef.current?.post({ type: 'shell:requestAutosave' });
+          void persist(undefined, { whisper: true });
+        }
       }
-      if (next === 'active' && (phase === 'play' || phase === 'tour')) {
+      if (next === 'active') {
         bridgeRef.current?.post({ type: 'shell:resume' });
       }
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => sub.remove();
-  }, [bridgeRef, phase, persist]);
+  }, [bridgeRef, persist]);
 
   const onWorldMessage = useCallback(
     (message: WorldToShellMessage) => {
       if (message.type === 'world:ready') {
-        const session = saveRef.current.session;
-        bridgeRef.current?.post({ type: 'shell:load', session });
-        bridgeRef.current?.post({
-          type: 'shell:reduceMotion',
-          reduceMotion: saveRef.current.settings.reduceMotion,
-        });
-        if (session?.attributes) {
-          bridgeRef.current?.post({
-            type: 'shell:setAttributes',
-            attributes: session.attributes,
-          });
+        worldReadyRef.current = true;
+        if (phaseRef.current === 'play' || phaseRef.current === 'tour') {
+          syncPlaySession();
         } else {
-          const attrs = dietToAttributes(saveRef.current.diet);
-          bridgeRef.current?.post({ type: 'shell:setAttributes', attributes: attrs });
+          syncTitlePreview();
         }
       }
 
       if (message.type === 'world:autosave') {
+        // Never overwrite player's saved session with Homescreen preview ticks.
+        if (phaseRef.current !== 'play' && phaseRef.current !== 'tour') {
+          return;
+        }
         const session = message.session as GameSessionSnapshot;
         attrsRef.current = session.attributes;
         void persist(
@@ -179,6 +300,7 @@ export function useGameController({ bridgeRef }: Options) {
               t: s.simTime,
               populations: s.populations,
               land: {
+                ...s.landCover,
                 treeArea: s.landCover.treeArea,
                 waterArea: s.landCover.waterArea,
                 lavaArea: s.landCover.lavaArea,
@@ -190,28 +312,39 @@ export function useGameController({ bridgeRef }: Options) {
       }
 
       if (message.type === 'world:insights') {
-        // Preserve shell-side callouts that world hasn't echoed yet (P0-9).
-        const callouts = mergeCallouts(
-          saveRef.current.callouts,
-          message.snapshot.callouts,
-        );
-        const snapshot = { ...message.snapshot, callouts };
+        const isPlayOrTour =
+          phaseRef.current === 'play' || phaseRef.current === 'tour';
+        const snapshot = isPlayOrTour
+          ? reconcileWorldInsightsSnapshot(
+              saveRef.current.callouts,
+              message.snapshot,
+            )
+          : message.snapshot;
+
         setInsights(snapshot);
-        const now = Date.now();
-        if (now - lastInsightsPersistRef.current >= AUTOSAVE_INTERVAL_MS) {
-          lastInsightsPersistRef.current = now;
-          saveRef.current = {
-            ...saveRef.current,
-            lastInsights: snapshot,
-            insightsHistory: snapshot.timeSeries,
-            callouts,
-          };
-        } else {
-          saveRef.current = {
-            ...saveRef.current,
-            lastInsights: snapshot,
-            callouts,
-          };
+
+        if (isPlayOrTour) {
+          const newest = snapshot.callouts[snapshot.callouts.length - 1];
+          if (newest && newest.id !== lastSeenCalloutIdRef.current) {
+            showCalloutToast(newest);
+          }
+
+          const now = Date.now();
+          if (now - lastInsightsPersistRef.current >= AUTOSAVE_INTERVAL_MS) {
+            lastInsightsPersistRef.current = now;
+            saveRef.current = {
+              ...saveRef.current,
+              lastInsights: snapshot,
+              insightsHistory: snapshot.timeSeries,
+              callouts: snapshot.callouts,
+            };
+          } else {
+            saveRef.current = {
+              ...saveRef.current,
+              lastInsights: snapshot,
+              callouts: snapshot.callouts,
+            };
+          }
         }
       }
 
@@ -219,10 +352,11 @@ export function useGameController({ bridgeRef }: Options) {
         setBootError(message.message);
       }
     },
-    [bridgeRef, persist],
+    [persist, showCalloutToast, syncPlaySession, syncTitlePreview],
   );
 
   const startPlay = useCallback(() => {
+    syncPlaySession();
     if (!saveRef.current.onboardingComplete) {
       setPhase('tour');
       setTourStep(0);
@@ -230,12 +364,12 @@ export function useGameController({ bridgeRef }: Options) {
       return;
     }
     setPhase('play');
-  }, [persist]);
+  }, [persist, setPhase, syncPlaySession]);
 
   const finishTour = useCallback(() => {
     setPhase('play');
     void persist({ onboardingComplete: true, tourStep: ONBOARDING_STEP_COUNT });
-  }, [persist]);
+  }, [persist, setPhase]);
 
   const nextTourStep = useCallback(() => {
     setTourStep((prev) => {
@@ -248,7 +382,7 @@ export function useGameController({ bridgeRef }: Options) {
       void persist({ tourStep: next });
       return next;
     });
-  }, [persist]);
+  }, [persist, setPhase]);
 
   const applyDiet = useCallback(
     (nextDiet: DietShares) => {
@@ -278,29 +412,50 @@ export function useGameController({ bridgeRef }: Options) {
     [bridgeRef, persist],
   );
 
+  const controlCamera = useCallback(
+    (action: CameraAction, biome?: BiomeFocusId) => {
+      if (action === 'reset') {
+        setActiveBiome(null);
+      } else if (action === 'focusBiome' && biome) {
+        setActiveBiome(biome);
+      }
+      bridgeRef.current?.post({ type: 'shell:camera', action, biome });
+    },
+    [bridgeRef],
+  );
+
   const resetWorld = useCallback(async () => {
     await clearShellSave();
     const empty = createEmptyShellSave();
     empty.onboardingComplete = true;
     saveRef.current = empty;
+    lastSeenCalloutIdRef.current = null;
+    setActiveCalloutToast(null);
+    setActiveBiome(null);
     setDiet({ ...DEFAULT_DIET });
     setSettings(empty.settings);
     setInsights(null);
     attrsRef.current = { ...DEFAULT_ATTRIBUTES };
+    bridgeRef.current?.post({ type: 'shell:mode', mode: 'play' });
     bridgeRef.current?.post({ type: 'shell:reset' });
     await persist(empty);
     setSheet(null);
     setPhase('play');
-  }, [bridgeRef, persist]);
+  }, [bridgeRef, persist, setPhase]);
 
   return {
     phase,
+    hasSavedWorld,
     tourStep,
     diet,
     settings,
     sheet,
     setSheet,
     insights,
+    activeCalloutToast,
+    dismissCalloutToast,
+    activeBiome,
+    controlCamera,
     autosavedWhisper,
     bootError,
     onWorldMessage,

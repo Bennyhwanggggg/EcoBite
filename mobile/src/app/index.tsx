@@ -18,12 +18,17 @@ export default function HomeScreen() {
   const bridgeRef = useRef<WorldBridgeHandle | null>(null);
   const {
     phase,
+    hasSavedWorld,
     tourStep,
     diet,
     settings,
     sheet,
     setSheet,
     insights,
+    activeCalloutToast,
+    dismissCalloutToast,
+    activeBiome,
+    controlCamera,
     autosavedWhisper,
     bootError,
     onWorldMessage,
@@ -39,15 +44,29 @@ export default function HomeScreen() {
   return (
     <SafeAreaProvider>
       <View style={styles.root}>
-        {(phase === 'play' || phase === 'tour') && (
-          <>
-            <WorldWebView ref={bridgeRef} onWorldMessage={onWorldMessage} />
-            <HudChrome autosavedWhisper={autosavedWhisper} onOpen={setSheet} />
-          </>
-        )}
+        {/* Persistent Three.js sphere world — visible as live diorama on Title & interactive in Play */}
+        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+          <WorldWebView ref={bridgeRef} onWorldMessage={onWorldMessage} />
+        </View>
+
+        {phase === 'play' || phase === 'tour' ? (
+          <HudChrome
+            insights={insights}
+            autosavedWhisper={autosavedWhisper}
+            activeBiome={activeBiome}
+            activeCalloutToast={activeCalloutToast}
+            onDismissToast={dismissCalloutToast}
+            onControlCamera={controlCamera}
+            onOpen={setSheet}
+          />
+        ) : null}
 
         {phase === 'title' || phase === 'loading' ? (
-          <TitleScreen onPlay={startPlay} />
+          <TitleScreen
+            onPlay={startPlay}
+            hasSavedWorld={hasSavedWorld}
+            insights={insights}
+          />
         ) : null}
 
         <OnboardingTour
@@ -85,20 +104,25 @@ export default function HomeScreen() {
           />
         ) : null}
 
-        <InsightsSheet
-          visible={sheet === 'insights'}
-          snapshot={insights}
-          onClose={() => setSheet(null)}
-        />
-        <SettingsSheet
-          visible={sheet === 'settings'}
-          settings={settings}
-          onClose={() => setSheet(null)}
-          onChange={updateSettings}
-          onResetWorld={() => {
-            void resetWorld();
-          }}
-        />
+        {sheet === 'insights' ? (
+          <InsightsSheet
+            visible
+            snapshot={insights}
+            onClose={() => setSheet(null)}
+          />
+        ) : null}
+
+        {sheet === 'settings' ? (
+          <SettingsSheet
+            visible
+            settings={settings}
+            onClose={() => setSheet(null)}
+            onChange={updateSettings}
+            onResetWorld={() => {
+              void resetWorld();
+            }}
+          />
+        ) : null}
 
         {bootError ? (
           <View style={styles.errorBanner} pointerEvents="none">
