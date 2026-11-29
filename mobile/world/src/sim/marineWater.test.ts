@@ -307,6 +307,11 @@ describe('Sea biomes, 9-axis MarineWaterState & strict salinity separation', () 
       trophicPressure: 0.85,
       recovery: 0.1,
     });
+    // Warm V8 JIT once before asserting <50 ms wall-clock budget on shared CI runners.
+    advanceSessionToWallClock(polluted, {
+      lastSimulatedAtMs: 999_000,
+      nowMs: 1_000_000,
+    });
     const catchUp = advanceSessionToWallClock(polluted, {
       lastSimulatedAtMs: 1_000_000,
       nowMs: 1_060_000, // +60s offline

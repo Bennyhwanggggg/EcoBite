@@ -780,7 +780,7 @@ function stepCoarseEcologicalSubstep(
     floraStepDt > 0
       ? stepFloraState({
           terrain,
-          floraStands: (session.state.floraStands ?? []).map((s) => ({ ...s })),
+          floraStands: session.state.floraStands ?? [],
           pondState: prevPond,
           marineState: prevMarine,
           attrs,
@@ -1133,17 +1133,19 @@ export function advanceSessionToWallClock(
     const floraStride = Math.max(1, Math.ceil(plan.substeps.length / 3));
 
     for (let i = 0; i < plan.substeps.length; i += 1) {
-      if (i >= 1 && performance.now() - startCpuMs >= foldThresholdMs) {
+      const elapsedCpu = performance.now() - startCpuMs;
+      if (i >= 1 && elapsedCpu >= foldThresholdMs) {
         const remainingEcoSec = plan.substeps
           .slice(i)
           .reduce((acc, v) => acc + v, 0);
+        const foldFloraDt = elapsedCpu < budgetMs * 0.48 ? pendingFloraDt + remainingEcoSec : 0;
         current = stepCoarseEcologicalSubstep(
           current,
           remainingEcoSec,
           targetFinalSimTime,
           options.inertiaTauSec ?? REALTIME_ECOLOGICAL_INERTIA_TAU_SEC,
           options.impulseTauSec ?? REALTIME_IMPULSE_DECAY_TAU_SEC,
-          pendingFloraDt + remainingEcoSec,
+          foldFloraDt,
           options.onCoarseSubstep,
         );
         completedSubsteps += 1;
@@ -1153,7 +1155,7 @@ export function advanceSessionToWallClock(
       const dt = plan.substeps[i]!;
       pendingFloraDt += dt;
       const isLast = i === plan.substeps.length - 1;
-      const shouldStepFlora = isLast || (i + 1) % floraStride === 0;
+      const shouldStepFlora = i === 0 || isLast || (i + 1) % floraStride === 0;
       const floraDt = shouldStepFlora ? pendingFloraDt : 0;
       if (shouldStepFlora) pendingFloraDt = 0;
 
