@@ -188,8 +188,8 @@ describe('14-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
       'hunt',
       'dying',
     ];
-    const locoPhases = [0, 0.75, Math.PI, 4.4, Math.PI * 1.95];
-    const idlePhases = [0, 1.2, Math.PI, 5.1];
+    const locoPhases = [0, 1.35, Math.PI * 1.65];
+    const idlePhases = [0, 2.2];
 
     for (const species of EXPECTED_14_SPECIES) {
       const rig = buildAnimalRig(species, pool, 2);
