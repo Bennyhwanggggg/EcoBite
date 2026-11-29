@@ -7,6 +7,10 @@ import {
   PatchCameraControls,
   type CameraMode,
 } from './cameraControls';
+import {
+  createCreatureInspector,
+  type CreatureInspectorHandle,
+} from './creatureInspector';
 import { createFloraSystem, type FloraRenderSystem } from './floraSystem';
 import { Palette, WORLD } from './palette';
 import type { SimSnapshotConsumer, WorldVisualSnapshot } from './simAdapter';
@@ -127,6 +131,7 @@ export type WorldHandle = SimSnapshotConsumer & {
   biome: BiomeSystem;
   flora: FloraRenderSystem;
   animals: AnimalSystem;
+  inspector: CreatureInspectorHandle;
   terrain: TerrainField;
   getAtmosphereState: () => AtmosphereVisualState;
   getDayCycleState: () => DayCycleState;
@@ -263,6 +268,16 @@ export function createWorld(
     getBiomeFocusPose: (targetBiome) => terrain.findBiomeFocusPose(targetBiome),
     waterLevel: WORLD.waterLevel,
   });
+
+  const inspector = createCreatureInspector({
+    container,
+    canvas: renderer.domElement,
+    camera,
+    animals,
+    getMode: () => mode,
+    sphereRadius,
+  });
+  localRoot.add(inspector.ringGroup);
 
   const greyboxLabel = describeCameraGreybox();
 
@@ -448,6 +463,9 @@ export function createWorld(
     if (reduceMotion) {
       snapAtmosphereToTarget();
     }
+    if (nextMode !== 'play') {
+      inspector.selectEntity(null);
+    }
     syncAnimals(lastSnapshot);
   };
 
@@ -496,6 +514,10 @@ export function createWorld(
       controls.setPose(pose);
       syncSphericalSkyAndLights();
     },
+    selectCreature: (entityId: string | null) => inspector.selectEntity(entityId),
+    tapCreatureAt: (clientX: number, clientY: number) =>
+      inspector.tapAtClientPoint(clientX, clientY),
+    getSelectedCreature: () => inspector.getSelectedViewModel(),
     speciesCounts: () => {
       const out: Record<string, number> = {};
       for (const s of RENDER_ANIMAL_SPECIES) {
@@ -542,6 +564,7 @@ export function createWorld(
     biome.update(t, reduceMotion);
     flora.update(dt, t, reduceMotion);
     animals.update(dt, reduceMotion);
+    inspector.update(dt, reduceMotion);
     renderer.render(scene, camera);
   };
   tick();
@@ -554,6 +577,7 @@ export function createWorld(
     biome,
     flora,
     animals,
+    inspector,
     terrain,
     getAtmosphereState,
     getDayCycleState,
@@ -574,6 +598,7 @@ export function createWorld(
     dispose: () => {
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', resize);
+      inspector.dispose();
       controls.dispose();
       animals.dispose();
       flora.dispose();

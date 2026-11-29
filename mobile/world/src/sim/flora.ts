@@ -1646,6 +1646,7 @@ function standUtilityForAnimal(
     animalId === 'shore_crab' ||
     animalId === 'moon_jellyfish' ||
     animalId === 'manta_ray' ||
+    animalId === 'humpback_whale' ||
     animalId === 'seagull'
   ) {
     if (isMarineFloraSpecies(spec.id)) {

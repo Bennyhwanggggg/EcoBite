@@ -487,7 +487,15 @@ describe('grazing, predation & reproduction', () => {
       },
     };
 
-    session = runSteps(session, 40);
+    // At 15 steps (0.75s), wolf is still closing from 1.8 sim units (> physical contact radius),
+    // so rabbit must still be alive at full health (zero long-range non-contact predation).
+    session = runSteps(session, 15);
+    const rabbitMidChase = session.state.entities.find((e) => e.id === 'rabbit-prey');
+    expect(rabbitMidChase).toBeDefined();
+    expect(rabbitMidChase!.health).toBe(1);
+
+    // Continuing the sprint pursuit closes to physical 3D contact and consumes the rabbit.
+    session = runSteps(session, 85);
     const wolfAfter = session.state.entities.find((e) => e.id === 'wolf-hunter')!;
     expect(wolfAfter).toBeDefined();
     expect(session.state.entities.find((e) => e.id === 'rabbit-prey')).toBeUndefined();

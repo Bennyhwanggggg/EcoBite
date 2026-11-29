@@ -26,6 +26,10 @@ import {
 } from '../flora/marineFlora';
 import { DEFAULT_LAND_COVER } from './landCover';
 import {
+  computeIndividualLifeExpectancyDays,
+  computeSeededInitialAgeDays,
+} from './lifeHistory';
+import {
   computeMarineWaterEquilibrium,
   DEFAULT_MARINE_WATER_STATE,
   isMarineBiome,
@@ -239,9 +243,26 @@ function sanitizeEntities(
       const scale = isFiniteNumber(e.scale)
         ? Math.min(1.5, Math.max(0.3, e.scale))
         : computeEntityScale(age, def.maturityAge);
+      const id =
+        typeof e.id === 'string' && e.id.length > 0 ? e.id : `${rawSpecies}-${i + 1}`;
+      const lifeExpectancyDays =
+        isFiniteNumber(e.lifeExpectancyDays) && e.lifeExpectancyDays > 0
+          ? e.lifeExpectancyDays
+          : computeIndividualLifeExpectancyDays(rawSpecies, id);
+      const ageDays =
+        isFiniteNumber(e.ageDays) && e.ageDays >= 0
+          ? e.ageDays
+          : e.age === 0
+            ? 0
+            : computeSeededInitialAgeDays(rawSpecies, lifeExpectancyDays, juvenile, id);
+      const hunger = isFiniteNumber(e.hunger)
+        ? Math.min(1, Math.max(0, e.hunger))
+        : isFiniteNumber(e.satiety)
+          ? Math.min(1, Math.max(0, 1 - e.satiety))
+          : 0.25;
 
       out.push({
-        id: typeof e.id === 'string' && e.id.length > 0 ? e.id : `${rawSpecies}-${i + 1}`,
+        id,
         species: rawSpecies,
         speciesId: rawSpecies,
         domain: def.domain,
@@ -255,13 +276,16 @@ function sanitizeEntities(
           Math.hypot(vx, vz),
           isWaterBiome(tile.biome),
         ),
-        hunger: isFiniteNumber(e.hunger) ? Math.min(1, Math.max(0, e.hunger)) : 0.25,
+        hunger,
+        satiety: Math.min(1, Math.max(0, 1 - hunger)),
         thirst: isFiniteNumber(e.thirst) ? Math.min(1, Math.max(0, e.thirst)) : 0.15,
         energy: isFiniteNumber(e.energy) ? Math.min(1, Math.max(0, e.energy)) : 0.8,
         reproductiveUrge: isFiniteNumber(e.reproductiveUrge)
           ? Math.min(1, Math.max(0, e.reproductiveUrge))
           : 0.25,
         age,
+        ageDays,
+        lifeExpectancyDays,
         health: isFiniteNumber(e.health) ? Math.min(1, Math.max(0.01, e.health)) : 1,
         scale,
         juvenile,
@@ -277,6 +301,12 @@ function sanitizeEntities(
           ? Math.max(0, e.mateCooldownTimer)
           : 0,
         actionTimer: isFiniteNumber(e.actionTimer) ? Math.max(0, e.actionTimer) : 0,
+        attackCooldownTimer: isFiniteNumber(e.attackCooldownTimer)
+          ? Math.max(0, e.attackCooldownTimer)
+          : 0,
+        lastAttackedTimer: isFiniteNumber(e.lastAttackedTimer)
+          ? Math.max(0, e.lastAttackedTimer)
+          : 0,
         turnRate: isFiniteNumber(e.turnRate) ? e.turnRate : 0,
         bankRad: isFiniteNumber(e.bankRad) ? e.bankRad : 0,
         sprintExhausted: Boolean(e.sprintExhausted),

@@ -186,10 +186,37 @@ export {
   applyFood,
   applyMeal,
   applyHealth,
+  evaluatePredationCollision,
   step,
   tick,
   populationCounts,
+  type PredationCollisionCheck,
 } from './engine';
+
+export {
+  SECONDS_PER_SIM_DAY,
+  INDIVIDUAL_LIFESPAN_VARIANCE,
+  STARVATION_HUNGER_THRESHOLD,
+  HUNGRY_THRESHOLD,
+  HEALTH_RECOVERY_PER_SEC,
+  SPECIES_LIFE_HISTORY,
+  hashEntityUnitFloat,
+  getSpeciesLifeHistory,
+  computeIndividualLifeExpectancyDays,
+  computeSeededInitialAgeDays,
+  getEntityBodyRadiusSim,
+  getPredatorAttackRadiusSim,
+  getPredationContactRadiusSim,
+  computePredationBiteDamage,
+  classifySatietyBand,
+  computeStarvationHealthLossPerSec,
+  formatBiologicalDurationDays,
+  formatCreatureLifespanSummary,
+  describeCreatureBehaviorLabel,
+  type TrophicCategory,
+  type SatietyBand,
+  type SpeciesLifeHistoryProfile,
+} from './lifeHistory';
 
 export {
   serializeSession,

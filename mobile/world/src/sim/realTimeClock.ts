@@ -28,6 +28,13 @@ import {
   stepFloraState,
 } from './flora';
 import {
+  computeIndividualLifeExpectancyDays,
+  computeSeededInitialAgeDays,
+  computeStarvationHealthLossPerSec,
+  SECONDS_PER_SIM_DAY,
+  STARVATION_HUNGER_THRESHOLD,
+} from './lifeHistory';
+import {
   getSpeciesLocomotionProfile,
   type LocomotionDayPhaseId,
 } from './locomotion';
@@ -746,6 +753,7 @@ function stepCoarseEcologicalSubstep(
   impulseTauSec: number,
   floraStepDt: number,
   onCoarseSubstep?: (session: GameSession, dt: number) => GameSession,
+  wallDaysStep?: number,
 ): GameSession {
   const prevEffective = clampAttributeVector(
     session.effectiveAttributes ??
@@ -861,6 +869,10 @@ function stepCoarseEcologicalSubstep(
       0.92,
     );
     const homeoBlend = 1 - Math.exp(-substepDt * 0.08);
+    const deltaDays =
+      typeof wallDaysStep === 'number' && Number.isFinite(wallDaysStep)
+        ? Math.max(0, wallDaysStep)
+        : substepDt / SECONDS_PER_SIM_DAY;
 
     for (let i = 0; i < Math.min(currentCohort.length, targetCohortLen); i += 1) {
       const prev = currentCohort[i]!;
@@ -868,12 +880,30 @@ function stepCoarseEcologicalSubstep(
       if (!safeTile) continue;
 
       const aged = prev.age + substepDt;
-      if (aged >= def.maxAge && desiredCount >= 1) {
+      const lifeExpectancyDays =
+        typeof prev.lifeExpectancyDays === 'number' &&
+        Number.isFinite(prev.lifeExpectancyDays) &&
+        prev.lifeExpectancyDays > 0
+          ? prev.lifeExpectancyDays
+          : computeIndividualLifeExpectancyDays(speciesId, prev.id);
+      const prevAgeDays =
+        typeof prev.ageDays === 'number' && Number.isFinite(prev.ageDays)
+          ? prev.ageDays
+          : computeSeededInitialAgeDays(speciesId, lifeExpectancyDays, prev.juvenile, prev.id);
+      const nextAgeDays = prevAgeDays + deltaDays;
+
+      if (nextAgeDays >= lifeExpectancyDays && desiredCount >= 1) {
         // Generational turnover: senescent elder gives way to a young successor in viable habitat.
         const jitterX = (nextRng(rng) - 0.5) * terrain.tileSize * 0.6;
         const jitterZ = (nextRng(rng) - 0.5) * terrain.tileSize * 0.6;
         const sx = wrapSimCoord(safeTile.x + jitterX, terrain.patchSize);
         const sz = wrapSimCoord(safeTile.z + jitterZ, terrain.patchSize);
+        const successorLifeDays = computeIndividualLifeExpectancyDays(
+          speciesId,
+          nextRng(rng),
+        );
+        const successorAge = def.maturityAge * (0.35 + nextRng(rng) * 0.85);
+        const successorJuv = successorAge < def.maturityAge;
         kept.push(
           createAnimalEntity({
             id: `${speciesId}-${nextSeq}`,
@@ -882,7 +912,14 @@ function stepCoarseEcologicalSubstep(
             z: sz,
             terrain,
             heading: nextRng(rng) * Math.PI * 2,
-            age: def.maturityAge * (0.35 + nextRng(rng) * 0.85),
+            age: successorAge,
+            ageDays: computeSeededInitialAgeDays(
+              speciesId,
+              successorLifeDays,
+              successorJuv,
+              nextRng(rng),
+            ),
+            lifeExpectancyDays: successorLifeDays,
             hunger: equilibriumHunger,
             thirst: 0.12,
             energy: 0.86,
@@ -893,7 +930,7 @@ function stepCoarseEcologicalSubstep(
         continue;
       }
 
-      if (aged >= def.maxAge) {
+      if (nextAgeDays >= lifeExpectancyDays) {
         continue;
       }
 
@@ -926,11 +963,18 @@ function stepCoarseEcologicalSubstep(
       const nextHunger = clamp01(
         prev.hunger + (equilibriumHunger - prev.hunger) * homeoBlend,
       );
-      const nextHealth = clamp(
-        prev.health + (1 - attrs.pollution * 0.12 - prev.health) * homeoBlend,
-        0.25,
-        1,
-      );
+      // Strict health invariant: never subtract ambient pollution from health;
+      // only starvation (`nextHunger >= STARVATION_HUNGER_THRESHOLD`) reduces health!
+      const nextHealth =
+        nextHunger >= STARVATION_HUNGER_THRESHOLD
+          ? clamp(
+              prev.health -
+                computeStarvationHealthLossPerSec(speciesId, nextHunger) *
+                  Math.min(substepDt, 12),
+              0.15,
+              prev.health,
+            )
+          : clamp01(prev.health + (1 - prev.health) * homeoBlend);
       const juvenile = aged < def.maturityAge;
       const locoProfile = getSpeciesLocomotionProfile(speciesId);
       const cruiseSimSpeed = Math.max(0.02, locoProfile.speedsMps.cruise / 8.4);
@@ -943,14 +987,19 @@ function stepCoarseEcologicalSubstep(
         velocity: { vx, vz },
         heading: driftHeading,
         age: aged,
+        ageDays: nextAgeDays,
+        lifeExpectancyDays,
         juvenile,
         scale: computeEntityScale(aged, def.maturityAge),
         hunger: nextHunger,
+        satiety: clamp01(1 - nextHunger),
         thirst: prev.domain === 'terrestrial' ? 0.16 : 0,
         energy: clamp01(prev.energy + (0.85 - prev.energy) * homeoBlend),
         health: nextHealth,
         mateCooldownTimer: Math.max(0, prev.mateCooldownTimer - substepDt),
         actionTimer: 0,
+        attackCooldownTimer: 0,
+        lastAttackedTimer: 0,
         animState: deriveAnimState(
           prev.domain,
           prev.state,
@@ -1126,6 +1175,9 @@ export function advanceSessionToWallClock(
     }
   } else {
     const unintegratedLeadSec = Math.max(0, elapsedWallSec - plan.integratedEcologySec);
+    const totalWallDays = elapsedWallSec / SECONDS_PER_SIM_DAY;
+    const perSubstepWallDays = totalWallDays / Math.max(1, plan.substeps.length);
+    let integratedWallDaysSoFar = 0;
     let runningSimTime = session.simTime + unintegratedLeadSec;
     let pendingFloraDt = 0;
     const floraStride = Math.max(1, Math.ceil(plan.substeps.length / 3));
@@ -1136,6 +1188,7 @@ export function advanceSessionToWallClock(
         const remainingEcoSec = plan.substeps
           .slice(i)
           .reduce((acc, v) => acc + v, 0);
+        const remainingWallDays = Math.max(0, totalWallDays - integratedWallDaysSoFar);
         const foldFloraDt = elapsedCpu < budgetMs * 0.48 ? pendingFloraDt + remainingEcoSec : 0;
         current = stepCoarseEcologicalSubstep(
           current,
@@ -1145,6 +1198,7 @@ export function advanceSessionToWallClock(
           options.impulseTauSec ?? REALTIME_IMPULSE_DECAY_TAU_SEC,
           foldFloraDt,
           options.onCoarseSubstep,
+          remainingWallDays,
         );
         completedSubsteps += 1;
         break;
@@ -1158,6 +1212,10 @@ export function advanceSessionToWallClock(
       if (shouldStepFlora) pendingFloraDt = 0;
 
       runningSimTime = isLast ? targetFinalSimTime : runningSimTime + dt;
+      const stepWallDays = isLast
+        ? Math.max(0, totalWallDays - integratedWallDaysSoFar)
+        : perSubstepWallDays;
+      integratedWallDaysSoFar += stepWallDays;
       current = stepCoarseEcologicalSubstep(
         current,
         dt,
@@ -1166,6 +1224,7 @@ export function advanceSessionToWallClock(
         options.impulseTauSec ?? REALTIME_IMPULSE_DECAY_TAU_SEC,
         floraDt,
         options.onCoarseSubstep,
+        stepWallDays,
       );
       completedSubsteps += 1;
     }

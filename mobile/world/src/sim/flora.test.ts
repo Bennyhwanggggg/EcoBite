@@ -616,15 +616,20 @@ describe('meadow grass competition, woodland canopy shade, pond zonation & aquat
     expect(hypoxia.capacityMultiplier).toBeLessThan(0.75);
     expect(hypoxia.hungerPenaltyPerSec).toBeGreaterThan(0);
 
-    // Verify fish in a hypoxic session lose health / gain hunger faster than in oxygenated water:
+    // Verify fish in a hypoxic session gain hunger faster than in oxygenated water while
+    // strictly preserving health at 1.0 until starvation sets in:
     const waterTile = shallowTiles[0]!;
     const baseSession = createSession(88);
-    let hypoxicSession = {
+    let hypoxicSession: ReturnType<typeof createSession> = {
       ...baseSession,
       state: {
         ...baseSession.state,
         pondState: { ...eutrophicPond, dissolvedOxygen: 0.12 },
-        floraStands: simStands,
+        floraStands: [],
+        terrain: {
+          ...baseSession.state.terrain,
+          tiles: baseSession.state.terrain.tiles.map((t) => ({ ...t, grassBiomass: 0 })),
+        },
         entities: [
           createAnimalEntity({
             id: 'fish-hypoxic',
@@ -638,9 +643,21 @@ describe('meadow grass competition, woodland canopy shade, pond zonation & aquat
         ],
       },
     };
-    for (let i = 0; i < 20; i += 1) hypoxicSession = step(hypoxicSession);
+    let oxygenatedSession: ReturnType<typeof createSession> = {
+      ...hypoxicSession,
+      state: {
+        ...hypoxicSession.state,
+        pondState: { ...eutrophicPond, dissolvedOxygen: 0.85 },
+      },
+    };
+    for (let i = 0; i < 20; i += 1) {
+      hypoxicSession = step(hypoxicSession);
+      oxygenatedSession = step(oxygenatedSession);
+    }
     const stressedFish = hypoxicSession.state.entities[0]!;
-    expect(stressedFish.health).toBeLessThan(0.95);
+    const calmFish = oxygenatedSession.state.entities[0]!;
+    expect(stressedFish.hunger).toBeGreaterThan(calmFish.hunger);
+    expect(stressedFish.health).toBe(1);
   });
 });
 
