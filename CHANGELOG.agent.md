@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files) (PR #23)
+
+- **What:** Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files)
+- **Why:** Fixes every cause of bounded/limited swiping, trackpad scrolling, and barren off-patch globe regions so players can swipe or scroll seamlessly across **100% of the closed `360°` sphere** in any direction (`360°`, `720°`+, across poles and a
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (13). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files) (PR #22)
 
 - **What:** Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files)
