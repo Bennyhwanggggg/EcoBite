@@ -103,6 +103,7 @@ export const WORLD_WEBVIEW_BOOTSTRAP_JS = `
       if (!canvas || steps === 0) return;
       canvas.dispatchEvent(new WheelEvent('wheel', {
         deltaY: steps * 95,
+        ctrlKey: true,
         bubbles: true,
         cancelable: true
       }));

@@ -11,14 +11,24 @@ import {
   stepHeadingAndBank,
   stepStrideAnimationPhase,
 } from '../sim/locomotion';
-import { ANIMAL_SPECIES, type AnimalSpeciesId } from '../sim/species';
+import { ANIMAL_SPECIES, SPECIES_DEFS, type AnimalSpeciesId } from '../sim/species';
 import type { AnimalEntity } from '../sim/types';
 import {
   RENDER_ELEVATION_SCALE,
   RENDER_HORIZONTAL_SCALE,
   WORLD,
 } from './palette';
-import { orientOnSphere } from './sphereMath';
+import {
+  computeSphereTangentBasis,
+  coordsToSphereDirection,
+  directionToSpherePoint,
+  fibonacciSphereDirection,
+  orientOnSphere,
+  orientOnSphereWithForward,
+  rotateTangentAroundNormal,
+  sphereDirectionToCoords,
+  stepAlongGreatCircle,
+} from './sphereMath';
 import {
   buildAnimalRig,
   buildRigAnimationClips,
@@ -45,7 +55,7 @@ export {
   type RenderAnimalSpeciesId,
 };
 
-/** All 14 low-poly species aligned 1:1 with `sim/species.ts`. */
+/** All 14+ low-poly species aligned 1:1 with `sim/species.ts`. */
 export const ANIMAL_TYPES = ANIMAL_SPECIES;
 
 export type AnimalType = AnimalSpeciesId;
@@ -107,6 +117,12 @@ export type AnimalAgent = {
   z: number;
   targetX: number;
   targetZ: number;
+  /** Singularity-free 3D unit sphere radial direction & tangent forward vector (exact at poles & antipode). */
+  dir: THREE.Vector3;
+  fwd: THREE.Vector3;
+  homeDir: THREE.Vector3;
+  targetDir: THREE.Vector3;
+  useIntrinsicSphereMotion: boolean;
   /** Optional explicit flight/swim altitude in render units above sea level. */
   targetAltitude: number | null;
   currentAltitude: number | null;
@@ -133,6 +149,25 @@ export type AnimalAgent = {
   bio: AgentBiologicalTelemetry;
 };
 
+type GlobalFaunaRecord = {
+  id: string;
+  speciesId: AnimalType;
+  slotInSpecies: number;
+  homeDir: THREE.Vector3;
+  dir: THREE.Vector3;
+  fwd: THREE.Vector3;
+  targetDir: THREE.Vector3;
+  juvenile: boolean;
+  scaleFactor: number;
+  phase: number;
+  idlePhase: number;
+  speed: number;
+  stateTimer: number;
+  actionState: AnimalActionState;
+  enabled: boolean;
+  bio: AgentBiologicalTelemetry;
+};
+
 export type AnimalSystem = {
   group: THREE.Group;
   agents: AnimalAgent[];
@@ -141,17 +176,32 @@ export type AnimalSystem = {
   update: (dt: number, reduceMotion: boolean) => void;
   /** Sync exact integer species counts when spatial entities are not provided. */
   syncCounts: (counts: Record<string, number>) => void;
-  /** Sync 1:1 with `session.state.entities` (`AnimalEntity[]`). */
+  /** Sync 1:1 with `session.state.entities` (`AnimalEntity[]`) + horizon-streamed 360° global fauna when enabled. */
   syncEntities: (
     entities: readonly RenderEntityInput[],
     options?: { immediate?: boolean },
   ) => void;
+  /** Update camera look-anchor unit direction in `localRoot` space for 360° horizon streaming. */
+  setViewAnchorNormal: (ux: number, uy: number, uz: number) => void;
+  /** Keep a tapped/inspected entity materialized even when panning to the opposite hemisphere. */
+  setPinnedEntityId: (id: string | null) => void;
   /** Count currently visible agents, optionally filtered by speciesId. */
   getVisibleCount: (speciesId?: string) => number;
+  /** Count visible agents inside a spherical cap (`dot(agentDir, capDir) >= cosHalfAngle`). */
+  getVisibleCountInCap: (
+    ux: number,
+    uy: number,
+    uz: number,
+    cosHalfAngle?: number,
+  ) => number;
   /** Lookup a currently visible agent by its entity id. */
   getAgentById: (id: string) => AnimalAgent | undefined;
   dispose: () => void;
 };
+
+function baselineStockForSpecies(species: AnimalSpeciesId): number {
+  return Math.max(1, SPECIES_DEFS[species]?.initialCount ?? 4);
+}
 
 function isFullSimEntity(e: RenderEntityInput): e is AnimalEntity {
   return 'position' in e && typeof e.position === 'object' && e.position !== null;
@@ -201,7 +251,9 @@ export function createAnimalSystem(options?: {
   maxAgents?: number;
   seed?: number;
   terrain?: TerrainField;
+  enableGlobalBiosphere?: boolean;
 }): AnimalSystem {
+  const enableGlobalBiosphere = Boolean(options?.enableGlobalBiosphere);
   const maxAgents = options?.maxAgents ?? 512;
   const seed = options?.seed ?? 20261128;
   const terrain =
@@ -215,15 +267,287 @@ export function createAnimalSystem(options?: {
   const agents: AnimalAgent[] = [];
   const inactiveBySpecies = new Map<AnimalType, AnimalAgent[]>();
   const activeByEntityId = new Map<string, AnimalAgent>();
+  const activeGlobalById = new Map<string, AnimalAgent>();
   let spawnCounter = 0;
+
+  const viewAnchorDir = new THREE.Vector3(0, 1, 0);
+  const lastStreamedAnchor = new THREE.Vector3(0, 1, 0);
+  let pinnedEntityId: string | null = null;
 
   const scratchPos = new THREE.Vector3();
   const scratchNormal = new THREE.Vector3();
+  const scratchEast = new THREE.Vector3();
+  const scratchUp = new THREE.Vector3();
+  const scratchSouth = new THREE.Vector3();
+  const scratchToTarget = new THREE.Vector3();
   const alignQuat = new THREE.Quaternion();
+
+  function defaultLocomotion(species: AnimalType, relHeight: number): AnimalActionState {
+    const habitat = SPECIES_RENDER_SPECS[species].habitat;
+    if (habitat === 'aerial') return 'fly';
+    if (habitat === 'aquatic') return 'swim';
+    if (habitat === 'amphibious') return relHeight < -0.05 ? 'swim' : 'walk';
+    return 'walk';
+  }
+
+  function initHeadingTangent(ux: number, uy: number, uz: number, heading: number, out: THREE.Vector3): THREE.Vector3 {
+    computeSphereTangentBasis(ux, uy, uz, scratchEast, scratchUp, scratchSouth);
+    const sh = Math.sin(heading), ch = Math.cos(heading);
+    return out
+      .set(
+        scratchEast.x * sh + scratchSouth.x * ch,
+        scratchEast.y * sh + scratchSouth.y * ch,
+        scratchEast.z * sh + scratchSouth.z * ch,
+      )
+      .normalize();
+  }
+
+  function pickSphericalWaypoint(
+    homeDir: THREE.Vector3,
+    curFwd: THREE.Vector3,
+    habitat: AnimalRig['spec']['habitat'],
+    speciesId: AnimalType,
+    stepSeed: number,
+    phase: number,
+    outTargetDir: THREE.Vector3,
+  ): void {
+    const roamRu =
+      habitat === 'aerial'
+        ? 18
+        : habitat === 'aquatic'
+          ? 12
+          : habitat === 'amphibious'
+            ? 7
+            : 10.5;
+    computeSphereTangentBasis(homeDir.x, homeDir.y, homeDir.z, scratchEast, scratchUp, scratchSouth);
+    const ang = stepSeed * 2.17 + phase * 1.31 + Math.atan2(curFwd.dot(scratchEast), curFwd.dot(scratchSouth));
+    const theta = roamRu / terrain.sphereRadius;
+    const ct = Math.cos(theta), st = Math.sin(theta);
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const tx = scratchEast.x * sa + scratchSouth.x * ca;
+    const ty = scratchEast.y * sa + scratchSouth.y * ca;
+    const tz = scratchEast.z * sa + scratchSouth.z * ca;
+    const candUx = homeDir.x * ct + tx * st;
+    const candUy = homeDir.y * ct + ty * st;
+    const candUz = homeDir.z * ct + tz * st;
+    const valid = terrain.constrainDirectionToHabitat(candUx, candUy, candUz, habitat, speciesId);
+    outTargetDir.set(valid.ux, valid.uy, valid.uz).normalize();
+  }
+
+  // 64-Cell Spherical Wildlife Atlas: each cell covers ~13,680 sq ru (matching the 115x115 home patch)
+  // and streams ~72 species-authentic wildlife individuals into the active camera hemisphere!
+  const FAUNA_CELL_COUNT = 64;
+  const FAUNA_CELL_RADIUS_RAD = 0.38;
+  const faunaCellCenters: THREE.Vector3[] = [];
+  const faunaCellCache = new Map<number, GlobalFaunaRecord[]>();
+  const globalRecordById = new Map<string, GlobalFaunaRecord>();
+  let latestSpeciesCounts = new Map<AnimalType, number>();
+  let latestSpeciesHealth = new Map<AnimalType, number>();
+  let latestSpeciesHunger = new Map<AnimalType, number>();
+  let globalEcoActive = false;
+
+  if (enableGlobalBiosphere) {
+    const phase = (seed % 113) * 0.19;
+    for (let c = 0; c < FAUNA_CELL_COUNT; c += 1) {
+      faunaCellCenters.push(fibonacciSphereDirection(c, FAUNA_CELL_COUNT, phase, new THREE.Vector3()));
+    }
+  }
+
+  function isInsideHomeSimSquare(ux: number, uy: number, uz: number): boolean {
+    if (uy <= 0.85) return false;
+    const coords = sphereDirectionToCoords(ux, uy, uz, terrain.sphereRadius);
+    return Math.max(Math.abs(coords.x), Math.abs(coords.z)) < WORLD.simPatchHalfExtent - 1.5;
+  }
+
+  function chooseSpeciesForSample(
+    biome: string,
+    height: number,
+    rollA: number,
+    rollB: number,
+  ): AnimalType | null {
+    const pick = <T extends AnimalType>(arr: readonly T[]): T =>
+      arr[Math.floor(rollB * arr.length) % arr.length]!;
+
+    if (biome === 'lava') return null;
+    if (biome === 'snow_peak') {
+      return rollA < 0.45 ? pick(['falcon', 'bird']) : null;
+    }
+    if (biome === 'coral_reef') {
+      if (rollA < 0.56) return pick(['clownfish', 'sardine']);
+      if (rollA < 0.82) return pick(['common_octopus', 'manta_ray', 'moon_jellyfish']);
+      return pick(['dolphin', 'shark']);
+    }
+    if (biome === 'kelp_forest' || biome === 'coastal_shelf') {
+      if (rollA < 0.48) return pick(['sardine', 'clownfish', 'moon_jellyfish']);
+      if (rollA < 0.78) return pick(['dolphin', 'manta_ray', 'common_octopus']);
+      return pick(['seagull', 'shark', 'humpback_whale']);
+    }
+    if (biome === 'open_ocean') {
+      if (rollA < 0.45) return pick(['sardine', 'moon_jellyfish']);
+      if (rollA < 0.80) return pick(['dolphin', 'manta_ray', 'seagull']);
+      return pick(['humpback_whale', 'shark']);
+    }
+    if (biome === 'water_shallow' || biome === 'water_deep') {
+      if (rollA < 0.54) return 'fish';
+      if (rollA < 0.86) return pick(['frog', 'turtle']);
+      return pick(['bird', 'crocodile']);
+    }
+    if (biome === 'shore') {
+      return pick(['frog', 'turtle', 'bird', 'seagull']);
+    }
+    if (biome === 'mountain') {
+      if (rollA < 0.45) return pick(['falcon', 'bird']);
+      return pick(['deer', 'wolf', 'bear']);
+    }
+    if (height >= 0) {
+      if (rollA < 0.52) return pick(['rabbit', 'deer', 'bird']);
+      if (rollA < 0.78) return pick(['fox', 'frog', 'turtle']);
+      return pick(['wolf', 'bear', 'falcon']);
+    }
+    return null;
+  }
+
+  function updateRecordFromLiveStats(rec: GlobalFaunaRecord): void {
+    if (!globalEcoActive) {
+      rec.enabled = false;
+      return;
+    }
+    const liveCount = latestSpeciesCounts.get(rec.speciesId) ?? 0;
+    if (liveCount <= 0) {
+      rec.enabled = false;
+      return;
+    }
+    const baseStock = baselineStockForSpecies(rec.speciesId);
+    const ratio = THREE.MathUtils.clamp(liveCount / baseStock, 0.25, 1.0);
+    rec.enabled = ((rec.slotInSpecies % 10) / 10) < ratio + 0.08;
+
+    if (rec.enabled) {
+      const meanH = THREE.MathUtils.clamp((latestSpeciesHealth.get(rec.speciesId) ?? liveCount) / liveCount, 0.15, 1);
+      const meanHu = THREE.MathUtils.clamp((latestSpeciesHunger.get(rec.speciesId) ?? liveCount * 0.2) / liveCount, 0, 0.98);
+      const indivVar = ((rec.slotInSpecies % 5) - 2) * 0.03;
+      rec.bio.health = THREE.MathUtils.clamp(meanH + indivVar * 0.5, 0.12, 1);
+      rec.bio.hunger = THREE.MathUtils.clamp(meanHu + indivVar, 0.02, 0.96);
+      rec.bio.satiety = THREE.MathUtils.clamp(1 - rec.bio.hunger, 0.04, 0.98);
+    }
+  }
+
+  function getOrBuildCellFauna(cellIdx: number): GlobalFaunaRecord[] {
+    const hit = faunaCellCache.get(cellIdx);
+    if (hit) return hit;
+
+    const center = faunaCellCenters[cellIdx]!;
+    computeSphereTangentBasis(center.x, center.y, center.z, scratchEast, scratchUp, scratchSouth);
+    const records: GlobalFaunaRecord[] = [];
+    const probes = 440;
+
+    for (let p = 0; p < probes && records.length < 104; p += 1) {
+      let h = (Math.imul(cellIdx + 17, 374761393) ^ Math.imul(p + 31, 668265263) ^ seed) >>> 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+      const u1 = ((h & 0xffff) + 0.5) / 65536;
+      const u2 = (((h >>> 16) & 0xffff) + 0.5) / 65536;
+
+      const rRad = Math.sqrt(u1) * FAUNA_CELL_RADIUS_RAD;
+      const ang = u2 * Math.PI * 2;
+      const cr = Math.cos(rRad), sr = Math.sin(rRad);
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const tx = scratchEast.x * ca + scratchSouth.x * sa;
+      const ty = scratchEast.y * ca + scratchSouth.y * sa;
+      const tz = scratchEast.z * ca + scratchSouth.z * sa;
+      const ux = center.x * cr + tx * sr;
+      const uy = center.y * cr + ty * sr;
+      const uz = center.z * cr + tz * sr;
+
+      if (isInsideHomeSimSquare(ux, uy, uz)) continue;
+
+      let closestCell = cellIdx;
+      let bestDot = ux * center.x + uy * center.y + uz * center.z;
+      for (let other = 0; other < faunaCellCenters.length; other += 1) {
+        if (other === cellIdx) continue;
+        const oc = faunaCellCenters[other]!;
+        if (ux * oc.x + uy * oc.y + uz * oc.z > bestDot + 1e-6) {
+          closestCell = other;
+          break;
+        }
+      }
+      if (closestCell !== cellIdx) continue;
+
+      const sample = terrain.sampleAtDirection(ux, uy, uz);
+      let h2 = Math.imul(h ^ 0x9e3779b9, 1664525) >>> 0;
+      h2 = (h2 + 1013904223) >>> 0;
+      const rollA = (h2 & 0xffff) / 65535;
+      const rollB = ((h2 >>> 16) & 0xffff) / 65535;
+
+      const species = chooseSpeciesForSample(sample.biome, sample.height, rollA, rollB);
+      if (!species || !isRenderAnimalSpecies(species)) continue;
+
+      const spec = SPECIES_RENDER_SPECS[species];
+      const constrained = terrain.constrainDirectionToHabitat(ux, uy, uz, spec.habitat, species);
+      if (isInsideHomeSimSquare(constrained.ux, constrained.uy, constrained.uz)) continue;
+
+      const id = `globe:c${cellIdx}:${species}:${records.length}`;
+      const homeDir = new THREE.Vector3(constrained.ux, constrained.uy, constrained.uz).normalize();
+      const dir = homeDir.clone();
+      const initHeading = rollA * Math.PI * 2;
+      const fwd = initHeadingTangent(dir.x, dir.y, dir.z, initHeading, new THREE.Vector3());
+      const targetDir = homeDir.clone();
+      const phase = rollB * Math.PI * 2;
+      const idlePhase = ((rollA + rollB) * Math.PI) % (Math.PI * 2);
+      pickSphericalWaypoint(homeDir, fwd, spec.habitat, species, p + cellIdx, phase, targetDir);
+
+      const juvenile = p % 7 === 3;
+      const lifeDays = computeIndividualLifeExpectancyDays(species, id);
+      const ageDays = computeSeededInitialAgeDays(species, lifeDays, juvenile, id);
+      const actionState = defaultLocomotion(species, constrained.sample.height - terrain.waterLevel);
+
+      const rec: GlobalFaunaRecord = {
+        id,
+        speciesId: species,
+        slotInSpecies: records.length,
+        homeDir,
+        dir,
+        fwd,
+        targetDir,
+        juvenile,
+        scaleFactor: juvenile ? 0.64 : 0.94 + (p % 5) * 0.03,
+        phase,
+        idlePhase,
+        speed: spec.cruiseSpeed * (0.9 + (p % 5) * 0.05),
+        stateTimer: 1.5 + (p % 6) * 0.85,
+        actionState,
+        enabled: false,
+        bio: {
+          health: 0.96,
+          hunger: 0.18,
+          satiety: 0.82,
+          ageDays,
+          lifeExpectancyDays: lifeDays,
+          simState: actionState,
+        },
+      };
+      updateRecordFromLiveStats(rec);
+      records.push(rec);
+      globalRecordById.set(id, rec);
+    }
+
+    faunaCellCache.set(cellIdx, records);
+    return records;
+  }
 
   function placeAgentOnSphere(agent: AnimalAgent, verticalOffset = 0): void {
     const spec = agent.rig.spec;
-    const sample = terrain.sample(agent.x, agent.z);
+    let ux: number, uy: number, uz: number;
+    if (agent.useIntrinsicSphereMotion) {
+      ux = agent.dir.x;
+      uy = agent.dir.y;
+      uz = agent.dir.z;
+    } else {
+      coordsToSphereDirection(agent.x, agent.z, terrain.sphereRadius, agent.dir);
+      ux = agent.dir.x;
+      uy = agent.dir.y;
+      uz = agent.dir.z;
+    }
+
+    const sample = terrain.sampleAtDirection(ux, uy, uz);
     let baseElevation: number;
 
     if (spec.habitat === 'aquatic') {
@@ -252,14 +576,29 @@ export function createAnimalSystem(options?: {
       baseElevation = Math.max(sample.height, terrain.waterLevel + 0.03);
     }
 
-    terrain.spherePoint(agent.x, agent.z, baseElevation + verticalOffset, scratchPos);
-    if (
+    directionToSpherePoint(ux, uy, uz, terrain.sphereRadius, baseElevation + verticalOffset, scratchPos);
+    const useSlopeAlign =
       spec.habitat === 'terrestrial' ||
-      (spec.habitat === 'amphibious' && sample.height >= terrain.waterLevel)
-    ) {
-      terrain.surfaceNormal(agent.x, agent.z, scratchNormal);
-      const radial = terrain.sphereNormal(agent.x, agent.z);
-      scratchNormal.lerp(radial, 0.48).normalize();
+      (spec.habitat === 'amphibious' && sample.height >= terrain.waterLevel);
+
+    if (useSlopeAlign) {
+      terrain.surfaceNormalAtDirection(ux, uy, uz, scratchNormal);
+      scratchUp.set(ux, uy, uz);
+      scratchNormal.lerp(scratchUp, 0.48).normalize();
+    }
+
+    if (agent.useIntrinsicSphereMotion) {
+      orientOnSphereWithForward(
+        ux,
+        uy,
+        uz,
+        agent.fwd.x,
+        agent.fwd.y,
+        agent.fwd.z,
+        alignQuat,
+        useSlopeAlign ? scratchNormal : undefined,
+      );
+    } else if (useSlopeAlign) {
       orientOnSphere(agent.x, agent.z, terrain.sphereRadius, agent.heading, alignQuat, scratchNormal);
     } else {
       orientOnSphere(agent.x, agent.z, terrain.sphereRadius, agent.heading, alignQuat);
@@ -276,6 +615,7 @@ export function createAnimalSystem(options?: {
       reused.id = id;
       reused.root.visible = true;
       reused.dyingProgress = 0;
+      reused.useIntrinsicSphereMotion = false;
       return reused;
     }
 
@@ -291,6 +631,9 @@ export function createAnimalSystem(options?: {
 
     const speciesIdx = RENDER_ANIMAL_SPECIES.indexOf(species);
     const start = terrain.findHabitatPoint(rig.spec.habitat, idx, speciesIdx, species);
+    const startDir = coordsToSphereDirection(start.x, start.z, terrain.sphereRadius);
+    const initHeading = (idx * 1.7) % (Math.PI * 2);
+    const startFwd = initHeadingTangent(startDir.x, startDir.y, startDir.z, initHeading, new THREE.Vector3());
     group.add(rig.root);
 
     const defaultLifeDays = computeIndividualLifeExpectancyDays(species, id);
@@ -308,12 +651,17 @@ export function createAnimalSystem(options?: {
       z: start.z,
       targetX: start.x,
       targetZ: start.z,
+      dir: startDir,
+      fwd: startFwd,
+      homeDir: startDir.clone(),
+      targetDir: startDir.clone(),
+      useIntrinsicSphereMotion: false,
       targetAltitude: null,
       currentAltitude: null,
       vx: 0,
       vz: 0,
-      heading: (idx * 1.7) % (Math.PI * 2),
-      desiredHeading: (idx * 1.7) % (Math.PI * 2),
+      heading: initHeading,
+      desiredHeading: initHeading,
       turnRate: 0,
       bankRad: 0,
       actionState: defaultAction,
@@ -349,19 +697,22 @@ export function createAnimalSystem(options?: {
   }
 
   function releaseAgent(agent: AnimalAgent): void {
+    const rec = globalRecordById.get(agent.id);
+    if (rec) {
+      rec.dir.copy(agent.dir);
+      rec.fwd.copy(agent.fwd);
+      rec.targetDir.copy(agent.targetDir);
+      rec.phase = agent.phase;
+      rec.idlePhase = agent.idlePhase;
+      rec.stateTimer = agent.stateTimer;
+      rec.actionState = agent.actionState;
+    }
     agent.root.visible = false;
     agent.liveDriven = false;
+    agent.useIntrinsicSphereMotion = false;
     const list = inactiveBySpecies.get(agent.speciesId) ?? [];
     list.push(agent);
     inactiveBySpecies.set(agent.speciesId, list);
-  }
-
-  function defaultLocomotion(species: AnimalType, relHeight: number): AnimalActionState {
-    const habitat = SPECIES_RENDER_SPECS[species].habitat;
-    if (habitat === 'aerial') return 'fly';
-    if (habitat === 'aquatic') return 'swim';
-    if (habitat === 'amphibious') return relHeight < -0.05 ? 'swim' : 'walk';
-    return 'walk';
   }
 
   function pickAutonomousWaypoint(agent: AnimalAgent, stepSeed: number): void {
@@ -382,11 +733,91 @@ export function createAnimalSystem(options?: {
     agent.targetZ = valid.z;
   }
 
+  function reconcileGlobalHorizonAgents(): void {
+    if (!enableGlobalBiosphere || !globalEcoActive) return;
+    lastStreamedAnchor.copy(viewAnchorDir);
+    const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
+
+    // Release global agents once beyond the 30° (~138 ru) horizon buffer (`dot < 0.86`), unless pinned!
+    for (const [id, agent] of [...activeGlobalById.entries()]) {
+      const rec = globalRecordById.get(id);
+      const dot = agent.dir.x * vx + agent.dir.y * vy + agent.dir.z * vz;
+      if (!rec || !rec.enabled || (dot < 0.86 && id !== pinnedEntityId)) {
+        activeGlobalById.delete(id);
+        releaseAgent(agent);
+      }
+    }
+
+    const totalBudget = Math.min(145, maxAgents - activeByEntityId.size);
+    if (totalBudget <= 0) return;
+
+    // Activate spherical cells overlapping the camera's 26° (~120 ru) visible cap (`dot >= 0.84`) sorted nearest-first!
+    const nearCells: { idx: number; dot: number }[] = [];
+    for (let c = 0; c < faunaCellCenters.length; c += 1) {
+      const cc = faunaCellCenters[c]!;
+      const dot = cc.x * vx + cc.y * vy + cc.z * vz;
+      if (dot >= 0.84) {
+        nearCells.push({ idx: c, dot });
+      }
+    }
+    nearCells.sort((a, b) => b.dot - a.dot);
+
+    for (const { idx: cellIdx } of nearCells) {
+      if (activeGlobalById.size >= totalBudget) break;
+      const cellRecords = getOrBuildCellFauna(cellIdx);
+      for (let i = 0; i < cellRecords.length; i += 1) {
+        if (activeGlobalById.size >= totalBudget) break;
+        const rec = cellRecords[i]!;
+        if (!rec.enabled) continue;
+        if (activeGlobalById.has(rec.id)) continue;
+
+        const dot = rec.dir.x * vx + rec.dir.y * vy + rec.dir.z * vz;
+        if (dot < 0.89 && rec.id !== pinnedEntityId) continue;
+
+        const agent = acquireAgent(rec.speciesId, rec.id);
+        const coords = sphereDirectionToCoords(rec.dir.x, rec.dir.y, rec.dir.z, terrain.sphereRadius);
+        agent.x = coords.x;
+        agent.z = coords.z;
+        agent.targetX = coords.x;
+        agent.targetZ = coords.z;
+        agent.dir.copy(rec.dir);
+        agent.fwd.copy(rec.fwd);
+        agent.homeDir.copy(rec.homeDir);
+        agent.targetDir.copy(rec.targetDir);
+        agent.useIntrinsicSphereMotion = true;
+        agent.liveDriven = false;
+        agent.juvenile = rec.juvenile;
+        agent.scaleFactor = rec.scaleFactor;
+        agent.displayScaleFactor = rec.scaleFactor;
+        agent.spawnScaleBlend = 1;
+        agent.phase = rec.phase;
+        agent.idlePhase = rec.idlePhase;
+        agent.speed = rec.speed;
+        agent.stateTimer = rec.stateTimer;
+        agent.actionState = rec.actionState;
+        agent.currentAltitude = null;
+        agent.targetAltitude = null;
+        agent.vx = rec.fwd.x * rec.speed;
+        agent.vz = rec.fwd.z * rec.speed;
+        agent.bio = { ...rec.bio };
+        agent.root.scale.setScalar(agent.rig.spec.scale * agent.displayScaleFactor);
+
+        const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.55, 0, 0, {
+          strideLocked: true,
+          idlePhase: agent.idlePhase,
+          bankRad: 0,
+        });
+        placeAgentOnSphere(agent, posed.verticalOffset);
+        activeGlobalById.set(rec.id, agent);
+      }
+    }
+  }
+
   let hasSyncedEntitiesOnce = false;
 
   const syncEntities: AnimalSystem['syncEntities'] = (entities, syncOpts) => {
     for (const a of agents) {
-      if (a.root.visible && !activeByEntityId.has(a.id)) {
+      if (a.root.visible && !activeByEntityId.has(a.id) && !activeGlobalById.has(a.id)) {
         releaseAgent(a);
       }
     }
@@ -396,6 +827,14 @@ export function createAnimalSystem(options?: {
         releaseAgent(agent);
       }
       activeByEntityId.clear();
+      for (const [, agent] of activeGlobalById) {
+        releaseAgent(agent);
+      }
+      activeGlobalById.clear();
+      globalEcoActive = false;
+      for (const cellList of faunaCellCache.values()) {
+        for (const rec of cellList) rec.enabled = false;
+      }
       hasSyncedEntitiesOnce = false;
       return;
     }
@@ -406,6 +845,10 @@ export function createAnimalSystem(options?: {
 
     const seenIds = new Set<string>();
     const limit = Math.min(entities.length, maxAgents);
+
+    const speciesCounts = new Map<AnimalType, number>();
+    const speciesHealthSum = new Map<AnimalType, number>();
+    const speciesHungerSum = new Map<AnimalType, number>();
 
     for (let i = 0; i < limit; i += 1) {
       const entity = entities[i]!;
@@ -533,6 +976,12 @@ export function createAnimalSystem(options?: {
         }
       }
 
+      if (alive) {
+        speciesCounts.set(species, (speciesCounts.get(species) ?? 0) + 1);
+        speciesHealthSum.set(species, (speciesHealthSum.get(species) ?? 0) + bioHealth);
+        speciesHungerSum.set(species, (speciesHungerSum.get(species) ?? 0) + bioHunger);
+      }
+
       const finalPos =
         !alive || rawState === 'dying'
           ? { x: rx, z: rz, sample: terrain.sample(rx, rz) }
@@ -555,6 +1004,7 @@ export function createAnimalSystem(options?: {
         agent.spawnScaleBlend = 1;
       }
 
+      agent.useIntrinsicSphereMotion = false;
       agent.liveDriven = true;
       agent.root.visible = true;
       agent.targetX = finalPos.x;
@@ -649,6 +1099,29 @@ export function createAnimalSystem(options?: {
         releaseAgent(agent);
       }
     }
+
+    // Update global 360° wildlife abundance & biological health from live ecosystem state!
+    if (enableGlobalBiosphere) {
+      latestSpeciesCounts = speciesCounts;
+      latestSpeciesHealth = speciesHealthSum;
+      latestSpeciesHunger = speciesHungerSum;
+      globalEcoActive = true;
+      for (const cellList of faunaCellCache.values()) {
+        for (let i = 0; i < cellList.length; i += 1) {
+          const rec = cellList[i]!;
+          updateRecordFromLiveStats(rec);
+          if (rec.enabled) {
+            const liveAgent = activeGlobalById.get(rec.id);
+            if (liveAgent) {
+              liveAgent.bio.health = rec.bio.health;
+              liveAgent.bio.hunger = rec.bio.hunger;
+              liveAgent.bio.satiety = rec.bio.satiety;
+            }
+          }
+        }
+      }
+      reconcileGlobalHorizonAgents();
+    }
   };
 
   const syncCounts = (counts: Record<string, number>) => {
@@ -657,6 +1130,12 @@ export function createAnimalSystem(options?: {
         releaseAgent(agent);
       }
       activeByEntityId.clear();
+    }
+    if (activeGlobalById.size > 0) {
+      for (const [, agent] of activeGlobalById) {
+        releaseAgent(agent);
+      }
+      activeGlobalById.clear();
     }
 
     const visibleBySpecies = new Map<AnimalType, AnimalAgent[]>();
@@ -685,6 +1164,7 @@ export function createAnimalSystem(options?: {
         const slotIndex = current.length;
         const agent = acquireAgent(species, `count:${species}:${slotIndex}`);
         agent.liveDriven = false;
+        agent.useIntrinsicSphereMotion = false;
         agent.juvenile = false;
         agent.scaleFactor = 1;
         agent.displayScaleFactor = 1;
@@ -715,6 +1195,23 @@ export function createAnimalSystem(options?: {
       }
 
       visibleBySpecies.set(species, current);
+    }
+  };
+
+  const setViewAnchorNormal = (ux: number, uy: number, uz: number) => {
+    const len = Math.hypot(ux, uy, uz);
+    if (len < 1e-6) return;
+    viewAnchorDir.set(ux / len, uy / len, uz / len);
+    if (enableGlobalBiosphere && viewAnchorDir.dot(lastStreamedAnchor) < 0.9992) {
+      reconcileGlobalHorizonAgents();
+    }
+  };
+
+  const setPinnedEntityId = (id: string | null) => {
+    if (pinnedEntityId === id) return;
+    pinnedEntityId = id;
+    if (enableGlobalBiosphere) {
+      reconcileGlobalHorizonAgents();
     }
   };
 
@@ -771,6 +1268,176 @@ export function createAnimalSystem(options?: {
       agent.root.scale.setScalar(
         spec.scale * agent.displayScaleFactor * agent.spawnScaleBlend,
       );
+
+      let actualSpeedRu = 0;
+
+      if (agent.useIntrinsicSphereMotion) {
+        // Chart-free intrinsic great-circle roaming on S² (exact 0% distortion at poles & 180° antipode!).
+        agent.stateTimer -= dt;
+        const cosDist = THREE.MathUtils.clamp(agent.dir.dot(agent.targetDir), -1, 1);
+        const arcDistRu = Math.acos(cosDist) * terrain.sphereRadius;
+
+        if (agent.stateTimer <= 0 || arcDistRu < 0.45) {
+          pickSphericalWaypoint(
+            agent.homeDir,
+            agent.fwd,
+            spec.habitat,
+            agent.speciesId,
+            clockAcc + agent.idlePhase,
+            agent.phase,
+            agent.targetDir,
+          );
+          const sample = terrain.sampleAtDirection(agent.dir.x, agent.dir.y, agent.dir.z);
+          const relH = sample.height - terrain.waterLevel;
+          const profile = getSpeciesLocomotionProfile(agent.speciesId);
+          const roll = Math.abs(Math.sin(clockAcc * 1.7 + agent.idlePhase * 3.1));
+
+          if (spec.habitat === 'aerial') {
+            agent.actionState = roll > 0.88 ? 'hunt' : roll < 0.18 ? 'idle' : 'fly';
+            agent.stateTimer =
+              agent.actionState === 'hunt'
+                ? 1.6
+                : agent.actionState === 'idle'
+                  ? profile.dutyCycle.pauseBoutSec
+                  : profile.dutyCycle.moveBoutSec;
+          } else if (spec.habitat === 'aquatic') {
+            agent.actionState = roll > 0.86 && agent.speciesId === 'shark' ? 'hunt' : 'swim';
+            agent.stateTimer = Math.max(2.5, profile.dutyCycle.moveBoutSec * 0.4);
+          } else if (spec.habitat === 'amphibious' && relH < -0.06) {
+            agent.actionState = 'swim';
+            agent.stateTimer = Math.max(2.4, profile.dutyCycle.moveBoutSec);
+          } else if (roll < 0.34 && !profile.obligateContinuousMover) {
+            agent.actionState = roll < 0.16 ? 'eat' : 'idle';
+            agent.stateTimer = Math.max(1.4, profile.dutyCycle.pauseBoutSec);
+          } else if (roll > 0.9) {
+            agent.actionState = 'run';
+            agent.stateTimer = Math.min(2.6, profile.stamina.burstDurationSec * 0.5);
+          } else {
+            agent.actionState = 'walk';
+            agent.stateTimer = Math.max(1.5, profile.dutyCycle.moveBoutSec);
+          }
+          agent.bio.simState = agent.actionState;
+        }
+
+        const canMove =
+          agent.actionState !== 'idle' &&
+          agent.actionState !== 'eat' &&
+          (agent.actionState !== 'hunt' || spec.habitat !== 'terrestrial');
+
+        if (canMove && arcDistRu > 0.04) {
+          const sampleHere = terrain.sampleAtDirection(agent.dir.x, agent.dir.y, agent.dir.z);
+          const airborne = spec.habitat === 'aerial' && agent.actionState !== 'walk';
+          const mediumMult = computeMediumSpeedMultiplier(agent.speciesId, {
+            biome: sampleHere.biome,
+            slope: sampleHere.slope,
+            airborne,
+            tier: agent.actionState === 'run' ? 'burst' : 'cruise',
+          });
+          const profile = getSpeciesLocomotionProfile(agent.speciesId);
+          const tierRatio =
+            agent.actionState === 'run'
+              ? Math.min(2.8, profile.speedsMps.burst / Math.max(0.1, profile.speedsMps.cruise))
+              : 1;
+
+          // Smoothly steer tangent `fwd` toward `targetDir` on the tangent plane!
+          scratchToTarget
+            .copy(agent.targetDir)
+            .addScaledVector(agent.dir, -agent.targetDir.dot(agent.dir));
+          if (scratchToTarget.lengthSq() > 1e-10) {
+            scratchToTarget.normalize();
+            scratchEast.crossVectors(agent.dir, agent.fwd).normalize();
+            const signedErr = Math.atan2(
+              scratchToTarget.dot(scratchEast),
+              THREE.MathUtils.clamp(scratchToTarget.dot(agent.fwd), -1, 1),
+            );
+            const turnOut = stepHeadingAndBank(agent.speciesId, {
+              currentHeading: 0,
+              desiredHeading: signedErr,
+              prevTurnRate: agent.turnRate,
+              prevBankRad: agent.bankRad,
+              speedMps: renderSpeedToMetersPerSec(agent.speed * mediumMult * tierRatio),
+              inWater: sampleHere.height < terrain.waterLevel - 0.03,
+              airborne,
+              dt,
+            });
+            rotateTangentAroundNormal(agent.dir, agent.fwd, turnOut.heading);
+            agent.turnRate = turnOut.turnRate;
+            agent.bankRad = turnOut.bankRad;
+          }
+
+          const stepLen = Math.min(arcDistRu, agent.speed * mediumMult * tierRatio * dt);
+          const prevDirX = agent.dir.x, prevDirY = agent.dir.y, prevDirZ = agent.dir.z;
+          stepAlongGreatCircle(agent.dir, agent.fwd, stepLen, terrain.sphereRadius);
+          const valid = terrain.constrainDirectionToHabitat(
+            agent.dir.x,
+            agent.dir.y,
+            agent.dir.z,
+            spec.habitat,
+            agent.speciesId,
+          );
+          agent.dir.set(valid.ux, valid.uy, valid.uz).normalize();
+          agent.fwd.addScaledVector(agent.dir, -agent.fwd.dot(agent.dir)).normalize();
+
+          const movedChord = Math.hypot(
+            agent.dir.x - prevDirX,
+            agent.dir.y - prevDirY,
+            agent.dir.z - prevDirZ,
+          );
+          actualSpeedRu = dt > 1e-4 ? (movedChord * terrain.sphereRadius) / dt : 0;
+          const coords = sphereDirectionToCoords(agent.dir.x, agent.dir.y, agent.dir.z, terrain.sphereRadius);
+          agent.x = coords.x;
+          agent.z = coords.z;
+          agent.vx = agent.fwd.x * actualSpeedRu;
+          agent.vz = agent.fwd.z * actualSpeedRu;
+        } else {
+          agent.vx = 0;
+          agent.vz = 0;
+          agent.turnRate *= Math.exp(-6 * dt);
+          agent.bankRad *= Math.exp(-6 * dt);
+        }
+
+        const sampleAfter = terrain.sampleAtDirection(agent.dir.x, agent.dir.y, agent.dir.z);
+        const inWaterNow =
+          spec.habitat === 'aquatic' ||
+          (spec.habitat === 'amphibious' && sampleAfter.height < terrain.waterLevel - 0.03);
+        const airborneNow =
+          spec.habitat === 'aerial' &&
+          agent.actionState !== 'idle' &&
+          agent.actionState !== 'eat' &&
+          agent.actionState !== 'walk';
+
+        const phaseOut = stepStrideAnimationPhase(agent.speciesId, {
+          prevLocoPhase: agent.phase,
+          prevIdlePhase: agent.idlePhase,
+          renderSpeedRu: actualSpeedRu,
+          actionState: agent.actionState,
+          inWater: inWaterNow,
+          airborne: airborneNow,
+          entityScale: agent.displayScaleFactor,
+          dt,
+        });
+        agent.phase = phaseOut.locoPhase;
+        agent.idlePhase = phaseOut.idlePhase;
+
+        agent.walkAction.setEffectiveWeight(phaseOut.walkBlendWeight);
+        agent.idleAction.setEffectiveWeight(1 - phaseOut.walkBlendWeight * 0.65);
+
+        const posed = poseAnimalRig(
+          agent.rig,
+          agent.actionState,
+          agent.phase,
+          phaseOut.normalizedSpeed,
+          agent.turnRate,
+          agent.dyingProgress,
+          {
+            strideLocked: true,
+            idlePhase: agent.idlePhase,
+            bankRad: agent.bankRad,
+          },
+        );
+        placeAgentOnSphere(agent, posed.verticalOffset);
+        continue;
+      }
 
       const prevX = agent.x;
       const prevZ = agent.z;
@@ -866,7 +1533,7 @@ export function createAnimalSystem(options?: {
 
       const movedX = agent.x - prevX;
       const movedZ = agent.z - prevZ;
-      const actualSpeedRu = dt > 1e-4 ? Math.hypot(movedX, movedZ) / dt : 0;
+      actualSpeedRu = dt > 1e-4 ? Math.hypot(movedX, movedZ) / dt : 0;
       const sampleAfter = terrain.sample(agent.x, agent.z);
       const inWaterNow =
         spec.habitat === 'aquatic' ||
@@ -937,8 +1604,26 @@ export function createAnimalSystem(options?: {
     return n;
   };
 
+  const getVisibleCountInCap = (
+    ux: number,
+    uy: number,
+    uz: number,
+    cosHalfAngle = 0.75,
+  ): number => {
+    const inv = 1 / (Math.hypot(ux, uy, uz) || 1);
+    const nx = ux * inv, ny = uy * inv, nz = uz * inv;
+    let n = 0;
+    for (const a of agents) {
+      if (!a.root.visible) continue;
+      if (a.dir.x * nx + a.dir.y * ny + a.dir.z * nz >= cosHalfAngle) {
+        n += 1;
+      }
+    }
+    return n;
+  };
+
   const getAgentById = (id: string): AnimalAgent | undefined => {
-    const active = activeByEntityId.get(id);
+    const active = activeByEntityId.get(id) ?? activeGlobalById.get(id);
     if (active && active.root.visible) return active;
     return agents.find((a) => a.root.visible && a.id === id);
   };
@@ -949,6 +1634,7 @@ export function createAnimalSystem(options?: {
     }
     agents.length = 0;
     activeByEntityId.clear();
+    activeGlobalById.clear();
     inactiveBySpecies.clear();
     pool.dispose();
     group.clear();
@@ -962,7 +1648,10 @@ export function createAnimalSystem(options?: {
     update,
     syncCounts,
     syncEntities,
+    setViewAnchorNormal,
+    setPinnedEntityId,
     getVisibleCount,
+    getVisibleCountInCap,
     getAgentById,
     dispose,
   };

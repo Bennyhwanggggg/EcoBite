@@ -70,6 +70,11 @@ type ActivePoint = {
   orbitModifier?: boolean;
 };
 
+type WebKitGestureEvent = Event & {
+  scale?: number;
+  rotation?: number;
+};
+
 const PREVIEW_POSE = {
   panX: -1.5,
   panZ: 2.5,
@@ -88,6 +93,12 @@ const DEFAULT_PLAY_POSE = {
 /** Minimum radial eye clearance (render units) above sculpted mountain peaks & water. */
 export const MIN_CAMERA_TERRAIN_CLEARANCE = 2.2;
 
+/** Number of full-width mobile swipes at default zoom to circumnavigate 360° (`2πR`). */
+export const SWIPES_PER_FULL_GLOBE_AT_DEFAULT_ZOOM = 14;
+
+/** Maximum coasting speed along the sphere surface (render units / sec). */
+const MAX_GLIDE_SPEED_RU = 520;
+
 function wrapAngleDelta(delta: number): number {
   let a = ((delta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
   if (a === -Math.PI) a = Math.PI;
@@ -96,9 +107,10 @@ function wrapAngleDelta(delta: number): number {
 
 /**
  * Great-circle 360° spherical camera controls on an orthonormal tangent frame (`SO(3)` quaternion):
- * - 1-finger drag / primary pointer drag: seamless great-circle panning for 360°, 720°, or unlimited
- *   revolutions in ANY direction (including across poles & antipode) with zero edge clamp or gimbal lock
- * - 2-finger pinch: damped altitude zoom interpolation above terrain/water with mountain-peak clearance
+ * - 1-finger touch swipe / primary pointer drag: seamless great-circle panning for 360°, 720°, or
+ *   unlimited revolutions in ANY direction (including across poles & antipode) with zero edge clamp
+ * - 2-finger trackpad scroll / mouse wheel (`!ctrlKey`): unbounded great-circle globe scrolling in 2D
+ * - 2-finger touch pinch, `ctrlKey`/`metaKey`/`altKey` wheel, or WebKit `GestureEvent`: damped altitude zoom
  * - 2-finger twist + midpoint drag: smooth twist-orbit yaw + great-circle pan
  * - `preview` mode: gentle scenic drift for Homescreen
  * - `handleCameraCommand`: supports `'default'`, `'pond'`, `'ocean'`, `'reset'`, `'zoomIn'`, `'zoomOut'`, `'focusBiome'`
@@ -157,15 +169,24 @@ export class PatchCameraControls {
   private velLogZoom = 0;
   private velYaw = 0;
 
-  private pointers = new Map<number, ActivePoint>();
-  private lastTouchStamp = -10_000;
+  /** Strictly separated touch vs pointer state so WebKit touch+pointer dispatch order never conflicts. */
+  private touchPoints = new Map<number, { x: number; y: number }>();
+  private mousePointers = new Map<number, ActivePoint>();
+  private hasSeenTouchEvent = false;
+  private lastMoveStampMs = -10_000;
+  private moveSampleCount = 0;
+  private lastHandledPointerEvent: Event | null = null;
+
   private lastPinchDist = 0;
   private lastPinchAngle = 0;
   private lastMidX = 0;
   private lastMidY = 0;
+  private lastGestureScale = 1;
+  private lastGestureRotation = 0;
 
   private enabled = true;
   private readonly dom: HTMLElement;
+  private readonly hostWin: Window | null;
   private readonly lookTarget = new THREE.Vector3();
   private readonly eastVec = new THREE.Vector3();
   private readonly northVec = new THREE.Vector3();
@@ -181,6 +202,10 @@ export class PatchCameraControls {
   ) {
     this.camera = camera;
     this.dom = dom;
+    this.hostWin =
+      typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+        ? window
+        : null;
     this.sphereRadius = options.sphereRadius;
     this.homeNormal = options.patchOrigin.clone().normalize();
     this.defaultHeight = options.height ?? WORLD.cameraHeight;
@@ -213,7 +238,9 @@ export class PatchCameraControls {
     this.onTouchStart = this.onTouchStart.bind(this);
     this.onTouchMove = this.onTouchMove.bind(this);
     this.onTouchEnd = this.onTouchEnd.bind(this);
-    this.onGesturePrevent = this.onGesturePrevent.bind(this);
+    this.onGestureStart = this.onGestureStart.bind(this);
+    this.onGestureChange = this.onGestureChange.bind(this);
+    this.onGestureEnd = this.onGestureEnd.bind(this);
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
     this.onPointerUp = this.onPointerUp.bind(this);
@@ -223,6 +250,7 @@ export class PatchCameraControls {
     if (dom.style) {
       dom.style.touchAction = 'none';
       dom.style.userSelect = 'none';
+      (dom.style as unknown as Record<string, string>).overscrollBehavior = 'none';
       (dom.style as unknown as Record<string, string>).webkitUserSelect = 'none';
       (dom.style as unknown as Record<string, string>).webkitTouchCallout = 'none';
     }
@@ -231,16 +259,23 @@ export class PatchCameraControls {
     dom.addEventListener('touchmove', this.onTouchMove, { passive: false });
     dom.addEventListener('touchend', this.onTouchEnd, { passive: false });
     dom.addEventListener('touchcancel', this.onTouchEnd, { passive: false });
-    dom.addEventListener('gesturestart', this.onGesturePrevent as EventListener, { passive: false });
-    dom.addEventListener('gesturechange', this.onGesturePrevent as EventListener, { passive: false });
-    dom.addEventListener('gestureend', this.onGesturePrevent as EventListener, { passive: false });
+    dom.addEventListener('gesturestart', this.onGestureStart as EventListener, { passive: false });
+    dom.addEventListener('gesturechange', this.onGestureChange as EventListener, { passive: false });
+    dom.addEventListener('gestureend', this.onGestureEnd as EventListener, { passive: false });
 
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerup', this.onPointerUp);
     dom.addEventListener('pointercancel', this.onPointerUp);
+    dom.addEventListener('lostpointercapture', this.onPointerUp as EventListener);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('contextmenu', this.onContextMenu);
+
+    if (this.hostWin) {
+      this.hostWin.addEventListener('pointermove', this.onPointerMove);
+      this.hostWin.addEventListener('pointerup', this.onPointerUp);
+      this.hostWin.addEventListener('pointercancel', this.onPointerUp);
+    }
 
     if (options.mode === 'preview') {
       this.mode = 'preview';
@@ -252,6 +287,10 @@ export class PatchCameraControls {
     }
 
     this.apply(true);
+  }
+
+  private activeInputCount(): number {
+    return this.touchPoints.size + this.mousePointers.size;
   }
 
   private setFrameFromCoords(panX: number, panZ: number, outQuat: THREE.Quaternion): THREE.Quaternion {
@@ -307,7 +346,8 @@ export class PatchCameraControls {
   setEnabled(value: boolean): void {
     this.enabled = value;
     if (!value) {
-      this.pointers.clear();
+      this.touchPoints.clear();
+      this.mousePointers.clear();
       this.velEast = 0;
       this.velNorth = 0;
       this.velLogZoom = 0;
@@ -321,7 +361,8 @@ export class PatchCameraControls {
 
   setMode(nextMode: CameraMode, immediate = false): void {
     if (this.mode === nextMode) return;
-    this.pointers.clear();
+    this.touchPoints.clear();
+    this.mousePointers.clear();
     this.velEast = 0;
     this.velNorth = 0;
     this.velLogZoom = 0;
@@ -436,8 +477,6 @@ export class PatchCameraControls {
       return;
     }
 
-    // Support direct preset names (`'pond'`, `'lake'`, `'ocean'`, `'mountains'`, `'volcano'`, `'forest'`)
-    // as well as `action === 'focusBiome' | 'focus_biome'` with `biome`.
     const rawTarget =
       actLower === 'focusbiome' || actLower === 'focus_biome'
         ? (typeof biome === 'string' ? biome.toLowerCase() : 'forest')
@@ -531,25 +570,75 @@ export class PatchCameraControls {
     this.apply();
   }
 
-  /** Pan in screen-aligned camera frame (`screenDx`, `screenDy` in CSS pixels) along a great circle. */
+  /**
+   * Pan in screen-aligned camera frame (`screenDx`, `screenDy` in CSS pixels) along a great circle.
+   * Tuned relative to `sphereRadius` and zoom altitude so ~12–16 full-screen swipes at default zoom
+   * comfortably circumnavigate the entire `360°` globe in ANY direction while keeping local motion grounded.
+   */
   panByScreenDelta(screenDx: number, screenDy: number): { moveEast: number; moveNorth: number } {
-    const viewH = Math.max(this.dom.clientHeight || 640, 240);
-    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const unitsPerPx = (2 * this.height * Math.tan(fovRad * 0.5)) / viewH;
-    const pitchScale = 1 / Math.max(0.42, Math.sin(this.pitch));
+    if (!Number.isFinite(screenDx) || !Number.isFinite(screenDy)) {
+      return { moveEast: 0, moveNorth: 0 };
+    }
+    const viewW = Math.max(this.dom.clientWidth || 390, 200);
+    const viewH = Math.max(this.dom.clientHeight || 844, 240);
+    const refSpanPx = Math.max(240, Math.min(viewW, viewH));
+
+    const circumference = Math.PI * 2 * this.sphereRadius;
+    const baseArcPerSwipe = circumference / SWIPES_PER_FULL_GLOBE_AT_DEFAULT_ZOOM;
+    const zoomRatio = THREE.MathUtils.clamp(
+      this.height / Math.max(1, this.defaultHeight),
+      0.24,
+      3.4,
+    );
+    const unitsPerPx = (baseArcPerSwipe / refSpanPx) * Math.pow(zoomRatio, 0.85);
+    const verticalForeshorten = THREE.MathUtils.clamp(0.72 / Math.max(0.38, Math.sin(this.pitch)), 1.0, 1.32);
 
     const moveRight = -screenDx * unitsPerPx;
-    const moveForward = screenDy * unitsPerPx * Math.min(pitchScale, 1.85);
+    const moveForward = screenDy * unitsPerPx * verticalForeshorten;
 
     const cosY = Math.cos(this.yaw);
     const sinY = Math.sin(this.yaw);
 
-    // Camera looks from `(+sinY * east - cosY * north)` toward `(0, 0)`, so forward on screen is `(-sinY * east + cosY * north)`!
     const moveEast = moveRight * cosY - moveForward * sinY;
     const moveNorth = moveRight * sinY + moveForward * cosY;
 
     this.panByTangentDelta(moveEast, moveNorth);
     return { moveEast, moveNorth };
+  }
+
+  private recordPanMomentum(moveEast: number, moveNorth: number, nowMs: number): void {
+    const rawDt = (nowMs - this.lastMoveStampMs) * 0.001;
+    this.lastMoveStampMs = nowMs;
+    const dtSec = THREE.MathUtils.clamp(
+      Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 1 / 60,
+      0.006,
+      0.065,
+    );
+    let instEast = moveEast / dtSec;
+    let instNorth = moveNorth / dtSec;
+    const speed = Math.hypot(instEast, instNorth);
+    if (speed > MAX_GLIDE_SPEED_RU) {
+      const cap = MAX_GLIDE_SPEED_RU / speed;
+      instEast *= cap;
+      instNorth *= cap;
+    }
+
+    if (this.moveSampleCount === 0) {
+      this.velEast = instEast;
+      this.velNorth = instNorth;
+    } else {
+      this.velEast = THREE.MathUtils.lerp(this.velEast, instEast, 0.58);
+      this.velNorth = THREE.MathUtils.lerp(this.velNorth, instNorth, 0.58);
+    }
+    this.moveSampleCount += 1;
+  }
+
+  private settleMomentumOnRelease(nowMs: number): void {
+    if (nowMs - this.lastMoveStampMs > 95) {
+      this.velEast = 0;
+      this.velNorth = 0;
+    }
+    this.moveSampleCount = 0;
   }
 
   /** Zoom by a multiplicative scale factor (`< 1` zooms in, `> 1` zooms out). */
@@ -621,7 +710,6 @@ export class PatchCameraControls {
       dirty = true;
     }
 
-    // Damped pinch-zoom height interpolation + post-pinch momentum.
     if (reduceMotion) {
       if (Math.abs(this.height - this.targetHeight) > 1e-5) {
         this.height = this.targetHeight;
@@ -632,7 +720,8 @@ export class PatchCameraControls {
       this.velLogZoom = 0;
       this.velYaw = 0;
     } else {
-      if (this.pointers.size === 0 && Math.abs(this.velLogZoom) > 0.005) {
+      const handsOff = this.activeInputCount() === 0;
+      if (handsOff && Math.abs(this.velLogZoom) > 0.005) {
         this.targetHeight = THREE.MathUtils.clamp(
           this.targetHeight * Math.exp(this.velLogZoom * safeDt),
           this.minZoom,
@@ -645,24 +734,23 @@ export class PatchCameraControls {
         this.height = THREE.MathUtils.damp(this.height, this.targetHeight, 13.5, safeDt);
         dirty = true;
       }
-      if (this.pointers.size === 0 && Math.abs(this.velYaw) > 0.003) {
+      if (handsOff && Math.abs(this.velYaw) > 0.003) {
         this.yaw += this.velYaw * safeDt;
         this.velYaw *= Math.exp(-9.0 * safeDt);
         dirty = true;
       }
       if (
-        this.pointers.size === 0 &&
-        (Math.abs(this.velEast) > 0.01 || Math.abs(this.velNorth) > 0.01)
+        handsOff &&
+        (Math.abs(this.velEast) > 0.015 || Math.abs(this.velNorth) > 0.015)
       ) {
         this.panByTangentDelta(this.velEast * safeDt, this.velNorth * safeDt);
-        const decay = Math.exp(-7.2 * safeDt);
+        const decay = Math.exp(-3.6 * safeDt);
         this.velEast *= decay;
         this.velNorth *= decay;
-        dirty = false; // panByTangentDelta already called apply()
+        dirty = false;
       }
     }
 
-    // Smooth ground-elevation tracking above sculpted ridges & valleys.
     const anchorNorm = this.getAnchorNormal(this.normalVec);
     const rawGround = Math.max(this.waterLevel, this.sampleGroundAtWorldNormal(anchorNorm));
     if (Math.abs(rawGround - this.smoothedGroundElev) > 1e-3) {
@@ -687,17 +775,26 @@ export class PatchCameraControls {
     this.dom.removeEventListener('touchmove', this.onTouchMove);
     this.dom.removeEventListener('touchend', this.onTouchEnd);
     this.dom.removeEventListener('touchcancel', this.onTouchEnd);
-    this.dom.removeEventListener('gesturestart', this.onGesturePrevent as EventListener);
-    this.dom.removeEventListener('gesturechange', this.onGesturePrevent as EventListener);
-    this.dom.removeEventListener('gestureend', this.onGesturePrevent as EventListener);
+    this.dom.removeEventListener('gesturestart', this.onGestureStart as EventListener);
+    this.dom.removeEventListener('gesturechange', this.onGestureChange as EventListener);
+    this.dom.removeEventListener('gestureend', this.onGestureEnd as EventListener);
 
     this.dom.removeEventListener('pointerdown', this.onPointerDown);
     this.dom.removeEventListener('pointermove', this.onPointerMove);
     this.dom.removeEventListener('pointerup', this.onPointerUp);
     this.dom.removeEventListener('pointercancel', this.onPointerUp);
+    this.dom.removeEventListener('lostpointercapture', this.onPointerUp as EventListener);
     this.dom.removeEventListener('wheel', this.onWheel);
     this.dom.removeEventListener('contextmenu', this.onContextMenu);
-    this.pointers.clear();
+
+    if (this.hostWin) {
+      this.hostWin.removeEventListener('pointermove', this.onPointerMove);
+      this.hostWin.removeEventListener('pointerup', this.onPointerUp);
+      this.hostWin.removeEventListener('pointercancel', this.onPointerUp);
+    }
+
+    this.touchPoints.clear();
+    this.mousePointers.clear();
   }
 
   /** Recompute camera transform on the 360° sphere with mountain-peak clearance. */
@@ -730,7 +827,6 @@ export class PatchCameraControls {
       this.smoothedGroundElev = rawSurfaceElev;
       this.groundInitialized = true;
     } else {
-      // Never allow look-target to dip deep inside a newly reached mountain peak!
       this.smoothedGroundElev = Math.max(
         rawSurfaceElev - 0.35,
         THREE.MathUtils.lerp(this.smoothedGroundElev, rawSurfaceElev, 0.38),
@@ -749,7 +845,6 @@ export class PatchCameraControls {
 
     this.camera.position.copy(this.lookTarget).add(this.offsetVec);
 
-    // Multi-point eye & near-frustum mountain-peak clearance check on the 3D sphere.
     if (this.getGroundHeightAtLocalDir || this.getGroundHeight) {
       const eyeDir = this.scratchAxis.copy(this.camera.position).normalize();
       let maxGround = Math.max(this.waterLevel, this.sampleGroundAtWorldNormal(eyeDir));
@@ -769,7 +864,6 @@ export class PatchCameraControls {
       }
     }
 
-    // Align camera `up` with the local radial normal at the camera eye so looking steeply down never flips!
     const eyeUp = this.scratchAxis.copy(this.camera.position).normalize();
     this.camera.up.copy(eyeUp);
     this.camera.lookAt(this.lookTarget);
@@ -779,8 +873,39 @@ export class PatchCameraControls {
     return this.enabled && this.mode === 'play';
   }
 
-  private onGesturePrevent(event: Event): void {
+  private onGestureStart(event: WebKitGestureEvent): void {
     if (event.cancelable) event.preventDefault();
+    this.lastGestureScale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
+    this.lastGestureRotation = typeof event.rotation === 'number' ? event.rotation : 0;
+  }
+
+  private onGestureChange(event: WebKitGestureEvent): void {
+    if (event.cancelable) event.preventDefault();
+    if (!this.isInteractive() || this.touchPoints.size >= 2) return;
+
+    const scale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
+    if (this.lastGestureScale > 0 && Math.abs(scale - this.lastGestureScale) > 1e-4) {
+      this.transitionProgress = 1;
+      const logRatio = THREE.MathUtils.clamp(Math.log(this.lastGestureScale / scale), -0.35, 0.35);
+      this.velLogZoom = logRatio * 5.0;
+      this.zoomByScale(Math.exp(logRatio), false);
+      this.lastGestureScale = scale;
+    }
+
+    if (typeof event.rotation === 'number' && Number.isFinite(event.rotation)) {
+      const dDeg = event.rotation - this.lastGestureRotation;
+      this.lastGestureRotation = event.rotation;
+      if (Math.abs(dDeg) > 0.05 && Math.abs(dDeg) < 45) {
+        this.yaw += THREE.MathUtils.degToRad(dDeg) * 0.85;
+        this.apply();
+      }
+    }
+  }
+
+  private onGestureEnd(event: WebKitGestureEvent): void {
+    if (event.cancelable) event.preventDefault();
+    this.lastGestureScale = 1;
+    this.lastGestureRotation = 0;
   }
 
   private onContextMenu(event: Event): void {
@@ -788,7 +913,8 @@ export class PatchCameraControls {
   }
 
   private onTouchStart(event: TouchEvent): void {
-    this.lastTouchStamp = performance.now();
+    this.hasSeenTouchEvent = true;
+    this.mousePointers.clear();
     if (!this.isInteractive()) return;
     if (event.cancelable) event.preventDefault();
 
@@ -797,63 +923,66 @@ export class PatchCameraControls {
     this.velNorth = 0;
     this.velLogZoom = 0;
     this.velYaw = 0;
+    this.moveSampleCount = 0;
+    this.lastMoveStampMs = performance.now();
     this.syncFromTouches(event.touches, true);
   }
 
   private onTouchMove(event: TouchEvent): void {
-    this.lastTouchStamp = performance.now();
+    this.hasSeenTouchEvent = true;
     if (!this.isInteractive()) return;
     if (event.cancelable) event.preventDefault();
 
-    this.handleMultiPointMove(event.touches);
+    this.handleMultiTouchMove(event.touches, performance.now());
   }
 
   private onTouchEnd(event: TouchEvent): void {
-    this.lastTouchStamp = performance.now();
+    this.hasSeenTouchEvent = true;
     if (!this.isInteractive()) {
-      this.pointers.clear();
+      this.touchPoints.clear();
       return;
     }
     this.syncFromTouches(event.touches, true);
+    if (this.touchPoints.size === 0) {
+      this.settleMomentumOnRelease(performance.now());
+    }
   }
 
   private syncFromTouches(touches: TouchList, resetMultiBaseline: boolean): void {
-    this.pointers.clear();
+    this.touchPoints.clear();
     for (let i = 0; i < touches.length; i += 1) {
       const t = touches[i]!;
-      this.pointers.set(t.identifier, { x: t.clientX, y: t.clientY });
+      this.touchPoints.set(t.identifier, { x: t.clientX, y: t.clientY });
     }
     if (resetMultiBaseline) {
-      this.captureTwoFingerBaseline();
+      this.captureTwoPointBaseline([...this.touchPoints.values()]);
     }
   }
 
-  private handleMultiPointMove(touches: TouchList): void {
+  private handleMultiTouchMove(touches: TouchList, nowMs: number): void {
     if (touches.length === 1) {
       const t = touches[0]!;
-      const prev = this.pointers.get(t.identifier);
+      const prev = this.touchPoints.get(t.identifier);
       if (prev) {
         const dx = t.clientX - prev.x;
         const dy = t.clientY - prev.y;
         const step = this.panByScreenDelta(dx, dy);
-        this.velEast = step.moveEast * 18;
-        this.velNorth = step.moveNorth * 18;
+        this.recordPanMomentum(step.moveEast, step.moveNorth, nowMs);
       }
-      this.pointers.set(t.identifier, { x: t.clientX, y: t.clientY });
+      this.touchPoints.set(t.identifier, { x: t.clientX, y: t.clientY });
       return;
     }
 
     if (touches.length >= 2) {
       const a = touches[0]!;
       const b = touches[1]!;
-      this.pointers.set(a.identifier, { x: a.clientX, y: a.clientY });
-      this.pointers.set(b.identifier, { x: b.clientX, y: b.clientY });
+      this.touchPoints.set(a.identifier, { x: a.clientX, y: a.clientY });
+      this.touchPoints.set(b.identifier, { x: b.clientX, y: b.clientY });
       this.applyTwoPointStep(a.clientX, a.clientY, b.clientX, b.clientY);
     }
   }
 
-  private captureTwoFingerBaseline(): void {
-    const pts = [...this.pointers.values()];
+  private captureTwoPointBaseline(pts: readonly { x: number; y: number }[]): void {
     if (pts.length >= 2) {
       const a = pts[0]!;
       const b = pts[1]!;
@@ -908,7 +1037,7 @@ export class PatchCameraControls {
   }
 
   private onPointerDown(event: PointerEvent): void {
-    if (event.pointerType === 'touch' && performance.now() - this.lastTouchStamp < 500) {
+    if (event.pointerType === 'touch' && this.hasSeenTouchEvent) {
       return;
     }
     if (!this.isInteractive()) return;
@@ -918,11 +1047,15 @@ export class PatchCameraControls {
     this.velNorth = 0;
     this.velLogZoom = 0;
     this.velYaw = 0;
+    this.moveSampleCount = 0;
+    this.lastMoveStampMs = performance.now();
 
-    try {
-      this.dom.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic PointerEvents or WebKit edge cases may not own active pointerId.
+    if (event.pointerType !== 'touch') {
+      try {
+        this.dom.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic PointerEvents or WebKit edge cases may not own active pointerId.
+      }
     }
 
     const orbitModifier =
@@ -932,25 +1065,28 @@ export class PatchCameraControls {
       event.altKey ||
       event.ctrlKey;
 
-    this.pointers.set(event.pointerId, {
+    this.mousePointers.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY,
       button: event.button,
       orbitModifier,
     });
 
-    if (this.pointers.size >= 2) {
-      this.captureTwoFingerBaseline();
+    if (this.mousePointers.size >= 2) {
+      this.captureTwoPointBaseline([...this.mousePointers.values()]);
     }
   }
 
   private onPointerMove(event: PointerEvent): void {
-    if (event.pointerType === 'touch' && performance.now() - this.lastTouchStamp < 500) {
+    if (this.lastHandledPointerEvent === event) return;
+    this.lastHandledPointerEvent = event;
+
+    if (event.pointerType === 'touch' && this.hasSeenTouchEvent) {
       return;
     }
     if (!this.isInteractive()) return;
 
-    const prev = this.pointers.get(event.pointerId);
+    const prev = this.mousePointers.get(event.pointerId);
     if (!prev) return;
 
     const next: ActivePoint = {
@@ -961,36 +1097,43 @@ export class PatchCameraControls {
         prev.orbitModifier || event.shiftKey || event.altKey || event.ctrlKey,
     };
 
-    if (this.pointers.size === 1) {
+    if (this.mousePointers.size === 1) {
       const dx = next.x - prev.x;
       const dy = next.y - prev.y;
       if (next.orbitModifier) {
         this.orbitBy(-dx * 0.0055, dy * 0.0045);
       } else {
         const step = this.panByScreenDelta(dx, dy);
-        this.velEast = step.moveEast * 18;
-        this.velNorth = step.moveNorth * 18;
+        this.recordPanMomentum(step.moveEast, step.moveNorth, performance.now());
       }
-      this.pointers.set(event.pointerId, next);
+      this.mousePointers.set(event.pointerId, next);
       return;
     }
 
-    this.pointers.set(event.pointerId, next);
-    const pts = [...this.pointers.values()];
+    this.mousePointers.set(event.pointerId, next);
+    const pts = [...this.mousePointers.values()];
     if (pts.length >= 2) {
       this.applyTwoPointStep(pts[0]!.x, pts[0]!.y, pts[1]!.x, pts[1]!.y);
     }
   }
 
   private onPointerUp(event: PointerEvent): void {
-    if (event.pointerType === 'touch' && performance.now() - this.lastTouchStamp < 500) {
+    if (this.lastHandledPointerEvent === event) return;
+    this.lastHandledPointerEvent = event;
+
+    if (event.pointerType === 'touch' && this.hasSeenTouchEvent) {
       return;
     }
-    this.pointers.delete(event.pointerId);
-    if (this.pointers.size < 2) {
+    const hadPointer = this.mousePointers.delete(event.pointerId);
+    if (!hadPointer) return;
+
+    if (this.mousePointers.size === 0) {
+      this.lastPinchDist = 0;
+      this.settleMomentumOnRelease(performance.now());
+    } else if (this.mousePointers.size < 2) {
       this.lastPinchDist = 0;
     } else {
-      this.captureTwoFingerBaseline();
+      this.captureTwoPointBaseline([...this.mousePointers.values()]);
     }
   }
 
@@ -999,19 +1142,35 @@ export class PatchCameraControls {
     if (event.cancelable) event.preventDefault();
 
     const modeScale =
-      event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 240 : 1;
-    const rawDeltaY = event.deltaY * modeScale;
-    if (!Number.isFinite(rawDeltaY) || Math.abs(rawDeltaY) < 1e-4) return;
+      event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 240 : 1;
+    const rawDeltaX = (Number.isFinite(event.deltaX) ? event.deltaX : 0) * modeScale;
+    const rawDeltaY = (Number.isFinite(event.deltaY) ? event.deltaY : 0) * modeScale;
 
     this.transitionProgress = 1;
-    const zoomStep = THREE.MathUtils.clamp(
-      event.ctrlKey ? rawDeltaY * 0.008 : rawDeltaY * 0.0018,
-      -0.35,
-      0.35,
-    );
-    const factor = Math.exp(zoomStep);
-    this.velLogZoom = THREE.MathUtils.clamp(zoomStep * 4.0, -2.8, 2.8);
-    this.zoomByScale(factor, false);
+
+    // Trackpad pinch-zoom (`ctrlKey === true`) or modifier+wheel (`metaKey` / `altKey`) zooms altitude.
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      if (Math.abs(rawDeltaY) < 1e-4) return;
+      const zoomStep = THREE.MathUtils.clamp(
+        event.ctrlKey ? rawDeltaY * 0.0085 : rawDeltaY * 0.0028,
+        -0.35,
+        0.35,
+      );
+      const factor = Math.exp(zoomStep);
+      this.velLogZoom = THREE.MathUtils.clamp(zoomStep * 4.0, -2.8, 2.8);
+      this.zoomByScale(factor, false);
+      return;
+    }
+
+    // Two-finger trackpad scroll & mouse wheel scroll pan continuously around the 360° globe with zero stop!
+    const effDx = event.shiftKey && Math.abs(rawDeltaX) < 1e-3 ? rawDeltaY : rawDeltaX;
+    const effDy = event.shiftKey && Math.abs(rawDeltaX) < 1e-3 ? 0 : rawDeltaY;
+    if (Math.abs(effDx) < 1e-4 && Math.abs(effDy) < 1e-4) return;
+
+    const scrollGain = 0.56;
+    const step = this.panByScreenDelta(-effDx * scrollGain, -effDy * scrollGain);
+    this.velEast = THREE.MathUtils.clamp(step.moveEast * 14, -MAX_GLIDE_SPEED_RU, MAX_GLIDE_SPEED_RU);
+    this.velNorth = THREE.MathUtils.clamp(step.moveNorth * 14, -MAX_GLIDE_SPEED_RU, MAX_GLIDE_SPEED_RU);
   }
 }
 

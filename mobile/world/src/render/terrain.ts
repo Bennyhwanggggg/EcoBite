@@ -17,9 +17,11 @@ import {
   WORLD,
 } from './palette';
 import {
+  computeSphereTangentBasis,
   coordsToSphereDirection,
   directionToSpherePoint,
   fbm3D,
+  fibonacciSphereDirection,
   noise3D,
   ridgedFbm3D,
   sphereDirectionToCoords,
@@ -88,18 +90,40 @@ export type TerrainField = {
   sphereNormal: (rx: number, rz: number, out?: THREE.Vector3) => THREE.Vector3;
   /** Surface normal including terrain slope on the sphere in `patchRoot` space. */
   surfaceNormal: (rx: number, rz: number, out?: THREE.Vector3) => THREE.Vector3;
+  /** Singularity-free surface normal at unit direction `(ux, uy, uz)` (exact at poles & antipode). */
+  surfaceNormalAtDirection: (
+    ux: number,
+    uy: number,
+    uz: number,
+    out?: THREE.Vector3,
+  ) => THREE.Vector3;
   constrainToHabitat: (
     rx: number,
     rz: number,
     habitat: HabitatCategory,
     speciesId?: string,
   ) => { x: number; z: number; sample: TerrainSample };
+  /** Singularity-free 3D geodesic habitat constraint on the closed 360° sphere. */
+  constrainDirectionToHabitat: (
+    ux: number,
+    uy: number,
+    uz: number,
+    habitat: HabitatCategory,
+    speciesId?: string,
+  ) => { ux: number; uy: number; uz: number; sample: TerrainSample };
   findHabitatPoint: (
     habitat: HabitatCategory,
     index: number,
     speciesOffset?: number,
     speciesId?: string,
   ) => { x: number; z: number; sample: TerrainSample };
+  /** Uniform global 360° habitat sampler across all continents, lakes, reefs, and oceans. */
+  findGlobalHabitatDirection: (
+    habitat: HabitatCategory,
+    index: number,
+    speciesOffset?: number,
+    speciesId?: string,
+  ) => { ux: number; uy: number; uz: number; sample: TerrainSample };
   findBiomeFocusPose: (biome: BiomeFocusTarget) => {
     panX: number;
     panZ: number;
@@ -131,6 +155,30 @@ const BIOME_DIGEST_WEIGHT: Record<BiomeType, number> = {
   lava: 17.3,
 };
 
+const GLOBAL_MASSIFS: readonly [number, number, number, number, number][] = [
+  [-0.18, -0.94, -0.28, 0.948, 2.15], // Antipodal Alpine Sierra (`snow_peak` > 9.0 ru at (-0.18,-0.94,-0.28), lush valley at (0,-1,0)!)
+  [0.86, 0.24, -0.45, 0.88, 1.85],    // +90° East Scenic Background Cordillera
+  [-0.86, -0.22, -0.46, 0.88, 1.82],  // -90° West Scenic Mist Range
+  [0.24, -0.18, -0.954, 0.88, 1.88],  // North Polar Fjord Summit
+  [-0.24, 0.18, 0.954, 0.88, 1.84],   // South Polar Glacier Peak
+  [0.58, -0.68, 0.45, 0.88, 1.72],    // SE Back-hemisphere Ridge
+  [-0.62, -0.64, -0.45, 0.88, 1.72],  // NW Back-hemisphere Ridge
+];
+
+const GLOBAL_INLAND_LAKES: readonly [number, number, number][] = [
+  [0.16, -0.95, 0.26],   // Antipodal Highland Lake
+  [0.89, -0.18, 0.42],   // Eastern Archipelago Lake
+  [-0.87, 0.22, 0.44],   // Western Valley Lake
+  [-0.22, -0.26, -0.94], // Northern Boreal Lake
+  [0.24, -0.24, 0.94],   // Southern Tarn Lake
+];
+
+const GLOBAL_VOLCANO_VENTS: readonly [number, number, number][] = [
+  [-0.52, -0.32, 0.79],
+  [0.46, -0.76, -0.46],
+  [-0.78, -0.48, 0.40],
+];
+
 export function createTerrainField(
   seed = 20261128,
   initialGrid?: TerrainGrid,
@@ -138,9 +186,10 @@ export function createTerrainField(
   worldRadius = WORLD.worldRadius,
 ): TerrainField {
   let simGrid: TerrainGrid = initialGrid ?? createTerrainGrid(seed);
-  let meanBiomass = 0.65;
-  let meanTreeVigor = 0.45;
+  let meanBiomass = 0.68;
+  let meanTreeVigor = 0.55;
   let lavaFrac = 0.01;
+  let dirtFrac = 0.12;
   let waterShiftEst = 0;
   const baselineGrid = createTerrainGrid(seed);
   let lastGridDigest = computeGridDigest(simGrid);
@@ -149,6 +198,7 @@ export function createTerrainField(
     let bioSum = 0;
     let treeSum = 0;
     let lavaCount = 0;
+    let dirtCount = 0;
     let elevDiffSum = 0;
     const len = Math.max(1, g.tiles.length);
     for (let i = 0; i < g.tiles.length; i += 1) {
@@ -156,13 +206,15 @@ export function createTerrainField(
       bioSum += t.grassBiomass;
       treeSum += t.treeDensity;
       if (t.biome === 'lava') lavaCount += 1;
+      if (t.biome === 'dirt') dirtCount += 1;
       if (baselineGrid.tiles[i]) {
         elevDiffSum += t.elevation - baselineGrid.tiles[i]!.elevation;
       }
     }
-    meanBiomass = THREE.MathUtils.clamp(bioSum / len / 0.42, 0.15, 1.25);
-    meanTreeVigor = THREE.MathUtils.clamp(treeSum / len / 0.22, 0.1, 1.3);
+    meanBiomass = THREE.MathUtils.clamp(bioSum / len / 0.42, 0.18, 1.28);
+    meanTreeVigor = THREE.MathUtils.clamp(treeSum / len / 0.22, 0.14, 1.32);
     lavaFrac = lavaCount / len;
+    dirtFrac = dirtCount / len;
     waterShiftEst = THREE.MathUtils.clamp(elevDiffSum / len, -0.35, 0.35);
   }
   syncGlobalEcoDrivers(simGrid);
@@ -239,8 +291,9 @@ export function createTerrainField(
   }
 
   /**
-   * Seamless 3D unit-sphere continent, alpine cordillera, inland highland lake & pelagic ocean
-   * generator evaluated purely from `(ux, uy, uz)` (`0` UV seam, `0` polar pinch).
+   * Seamless 360° unit-sphere archipelago, continent, alpine cordillera, inland lake,
+   * coral reef & kelp forest biosphere evaluated purely from `(ux, uy, uz)` (`0` UV seam,
+   * `0` polar pinch, `0` barren hemisphere — rich multi-biome mosaic every 1–2 swipes!).
    */
   function evaluateGlobalSpherePoint(ux: number, uy: number, uz: number): {
     simElev: number;
@@ -250,82 +303,120 @@ export function createTerrainField(
     lavaWeight: number;
     biome: BiomeType;
   } {
-    const cont = fbm3D(ux * 2.35, uy * 2.35, uz * 2.35, seed + 101, 4);
-    const det = fbm3D(ux * 6.8, uy * 6.8, uz * 6.8, seed + 313, 3);
-    const ridge = ridgedFbm3D(ux * 5.2, uy * 5.2, uz * 5.2, seed + 577, 3);
+    const macro = fbm3D(ux * 2.5, uy * 2.5, uz * 2.5, seed + 101, 3);
+    const arch = fbm3D(ux * 6.2, uy * 6.2, uz * 6.2, seed + 229, 4);
+    const det = fbm3D(ux * 13.5, uy * 13.5, uz * 13.5, seed + 313, 3);
+    const ridge = ridgedFbm3D(ux * 7.4, uy * 7.4, uz * 7.4, seed + 577, 3);
 
-    // Antipodal highland continent around (0, -1, 0) + northern fjord cordillera + western landmass,
-    // while keeping eastern/equatorial pelagic ocean basins open and continuous.
-    const antiLobe = Math.max(0, -uy - 0.15) * 0.72;
-    const westContinent = Math.max(0, -ux - 0.12) * 0.42;
-    const eastOceanTrench = Math.max(0, ux - 0.18) * 1.35;
+    // Sculpted mountain massifs across all 6 cardinal hemispheres so every quadrant has alpine vistas.
+    let massifBoost = 0;
+    for (const [mx, my, mz, startDot, heightScale] of GLOBAL_MASSIFS) {
+      const d = ux * mx + uy * my + uz * mz;
+      if (d > startDot) {
+        massifBoost = Math.max(
+          massifBoost,
+          smoothstep(startDot, 0.988, d) * (heightScale + ridge * 1.35),
+        );
+      }
+    }
+
+    // Isolated inland freshwater lakes protected by raised continental divides (never touch marine basins).
+    let lakeCarve = 0;
+    let lakeRim = 0;
+    let isInlandLakeBasin = false;
+    for (const [lx, ly, lz] of GLOBAL_INLAND_LAKES) {
+      const ld = ux * lx + uy * ly + uz * lz;
+      if (ld > 0.945) {
+        isInlandLakeBasin = true;
+        lakeRim = Math.max(lakeRim, smoothstep(0.945, 0.968, ld) * 0.45);
+        lakeCarve = Math.max(lakeCarve, smoothstep(0.968, 0.994, ld) * 1.48);
+      }
+    }
+
+    // Balanced ~62% land / ~38% marine lagoons & ocean channels across every longitude & latitude.
     const landSignal =
-      (cont - 0.47) * 2.15 +
-      antiLobe +
-      westContinent -
-      eastOceanTrench +
-      (det - 0.5) * 0.32 +
+      (arch - 0.445) * 1.92 +
+      (macro - 0.47) * 0.78 +
+      (det - 0.5) * 0.36 +
+      massifBoost * 0.32 +
+      lakeRim +
       waterShiftEst;
 
-    // Sculpted global mountain belts: antipodal alpine arc near (-0.18, -0.94, -0.28) & polar ridge.
-    const antiPeakDot = ux * -0.18 + uy * -0.94 + uz * -0.28;
-    const polarPeakDot = ux * -0.25 + uy * 0.15 + uz * -0.95;
-    const antiMtn = smoothstep(0.74, 0.985, antiPeakDot) * (1.85 + ridge * 1.45);
-    const polarMtn = smoothstep(0.78, 0.98, polarPeakDot) * (1.55 + ridge * 1.2);
-    const contRidge = landSignal > 0.22 ? Math.max(0, ridge - 0.58) * 3.1 : 0;
+    // Additional procedural inland ponds inside broad continents (`landSignal > 0.42`, buffered from sea).
+    const kettleNoise = fbm3D(ux * 11.2, uy * 11.2, uz * 11.2, seed + 733, 2);
+    if (!isInlandLakeBasin && landSignal > 0.42 && massifBoost < 0.35 && kettleNoise > 0.72) {
+      isInlandLakeBasin = true;
+      lakeCarve = Math.max(lakeCarve, smoothstep(0.72, 0.86, kettleNoise) * 1.25);
+    }
 
-    // Strictly isolated inland freshwater lake inside the high antipodal continent interior.
-    const antiLakeDot = ux * 0.16 + uy * -0.95 + uz * 0.24;
-    const inlandLakeCarve = smoothstep(0.955, 0.992, antiLakeDot) * 1.45;
-    const isInlandLakeBasin = antiLakeDot > 0.945;
+    const contRidge =
+      landSignal > 0.2 ? Math.max(0, ridge - 0.54) * (2.6 + smoothstep(0.2, 0.65, landSignal) * 1.1) : 0;
 
     let simElev: number;
     let marineBasin = false;
-    if (!isInlandLakeBasin && landSignal < 0) {
+    if (!isInlandLakeBasin && landSignal < 0 && massifBoost < 0.25) {
       marineBasin = true;
-      simElev = landSignal * 1.35 - Math.max(0, -landSignal - 0.45) * 0.85;
+      simElev = landSignal * 1.48 - Math.max(0, -landSignal - 0.38) * 0.92;
     } else {
-      simElev = Math.max(isInlandLakeBasin ? -1.1 : 0.08, landSignal * 0.85 + antiMtn + polarMtn + contRidge - inlandLakeCarve);
+      const rawLand =
+        0.16 +
+        Math.max(0, landSignal) * 0.82 +
+        massifBoost +
+        contRidge -
+        lakeCarve;
+      simElev = isInlandLakeBasin ? Math.max(-1.12, rawLand) : Math.max(0.06, rawLand);
     }
 
-    // Distant volcanic vent on southern basalt island arc (never inside water).
-    const southVentDot = ux * -0.52 + uy * -0.32 + uz * 0.79;
-    const lavaWeight =
-      simElev > 0.08
-        ? smoothstep(0.968 - lavaFrac * 0.12, 0.992, southVentDot)
-        : 0;
+    // Volcanic basalt vents on elevated islands (never inside water).
+    let lavaWeight = 0;
+    if (simElev > 0.1) {
+      const ventThresh = 0.974 - lavaFrac * 0.16;
+      for (const [vx, vy, vz] of GLOBAL_VOLCANO_VENTS) {
+        const vd = ux * vx + uy * vy + uz * vz;
+        if (vd > ventThresh) {
+          lavaWeight = Math.max(lavaWeight, smoothstep(ventThresh, 0.994, vd));
+        }
+      }
+    }
 
     const slope = THREE.MathUtils.clamp(
-      (Math.abs(ridge - 0.5) * 1.4 + (antiMtn + polarMtn) * 0.26),
+      Math.abs(ridge - 0.48) * 1.35 + (massifBoost + contRidge) * 0.24,
       0.04,
       0.95,
     );
-    const canopyNoise = fbm3D(ux * 4.6, uy * 4.6, uz * 4.6, seed + 1201, 3);
-    const meadowNoise = fbm3D(ux * 5.8, uy * 5.8, uz * 5.8, seed + 1553, 2);
-    const reefLat = 0.5 + uz * 0.55 + (det - 0.5) * 0.25;
+    const canopyNoise = fbm3D(ux * 9.2, uy * 9.2, uz * 9.2, seed + 1201, 3);
+    const meadowNoise = fbm3D(ux * 11.8, uy * 11.8, uz * 11.8, seed + 1553, 2);
+    const reefMosaic = fbm3D(ux * 8.6, uy * 8.6, uz * 8.6, seed + 2311, 2);
 
     let biome: BiomeType;
     if (lavaWeight > 0.42) {
       biome = 'lava';
     } else if (simElev < 0) {
       if (marineBasin) {
-        if (simElev < -1.25) biome = 'open_ocean';
-        else if (simElev < -0.42) biome = reefLat > 0.5 ? 'coral_reef' : 'kelp_forest';
-        else biome = 'coastal_shelf';
+        if (simElev < -1.28) {
+          biome = 'open_ocean';
+        } else if (simElev < -0.34) {
+          biome = reefMosaic + uz * 0.14 > 0.5 ? 'coral_reef' : 'kelp_forest';
+        } else {
+          biome = 'coastal_shelf';
+        }
       } else {
-        biome = simElev < -0.5 ? 'water_deep' : 'water_shallow';
+        biome = simElev < -0.48 ? 'water_deep' : 'water_shallow';
       }
     } else if (simElev >= 2.32) {
       biome = 'snow_peak';
-    } else if (simElev >= 1.36) {
+    } else if (simElev >= 1.34) {
       biome = 'mountain';
     } else if (simElev < 0.2) {
       biome = 'shore';
-    } else if (lavaWeight > 0.12 || (canopyNoise < 0.34 && meadowNoise < 0.36)) {
+    } else if (
+      lavaWeight > 0.12 ||
+      (canopyNoise < 0.30 + dirtFrac * 0.22 && meadowNoise < 0.34 + dirtFrac * 0.18)
+    ) {
       biome = 'dirt';
-    } else if (canopyNoise * meanTreeVigor > 0.48) {
+    } else if (canopyNoise * meanTreeVigor > 0.44 && canopyNoise >= meadowNoise - 0.06) {
       biome = 'forest';
-    } else if (meadowNoise * meanBiomass > 0.52) {
+    } else if (meadowNoise * meanBiomass > 0.46) {
       biome = 'flower_meadow';
     } else {
       biome = 'grass';
@@ -334,13 +425,15 @@ export function createTerrainField(
     const grassBiomass =
       biome === 'lava' || biome === 'snow_peak'
         ? 0
-        : THREE.MathUtils.clamp((0.52 + meadowNoise * 0.38) * meanBiomass, 0.06, 0.96);
+        : THREE.MathUtils.clamp((0.54 + meadowNoise * 0.38) * meanBiomass, 0.08, 0.96);
     const treeDensity =
       biome === 'forest'
-        ? THREE.MathUtils.clamp((0.55 + canopyNoise * 0.38) * meanTreeVigor, 0.12, 0.96)
+        ? THREE.MathUtils.clamp((0.56 + canopyNoise * 0.38) * meanTreeVigor, 0.14, 0.96)
         : biome === 'grass' || biome === 'flower_meadow'
-          ? THREE.MathUtils.clamp(canopyNoise * 0.14 * meanTreeVigor, 0, 0.25)
-          : 0;
+          ? THREE.MathUtils.clamp(canopyNoise * 0.15 * meanTreeVigor, 0, 0.28)
+          : biome === 'mountain'
+            ? THREE.MathUtils.clamp(0.08 * meanTreeVigor, 0, 0.16)
+            : 0;
 
     return { simElev, grassBiomass, treeDensity, slope, lavaWeight, biome };
   }
@@ -354,11 +447,21 @@ export function createTerrainField(
     slope: number;
   } {
     const inv = 1 / (Math.hypot(ux, uy, uz) || 1);
-    const nx = ux * inv, ny = uy * inv, nz = uz * inv;
-    const { x: rx, z: rz } = sphereDirectionToCoords(nx, ny, nz, sphereRadius);
-    const boxDist = Math.max(Math.abs(rx), Math.abs(rz));
+    const nx = ux * inv, ny = THREE.MathUtils.clamp(uy * inv, -1, 1), nz = uz * inv;
+
     const patchHalf = simGrid.patchSize * 0.5 * RENDER_HORIZONTAL_SCALE; // 57.6
-    const globalBlend = smoothstep(patchHalf - 11.5, patchHalf - 1.2, boxDist);
+    let rx = 0;
+    let rz = 0;
+    let globalBlend = 1;
+    if (ny > 0.82) {
+      const coords = sphereDirectionToCoords(nx, ny, nz, sphereRadius);
+      rx = coords.x;
+      rz = coords.z;
+      const boxDist = Math.max(Math.abs(rx), Math.abs(rz));
+      // Keep the entire 32x32 `simGrid` (`[-57.6, +57.6]^2`, including corner tiles at `+-55.8`)
+      // faithful to live simulation tiles, then blend smoothly across `[56.4, 69.0]` onto the 360° globe.
+      globalBlend = smoothstep(patchHalf - 1.2, patchHalf + 11.4, boxDist);
+    }
 
     let simElev: number;
     let grassBiomass: number;
@@ -396,7 +499,6 @@ export function createTerrainField(
 
     let h = sculptSphericalRelief(nx, ny, nz, simElev, nearestBiome, seed);
 
-    // Volcanic caldera & glowing molten fissure veins in SW home zone + active lava tiles.
     const calderaX = -13.2 * RENDER_HORIZONTAL_SCALE;
     const calderaZ = 12.2 * RENDER_HORIZONTAL_SCALE;
     const distCaldera = globalBlend < 0.95 ? Math.hypot(rx - calderaX, rz - calderaZ) : 999;
@@ -442,6 +544,45 @@ export function createTerrainField(
   }
 
   const _dirScratch = new THREE.Vector3();
+  const _tEast = new THREE.Vector3();
+  const _tUp = new THREE.Vector3();
+  const _tSouth = new THREE.Vector3();
+  const _pL = new THREE.Vector3();
+  const _pR = new THREE.Vector3();
+  const _pD = new THREE.Vector3();
+  const _pU = new THREE.Vector3();
+
+  function computeSurfaceNormalAtDir(
+    ux: number,
+    uy: number,
+    uz: number,
+    out: THREE.Vector3,
+  ): THREE.Vector3 {
+    computeSphereTangentBasis(ux, uy, uz, _tEast, _tUp, _tSouth);
+    const epsRad = 0.75 / sphereRadius;
+
+    const samplePt = (ox: number, oy: number, oz: number, target: THREE.Vector3) => {
+      const inv = 1 / (Math.hypot(ox, oy, oz) || 1);
+      const dx = ox * inv, dy = oy * inv, dz = oz * inv;
+      const elev = evaluateDirection(dx, dy, dz).height;
+      return directionToSpherePoint(dx, dy, dz, sphereRadius, elev, target);
+    };
+
+    samplePt(_tUp.x - _tEast.x * epsRad, _tUp.y - _tEast.y * epsRad, _tUp.z - _tEast.z * epsRad, _pL);
+    samplePt(_tUp.x + _tEast.x * epsRad, _tUp.y + _tEast.y * epsRad, _tUp.z + _tEast.z * epsRad, _pR);
+    samplePt(_tUp.x - _tSouth.x * epsRad, _tUp.y - _tSouth.y * epsRad, _tUp.z - _tSouth.z * epsRad, _pD);
+    samplePt(_tUp.x + _tSouth.x * epsRad, _tUp.y + _tSouth.y * epsRad, _tUp.z + _tSouth.z * epsRad, _pU);
+
+    _pR.sub(_pL);
+    _pU.sub(_pD);
+    out.crossVectors(_pU, _pR);
+    if (out.lengthSq() < 1e-10) {
+      return out.copy(_tUp);
+    }
+    out.normalize();
+    if (out.dot(_tUp) < 0) out.negate();
+    return out;
+  }
 
   const field: TerrainField = {
     seed,
@@ -505,22 +646,19 @@ export function createTerrainField(
     sphereNormal: (rx, rz, out = new THREE.Vector3()) =>
       coordsToSphereDirection(rx, rz, sphereRadius, out),
     surfaceNormal: (rx, rz, out = new THREE.Vector3()) => {
-      const eps = 0.75;
-      const pL = field.spherePoint(rx - eps, rz, field.heightAt(rx - eps, rz));
-      const pR = field.spherePoint(rx + eps, rz, field.heightAt(rx + eps, rz));
-      const pD = field.spherePoint(rx, rz - eps, field.heightAt(rx, rz - eps));
-      const pU = field.spherePoint(rx, rz + eps, field.heightAt(rx, rz + eps));
-      const dx = pR.sub(pL);
-      const dz = pU.sub(pD);
-      out.crossVectors(dz, dx).normalize();
-      const radial = field.sphereNormal(rx, rz);
-      if (out.dot(radial) < 0) out.negate();
-      return out;
+      coordsToSphereDirection(rx, rz, sphereRadius, _dirScratch);
+      return computeSurfaceNormalAtDir(_dirScratch.x, _dirScratch.y, _dirScratch.z, out);
     },
+    surfaceNormalAtDirection: (ux, uy, uz, out = new THREE.Vector3()) =>
+      computeSurfaceNormalAtDir(ux, uy, uz, out),
     constrainToHabitat: (rx, rz, habitat, speciesId) =>
       constrainImpl(rx, rz, habitat, speciesId),
+    constrainDirectionToHabitat: (ux, uy, uz, habitat, speciesId) =>
+      constrainDirImpl(ux, uy, uz, habitat, speciesId),
     findHabitatPoint: (habitat, index, speciesOffset = 0, speciesId) =>
       findHabitatImpl(habitat, index, speciesOffset, speciesId),
+    findGlobalHabitatDirection: (habitat, index, speciesOffset = 0, speciesId) =>
+      findGlobalHabitatDirImpl(habitat, index, speciesOffset, speciesId),
     findBiomeFocusPose: (rawBiome: BiomeFocusTarget) => {
       const biome = rawBiome === 'pond' ? 'lake' : rawBiome;
       let sumX = 0;
@@ -599,6 +737,18 @@ export function createTerrainField(
     aerial_marine: [],
   };
 
+  const globalDirPools: Record<PoolKey, { ux: number; uy: number; uz: number }[]> = {
+    terrestrial: [],
+    aquatic: [],
+    amphibious: [],
+    aerial: [],
+    aquatic_fresh: [],
+    aquatic_marine: [],
+    amphibious_fresh: [],
+    amphibious_marine: [],
+    aerial_marine: [],
+  };
+
   function selectPool(habitat: HabitatCategory, speciesId?: string): { x: number; z: number }[] {
     if (speciesId) {
       if (habitat === 'aquatic') {
@@ -612,6 +762,24 @@ export function createTerrainField(
       }
     }
     return pools[habitat];
+  }
+
+  function selectGlobalDirPool(
+    habitat: HabitatCategory,
+    speciesId?: string,
+  ): { ux: number; uy: number; uz: number }[] {
+    if (speciesId) {
+      if (habitat === 'aquatic') {
+        const sub = isMarineAnimal(speciesId) ? globalDirPools.aquatic_marine : globalDirPools.aquatic_fresh;
+        if (sub.length > 0) return sub;
+      } else if (habitat === 'amphibious') {
+        const sub = isMarineAnimal(speciesId) ? globalDirPools.amphibious_marine : globalDirPools.amphibious_fresh;
+        if (sub.length > 0) return sub;
+      } else if (habitat === 'aerial' && isMarineAnimal(speciesId) && globalDirPools.aerial_marine.length > 0) {
+        return globalDirPools.aerial_marine;
+      }
+    }
+    return globalDirPools[habitat];
   }
 
   function isValidHabitat(s: TerrainSample, habitat: HabitatCategory, speciesId?: string): boolean {
@@ -632,14 +800,17 @@ export function createTerrainField(
         }
         return true;
       case 'terrestrial':
-        return relH >= 0.0 && s.biome !== 'lava' && s.lavaIntensity < 0.25;
+        return relH >= 0.0 && s.biome !== 'lava' && s.biome !== 'snow_peak' && s.lavaIntensity < 0.25;
       case 'aerial':
         return s.biome !== 'lava' && s.lavaIntensity < 0.35;
     }
   }
 
   function rebuildHabitatPools(): void {
-    for (const k of Object.keys(pools) as PoolKey[]) pools[k].length = 0;
+    for (const k of Object.keys(pools) as PoolKey[]) {
+      pools[k].length = 0;
+      globalDirPools[k].length = 0;
+    }
 
     for (const tile of simGrid.tiles) {
       const rx = tile.x * RENDER_HORIZONTAL_SCALE;
@@ -684,9 +855,117 @@ export function createTerrainField(
         pools.terrestrial.push({ x: rx, z: rz });
       }
     }
+
+    // Build uniform 360° global Fibonacci habitat pools outside the home watershed (`uy < 0.978`).
+    const probeVec = new THREE.Vector3();
+    const totalProbes = 2600;
+    const phase = (seed % 97) * 0.17;
+    for (let i = 0; i < totalProbes; i += 1) {
+      fibonacciSphereDirection(i, totalProbes, phase, probeVec);
+      if (probeVec.y > 0.978) continue;
+      const ux = probeVec.x, uy = probeVec.y, uz = probeVec.z;
+      const s = field.sampleAtDirection(ux, uy, uz);
+      const entry = { ux, uy, uz };
+
+      if (s.biome !== 'lava') {
+        globalDirPools.aerial.push(entry);
+        if (isMarineBiome(s.biome) || s.biome === 'shore') {
+          globalDirPools.aerial_marine.push(entry);
+        }
+      }
+      if (isFreshwaterBiome(s.biome) && s.height <= field.waterLevel - 0.05) {
+        globalDirPools.aquatic.push(entry);
+        globalDirPools.aquatic_fresh.push(entry);
+      } else if (isMarineBiome(s.biome) && s.height <= field.waterLevel - 0.05) {
+        globalDirPools.aquatic.push(entry);
+        globalDirPools.aquatic_marine.push(entry);
+      }
+      if (s.biome === 'shore' || s.biome === 'water_shallow' || isMarineBiome(s.biome)) {
+        globalDirPools.amphibious.push(entry);
+        if (isMarineBiome(s.biome) || s.biome === 'shore') {
+          globalDirPools.amphibious_marine.push(entry);
+        }
+        if (isFreshwaterBiome(s.biome) || s.biome === 'shore') {
+          globalDirPools.amphibious_fresh.push(entry);
+        }
+      }
+      if (s.height >= 0.02 && !isFreshwaterBiome(s.biome) && !isMarineBiome(s.biome) && s.biome !== 'lava' && s.biome !== 'snow_peak') {
+        globalDirPools.terrestrial.push(entry);
+      }
+    }
   }
 
   rebuildHabitatPools();
+
+  function constrainDirImpl(
+    rawUx: number,
+    rawUy: number,
+    rawUz: number,
+    habitat: HabitatCategory,
+    speciesId?: string,
+  ): { ux: number; uy: number; uz: number; sample: TerrainSample } {
+    const inv = 1 / (Math.hypot(rawUx, rawUy, rawUz) || 1);
+    const ux = rawUx * inv, uy = rawUy * inv, uz = rawUz * inv;
+    const current = field.sampleAtDirection(ux, uy, uz);
+    if (isValidHabitat(current, habitat, speciesId)) {
+      return { ux, uy, uz, sample: current };
+    }
+
+    computeSphereTangentBasis(ux, uy, uz, _tEast, _tUp, _tSouth);
+    for (let ring = 1; ring <= 8; ring += 1) {
+      const angRad = (ring * 3.6) / sphereRadius;
+      const ca = Math.cos(angRad), sa = Math.sin(angRad);
+      for (let a = 0; a < 8; a += 1) {
+        const phi = (a / 8) * Math.PI * 2;
+        const cp = Math.cos(phi), sp = Math.sin(phi);
+        const tx = _tEast.x * cp + _tSouth.x * sp;
+        const ty = _tEast.y * cp + _tSouth.y * sp;
+        const tz = _tEast.z * cp + _tSouth.z * sp;
+        const cx = ux * ca + tx * sa;
+        const cy = uy * ca + ty * sa;
+        const cz = uz * ca + tz * sa;
+        const cs = field.sampleAtDirection(cx, cy, cz);
+        if (isValidHabitat(cs, habitat, speciesId)) {
+          return { ux: cx, uy: cy, uz: cz, sample: cs };
+        }
+      }
+    }
+
+    // Nearest point on the sphere in the matching global or home pool (`max dot`).
+    const gPool = selectGlobalDirPool(habitat, speciesId);
+    let bestUx = ux, bestUy = uy, bestUz = uz;
+    let bestDot = -2;
+    for (let i = 0; i < gPool.length; i += 1) {
+      const c = gPool[i]!;
+      const d = c.ux * ux + c.uy * uy + c.uz * uz;
+      if (d > bestDot) {
+        bestDot = d;
+        bestUx = c.ux;
+        bestUy = c.uy;
+        bestUz = c.uz;
+      }
+    }
+    if (bestDot > -1.5) {
+      return {
+        ux: bestUx,
+        uy: bestUy,
+        uz: bestUz,
+        sample: field.sampleAtDirection(bestUx, bestUy, bestUz),
+      };
+    }
+
+    const hPool = selectPool(habitat, speciesId);
+    if (hPool.length > 0) {
+      coordsToSphereDirection(hPool[0]!.x, hPool[0]!.z, sphereRadius, _dirScratch);
+      return {
+        ux: _dirScratch.x,
+        uy: _dirScratch.y,
+        uz: _dirScratch.z,
+        sample: field.sampleAtDirection(_dirScratch.x, _dirScratch.y, _dirScratch.z),
+      };
+    }
+    return { ux, uy, uz, sample: current };
+  }
 
   function constrainImpl(
     rawX: number,
@@ -694,12 +973,19 @@ export function createTerrainField(
     habitat: HabitatCategory,
     speciesId?: string,
   ): { x: number; z: number; sample: TerrainSample } {
+    const d = Math.hypot(rawX, rawZ);
+    if (d > WORLD.simPatchHalfExtent + 8) {
+      coordsToSphereDirection(rawX, rawZ, sphereRadius, _dirScratch);
+      const res = constrainDirImpl(_dirScratch.x, _dirScratch.y, _dirScratch.z, habitat, speciesId);
+      const coords = sphereDirectionToCoords(res.ux, res.uy, res.uz, sphereRadius);
+      return { x: coords.x, z: coords.z, sample: res.sample };
+    }
+
     const current = field.sample(rawX, rawZ);
     if (isValidHabitat(current, habitat, speciesId)) {
       return { x: rawX, z: rawZ, sample: current };
     }
 
-    // Search a local radial ring first so creaturesanywhere on the 360° globe stay near their spot.
     for (let ring = 1; ring <= 6; ring += 1) {
       const rad = ring * 3.2;
       for (let a = 0; a < 8; a += 1) {
@@ -742,6 +1028,33 @@ export function createTerrainField(
     const idx = Math.abs((index * 19 + speciesOffset * 11) % pool.length);
     const chosen = pool[idx]!;
     return { x: chosen.x, z: chosen.z, sample: field.sample(chosen.x, chosen.z) };
+  }
+
+  function findGlobalHabitatDirImpl(
+    habitat: HabitatCategory,
+    index: number,
+    speciesOffset: number,
+    speciesId?: string,
+  ): { ux: number; uy: number; uz: number; sample: TerrainSample } {
+    const pool = selectGlobalDirPool(habitat, speciesId);
+    if (pool.length === 0) {
+      const fallback = findHabitatImpl(habitat, index, speciesOffset, speciesId);
+      coordsToSphereDirection(fallback.x, fallback.z, sphereRadius, _dirScratch);
+      return {
+        ux: _dirScratch.x,
+        uy: _dirScratch.y,
+        uz: _dirScratch.z,
+        sample: fallback.sample,
+      };
+    }
+    const idx = Math.abs((index * 37 + speciesOffset * 17) % pool.length);
+    const chosen = pool[idx]!;
+    return {
+      ux: chosen.ux,
+      uy: chosen.uy,
+      uz: chosen.uz,
+      sample: field.sampleAtDirection(chosen.ux, chosen.uy, chosen.uz),
+    };
   }
 
   return field;

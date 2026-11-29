@@ -5,10 +5,10 @@ import type { BiomeType } from '../sim/types';
 import { Palette } from './palette';
 import {
   directionToSpherePoint,
+  fibonacciSphereDirection,
   noise3D,
-  orientOnSphere,
+  orientOnSphereDirection,
   ridgedFbm3D,
-  sphereDirectionToCoords,
 } from './sphereMath';
 
 export type MountainFormationsHandle = {
@@ -169,21 +169,21 @@ export function createMountainFormations(
   b0.dispose(); b1.dispose();
 
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.03 });
-  type Anchor = { ux: number; uy: number; uz: number; rx: number; rz: number; scale: number; yMul: number; yaw: number };
+  type Anchor = { ux: number; uy: number; uz: number; scale: number; yMul: number; yaw: number };
   const spireAnchors: Anchor[] = [], talusAnchors: Anchor[] = [];
-  const golden = Math.PI * (3 - Math.sqrt(5)), probes = 2200;
+  const probeVec = new THREE.Vector3();
+  const probes = 4600;
+  const phase = (seed % 97) * 0.13;
 
   for (let i = 0; i < probes; i += 1) {
-    const uy = 1 - (2 * (i + 0.5)) / probes;
-    const r = Math.sqrt(Math.max(0, 1 - uy * uy)), phi = i * golden + (seed % 97) * 0.13;
-    const ux = Math.cos(phi) * r, uz = Math.sin(phi) * r;
+    fibonacciSphereDirection(i, probes, phase, probeVec);
+    const ux = probeVec.x, uy = probeVec.y, uz = probeVec.z;
     const s = sampleDir(ux, uy, uz);
-    const { x: rx, z: rz } = sphereDirectionToCoords(ux, uy, uz, sphereRadius);
     const hHash = Math.abs(Math.sin(i * 12.9898 + seed * 0.017) * 43758.5453) % 1;
-    if ((s.biome === 'snow_peak' || (s.biome === 'mountain' && s.height > 6.2)) && spireAnchors.length < 150 && hHash < 0.68) {
-      spireAnchors.push({ ux, uy, uz, rx, rz, scale: 0.85 + hHash * 0.85, yMul: s.biome === 'snow_peak' ? 1.32 : 0.96, yaw: hHash * Math.PI * 2 });
-    } else if ((s.biome === 'mountain' || (s.height > 2.8 && s.slope > 0.38 && s.biome !== 'lava')) && talusAnchors.length < 180 && hHash < 0.55) {
-      talusAnchors.push({ ux, uy, uz, rx, rz, scale: 0.7 + hHash * 0.75, yMul: 0.82, yaw: hHash * Math.PI * 2 });
+    if ((s.biome === 'snow_peak' || (s.biome === 'mountain' && s.height > 6.0)) && spireAnchors.length < 340 && hHash < 0.72) {
+      spireAnchors.push({ ux, uy, uz, scale: 0.85 + hHash * 0.85, yMul: s.biome === 'snow_peak' ? 1.32 : 0.96, yaw: hHash * Math.PI * 2 });
+    } else if ((s.biome === 'mountain' || (s.height > 2.6 && s.slope > 0.36 && s.biome !== 'lava')) && talusAnchors.length < 420 && hHash < 0.58) {
+      talusAnchors.push({ ux, uy, uz, scale: 0.7 + hHash * 0.75, yMul: 0.82, yaw: hHash * Math.PI * 2 });
     }
   }
 
@@ -197,7 +197,7 @@ export function createMountainFormations(
     for (let i = 0; i < list.length; i += 1) {
       const a = list[i]!;
       directionToSpherePoint(a.ux, a.uy, a.uz, radius, heightAtDir(a.ux, a.uy, a.uz) - sink, pos);
-      orientOnSphere(a.rx, a.rz, radius, a.yaw, quat);
+      orientOnSphereDirection(a.ux, a.uy, a.uz, a.yaw, quat);
       mesh.setMatrixAt(i, mtx.compose(pos, quat, scl.set(a.scale, a.scale * a.yMul, a.scale)));
     }
     mesh.instanceMatrix.needsUpdate = true;
