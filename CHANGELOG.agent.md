@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Simplify HUD top status pill, live local clock, and +/- zoom controls (8 files) (PR #21)
+
+- **What:** Simplify HUD top status pill, live local clock, and +/- zoom controls (8 files)
+- **Why:** **Remove Play-mode quick-jump area bar**: Removes the horizontal biome quick-jump chip row (`Forest`, `Lake`, `Mountains`, `Volcano`) and transient `Autosaved` sub-pill below the top status bar in `HudChrome.tsx` while keeping underlying `s
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (8). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Add closed 360° looping sphere terrain, sculpted mountains, and great-circle pinch camera (22 files) (PR #20)
 
 - **What:** Add closed 360° looping sphere terrain, sculpted mountains, and great-circle pinch camera (22 files)
