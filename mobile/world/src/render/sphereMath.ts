@@ -13,6 +13,8 @@ export type ClosedIcosphereTopology = {
 };
 
 const PHI = (1 + Math.sqrt(5)) * 0.5;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+
 const ICO_VERTS: readonly [number, number, number][] = [
   [-1, PHI, 0], [1, PHI, 0], [-1, -PHI, 0], [1, -PHI, 0],
   [0, -1, PHI], [0, 1, PHI], [0, -1, -PHI], [0, 1, -PHI],
@@ -96,6 +98,20 @@ export function buildClosedIcosphereTopology(subdivisions = 56): ClosedIcosphere
   return { subdivisions: n, uniqueCount, faceCount, uniqueDirs, cornerToUnique, faceDirs };
 }
 
+/** Area-preserving Fibonacci unit-sphere sample (`index` in `[0, count)`). */
+export function fibonacciSphereDirection(
+  index: number,
+  count: number,
+  phaseRad = 0,
+  out = new THREE.Vector3(),
+): THREE.Vector3 {
+  const total = Math.max(1, count);
+  const uy = 1 - (2 * (index + 0.5)) / total;
+  const r = Math.sqrt(Math.max(0, 1 - uy * uy));
+  const phi = index * GOLDEN_ANGLE + phaseRad;
+  return out.set(Math.cos(phi) * r, uy, Math.sin(phi) * r).normalize();
+}
+
 /** Exponential map from geodesic tangent `(rx, rz)` onto unit sphere (`(0,1,0)` = home pole). */
 export function coordsToSphereDirection(
   rx: number,
@@ -117,13 +133,17 @@ export function sphereDirectionToCoords(
   uz: number,
   sphereRadius: number,
 ): { x: number; z: number } {
-  const alpha = Math.acos(Math.min(1, Math.max(-1, uy)));
-  const horiz = Math.hypot(ux, uz);
+  const inv = 1 / (Math.hypot(ux, uy, uz) || 1);
+  const nx = ux * inv;
+  const ny = Math.min(1, Math.max(-1, uy * inv));
+  const nz = uz * inv;
+  const alpha = Math.acos(ny);
+  const horiz = Math.hypot(nx, nz);
   if (horiz < 1e-8) {
     return alpha > Math.PI * 0.5 ? { x: Math.PI * sphereRadius, z: 0 } : { x: 0, z: 0 };
   }
   const s = (alpha * sphereRadius) / horiz;
-  return { x: ux * s, z: uz * s };
+  return { x: nx * s, z: nz * s };
 }
 
 /** Position in `localRoot` space where sphere center is `(0, -sphereRadius, 0)`. */
@@ -139,8 +159,91 @@ export function directionToSpherePoint(
   return out.set(ux * r, uy * r - sphereRadius, uz * r);
 }
 
+/**
+ * Singularity-free right-handed orthonormal tangent frame `(east, up, south)` at ANY unit
+ * sphere direction `(ux, uy, uz)` — including both poles and the exact `(0, -1, 0)` antipode!
+ */
+export function computeSphereTangentBasis(
+  ux: number,
+  uy: number,
+  uz: number,
+  outEast: THREE.Vector3,
+  outUp: THREE.Vector3,
+  outSouth: THREE.Vector3,
+): void {
+  const inv = 1 / (Math.hypot(ux, uy, uz) || 1);
+  const nx = ux * inv, ny = uy * inv, nz = uz * inv;
+  outUp.set(nx, ny, nz);
+
+  if (ny > -0.9995) {
+    const denom = 1 + ny;
+    outEast.set(1 - (nx * nx) / denom, -nx, -(nx * nz) / denom).normalize();
+    outSouth.crossVectors(outEast, outUp).normalize();
+  } else {
+    // Smooth right-handed basis right at the exact `(0, -1, 0)` antipode (`det([east, up, south]) = +1`).
+    outEast.set(-1, 0, nx).normalize();
+    outSouth.crossVectors(outEast, outUp).normalize();
+  }
+}
+
 const _east = new THREE.Vector3(), _south = new THREE.Vector3(), _up = new THREE.Vector3();
 const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _basisMat = new THREE.Matrix4();
+
+/** Singularity-free orientation directly from unit sphere direction `(ux, uy, uz)` + `heading`. */
+export function orientOnSphereDirection(
+  ux: number,
+  uy: number,
+  uz: number,
+  heading: number,
+  outQuat = new THREE.Quaternion(),
+  upOverride?: THREE.Vector3,
+): THREE.Quaternion {
+  computeSphereTangentBasis(ux, uy, uz, _east, _up, _south);
+  const sh = Math.sin(heading), ch = Math.cos(heading);
+  _fwd.set(
+    _east.x * sh + _south.x * ch,
+    _east.y * sh + _south.y * ch,
+    _east.z * sh + _south.z * ch,
+  );
+  if (upOverride) _up.copy(upOverride).normalize();
+  _fwd.addScaledVector(_up, -_fwd.dot(_up));
+  if (_fwd.lengthSq() < 1e-10) {
+    _fwd.copy(_south).addScaledVector(_up, -_south.dot(_up));
+  }
+  _fwd.normalize();
+  _right.crossVectors(_up, _fwd).normalize();
+  return outQuat.setFromRotationMatrix(_basisMat.makeBasis(_right, _up, _fwd));
+}
+
+/**
+ * Chart-free orientation from unit radial `(ux, uy, uz)` and 3D tangent forward `(fx, fy, fz)`.
+ * Zero yaw twist and zero speed/metric distortion across poles and `180°` antipode!
+ */
+export function orientOnSphereWithForward(
+  ux: number,
+  uy: number,
+  uz: number,
+  fx: number,
+  fy: number,
+  fz: number,
+  outQuat = new THREE.Quaternion(),
+  upOverride?: THREE.Vector3,
+): THREE.Quaternion {
+  const invU = 1 / (Math.hypot(ux, uy, uz) || 1);
+  if (upOverride) {
+    _up.copy(upOverride).normalize();
+  } else {
+    _up.set(ux * invU, uy * invU, uz * invU);
+  }
+  _fwd.set(fx, fy, fz).addScaledVector(_up, -(fx * _up.x + fy * _up.y + fz * _up.z));
+  if (_fwd.lengthSq() < 1e-10) {
+    computeSphereTangentBasis(ux, uy, uz, _east, _right, _south);
+    _fwd.copy(_south).addScaledVector(_up, -_south.dot(_up));
+  }
+  _fwd.normalize();
+  _right.crossVectors(_up, _fwd).normalize();
+  return outQuat.setFromRotationMatrix(_basisMat.makeBasis(_right, _up, _fwd));
+}
 
 /** Singularity-free Rodrigues parallel-transport orientation on the full 360° sphere. */
 export function orientOnSphere(
@@ -168,6 +271,52 @@ export function orientOnSphere(
   _fwd.addScaledVector(_up, -_fwd.dot(_up)).normalize();
   _right.crossVectors(_up, _fwd).normalize();
   return outQuat.setFromRotationMatrix(_basisMat.makeBasis(_right, _up, _fwd));
+}
+
+/** Advance unit `(dir, fwd)` along a great-circle geodesic by `arcDistance` render units. */
+export function stepAlongGreatCircle(
+  dir: THREE.Vector3,
+  fwd: THREE.Vector3,
+  arcDistance: number,
+  sphereRadius: number,
+): void {
+  if (!Number.isFinite(arcDistance) || Math.abs(arcDistance) < 1e-9) return;
+  dir.normalize();
+  fwd.addScaledVector(dir, -fwd.dot(dir));
+  if (fwd.lengthSq() < 1e-10) {
+    computeSphereTangentBasis(dir.x, dir.y, dir.z, _east, _up, _south);
+    fwd.copy(_south);
+  } else {
+    fwd.normalize();
+  }
+  const theta = arcDistance / sphereRadius;
+  const ct = Math.cos(theta), st = Math.sin(theta);
+  const dx = dir.x, dy = dir.y, dz = dir.z;
+  const fx = fwd.x, fy = fwd.y, fz = fwd.z;
+  dir.set(dx * ct + fx * st, dy * ct + fy * st, dz * ct + fz * st).normalize();
+  fwd.set(-dx * st + fx * ct, -dy * st + fy * ct, -dz * st + fz * ct);
+  fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+}
+
+/** Rotate tangent vector `fwd` around unit normal `dir` by `angleRad` (positive = clockwise/right turn). */
+export function rotateTangentAroundNormal(
+  dir: THREE.Vector3,
+  fwd: THREE.Vector3,
+  angleRad: number,
+): void {
+  if (!Number.isFinite(angleRad) || Math.abs(angleRad) < 1e-9) return;
+  dir.normalize();
+  fwd.addScaledVector(dir, -fwd.dot(dir)).normalize();
+  // Right-hand tangent perpendicular `right = dir × fwd` (points East when dir=up, fwd=south; check!)
+  // Wait: at dir=(0,1,0), fwd=(0,0,1)[south], heading increases toward +X[east] = up × fwd!
+  _right.crossVectors(dir, fwd).normalize();
+  const ca = Math.cos(angleRad), sa = Math.sin(angleRad);
+  const fx = fwd.x, fy = fwd.y, fz = fwd.z;
+  fwd.set(
+    fx * ca + _right.x * sa,
+    fy * ca + _right.y * sa,
+    fz * ca + _right.z * sa,
+  ).normalize();
 }
 
 function hash3(ix: number, iy: number, iz: number, seed: number): number {

@@ -163,7 +163,7 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     controls.zoomByScale(1000);
     expect(controls.getState().height).toBeCloseTo(WORLD.maxZoom, 5);
 
-    dom.emit('wheel', { deltaY: -120, ctrlKey: false });
+    dom.emit('wheel', { deltaY: -120, ctrlKey: true });
     expect(controls.getState().height).toBeLessThan(WORLD.maxZoom);
 
     controls.orbitBy(0, -10);
@@ -235,7 +235,7 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     expect(Math.hypot(controls.getState().panX, controls.getState().panZ)).toBeLessThan(8);
   });
 
-  it('smoothly damps wheel zoom (pixel, line, ctrl-pinch) and HUD +/- zoom while enforcing MIN_CAMERA_TERRAIN_CLEARANCE', () => {
+  it('scrolls 360° on unmodified 2-finger trackpad wheel and smoothly damps pinch/modifier wheel zoom with MIN_CAMERA_TERRAIN_CLEARANCE', () => {
     const peakElevation = 9.5;
     const dom = createFakeDom();
     const camera = new THREE.PerspectiveCamera(WORLD.fov, 390 / 844, 0.2, 750);
@@ -247,11 +247,23 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
 
     const initial = controls.getState();
 
-    // Pixel-mode wheel zoom in -> immediate partial step + damped convergence over update(dt)
-    const wheelPrevent = dom.emit('wheel', {
-      deltaY: -150,
+    // Unmodified two-finger trackpad scroll (`ctrlKey: false`) pans across the globe without zooming!
+    const scrollPrevent = dom.emit('wheel', {
+      deltaX: 80,
+      deltaY: -160,
       deltaMode: 0,
       ctrlKey: false,
+    });
+    expect(scrollPrevent).toHaveBeenCalled();
+    const afterScroll = controls.getState();
+    expect(afterScroll.targetHeight).toBeCloseTo(initial.targetHeight, 5);
+    expect(afterScroll.greatCircleArcRad).toBeGreaterThan(0.05);
+
+    // Ctrl-pinch wheel zoom in -> immediate partial step + damped convergence over update(dt)
+    const wheelPrevent = dom.emit('wheel', {
+      deltaY: -45,
+      deltaMode: 0,
+      ctrlKey: true,
     });
     expect(wheelPrevent).toHaveBeenCalled();
     const afterWheelEvent = controls.getState();
@@ -267,14 +279,16 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
       2,
     );
 
-    // Line-mode mouse wheel (deltaMode = 1) & ctrlKey trackpad pinch zoom out/in cleanly
+    // Line-mode alt+wheel (`deltaMode = 1`) & WebKit `gesturechange` pinch zoom out/in cleanly
     const beforeLine = controls.getState().targetHeight;
-    dom.emit('wheel', { deltaY: 3, deltaMode: 1, ctrlKey: false });
+    dom.emit('wheel', { deltaY: 3, deltaMode: 1, altKey: true });
     expect(controls.getState().targetHeight).toBeGreaterThan(beforeLine);
 
-    const beforeCtrl = controls.getState().targetHeight;
-    dom.emit('wheel', { deltaY: -40, deltaMode: 0, ctrlKey: true });
-    expect(controls.getState().targetHeight).toBeLessThan(beforeCtrl);
+    const beforeGesture = controls.getState().targetHeight;
+    dom.emit('gesturestart', { scale: 1 });
+    dom.emit('gesturechange', { scale: 1.25 });
+    dom.emit('gestureend', { scale: 1.25 });
+    expect(controls.getState().targetHeight).toBeLessThan(beforeGesture);
 
     // HUD +/- zoom commands without `immediate` also damp smoothly and enforce mountain clearance
     controls.handleCameraCommand('zoomIn');

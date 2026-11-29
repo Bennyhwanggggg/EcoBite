@@ -218,10 +218,11 @@ export function isCreatureOccludedByGlobe(
   const camRelCenter = _relCam.subVectors(cameraWorldPos, sphereCenterWorld);
   const tClosest = THREE.MathUtils.clamp(-camRelCenter.dot(dirFromCam), 0, segLen);
 
-  // Only treat interior segment hits prior to the target's local neighborhood as planet limb occlusion.
-  if (tClosest > 0.25 && tClosest < segLen - 0.65) {
+  // Only treat interior segment hits prior to the target's local neighborhood as planet limb occlusion
+  // (respecting underwater `pointLen < sphereRadius` so submerged whales/sharks/reef fish stay tappable!).
+  if (tClosest > 0.25 && tClosest < segLen - 0.85) {
     _closestPt.copy(camRelCenter).addScaledVector(dirFromCam, tClosest);
-    const occRadius = Math.max(1, sphereRadius - 0.9);
+    const occRadius = Math.max(1, Math.min(sphereRadius - 0.9, pointLen - 0.55));
     if (_closestPt.lengthSq() < occRadius * occRadius) {
       return true;
     }
@@ -751,7 +752,7 @@ export function createCreatureInspector(options: {
   let selectedEntityId: string | null = null;
   let lastViewModel: InspectorCardViewModel | null = null;
   let pulsePhase = 0;
-  let lastTouchStamp = -10_000;
+  let hasSeenTouchEvent = false;
   const tapTracker = new TapGestureTracker();
   const upScratch = new THREE.Vector3();
 
@@ -965,7 +966,12 @@ export function createCreatureInspector(options: {
   }
 
   const onTouchStart = (event: TouchEvent) => {
-    lastTouchStamp = performance.now();
+    const now = performance.now();
+    if (!hasSeenTouchEvent) {
+      hasSeenTouchEvent = true;
+      activePointers.clear();
+      tapTracker.reset();
+    }
     if (getMode() !== 'play') {
       tapTracker.reset();
       return;
@@ -973,12 +979,12 @@ export function createCreatureInspector(options: {
     const count = event.touches.length;
     if (count >= 1) {
       const t = event.touches[0]!;
-      tapTracker.start(t.identifier, t.clientX, t.clientY, lastTouchStamp, count, 0);
+      tapTracker.start(t.identifier, t.clientX, t.clientY, now, count, 0);
     }
   };
 
   const onTouchMove = (event: TouchEvent) => {
-    lastTouchStamp = performance.now();
+    hasSeenTouchEvent = true;
     const count = event.touches.length;
     for (let i = 0; i < count; i += 1) {
       const t = event.touches[i]!;
@@ -988,7 +994,7 @@ export function createCreatureInspector(options: {
 
   const onTouchEnd = (event: TouchEvent) => {
     const now = performance.now();
-    lastTouchStamp = now;
+    hasSeenTouchEvent = true;
     if (getMode() !== 'play') {
       tapTracker.reset();
       return;
@@ -1007,7 +1013,7 @@ export function createCreatureInspector(options: {
   };
 
   const onTouchCancel = () => {
-    lastTouchStamp = performance.now();
+    hasSeenTouchEvent = true;
     tapTracker.reset();
   };
 
@@ -1015,7 +1021,7 @@ export function createCreatureInspector(options: {
 
   const onPointerDown = (event: PointerEvent) => {
     const now = performance.now();
-    if (event.pointerType === 'touch' && now - lastTouchStamp < 500) return;
+    if (event.pointerType === 'touch' && hasSeenTouchEvent) return;
     if (getMode() !== 'play') {
       activePointers.clear();
       tapTracker.reset();
@@ -1033,16 +1039,16 @@ export function createCreatureInspector(options: {
   };
 
   const onPointerMove = (event: PointerEvent) => {
-    const now = performance.now();
-    if (event.pointerType === 'touch' && now - lastTouchStamp < 500) return;
+    if (event.pointerType === 'touch' && hasSeenTouchEvent) return;
     if (!activePointers.has(event.pointerId)) return;
     tapTracker.move(event.pointerId, event.clientX, event.clientY, activePointers.size);
   };
 
   const onPointerUp = (event: PointerEvent) => {
     const now = performance.now();
-    if (event.pointerType === 'touch' && now - lastTouchStamp < 500) return;
-    activePointers.delete(event.pointerId);
+    if (event.pointerType === 'touch' && hasSeenTouchEvent) return;
+    const wasActive = activePointers.delete(event.pointerId);
+    if (!wasActive) return;
     if (getMode() !== 'play') {
       tapTracker.reset();
       return;
@@ -1060,6 +1066,7 @@ export function createCreatureInspector(options: {
   };
 
   const onPointerCancel = (event: PointerEvent) => {
+    if (event.pointerType === 'touch' && hasSeenTouchEvent) return;
     activePointers.delete(event.pointerId);
     tapTracker.reset();
   };

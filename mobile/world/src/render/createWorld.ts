@@ -248,13 +248,14 @@ export function createWorld(
   const biome = createBiome(seed, terrain);
   localRoot.add(biome.group);
 
-  const flora = createFloraSystem({ seed, terrain });
+  const flora = createFloraSystem({ seed, terrain, enableGlobalBiosphere: true });
   localRoot.add(flora.group);
 
   const animals = createAnimalSystem({
     maxAgents: 512,
     seed,
     terrain,
+    enableGlobalBiosphere: true,
   });
   localRoot.add(animals.group);
 
@@ -311,6 +312,12 @@ export function createWorld(
     hemi.position.copy(anchorNormScratch).multiplyScalar(sphereRadius);
     sun.position.copy(currentSunBasePos).applyQuaternion(frameSyncQuat);
     rim.position.copy(rimBasePos).applyQuaternion(frameSyncQuat);
+    // Convert world-space anchor normal `(wx, wy, wz)` to `localRoot` unit direction `(wx, wz, -wy)`.
+    const localUx = anchorNormScratch.x;
+    const localUy = anchorNormScratch.z;
+    const localUz = -anchorNormScratch.y;
+    flora.setViewAnchorNormal(localUx, localUy, localUz);
+    animals.setViewAnchorNormal(localUx, localUy, localUz);
   };
 
   const refreshSkyDomeIfNeeded = () => {
@@ -479,8 +486,26 @@ export function createWorld(
     get animalCount() {
       return animals.getVisibleCount();
     },
+    get visibleCapAnimalCount() {
+      controls.getAnchorNormal(anchorNormScratch);
+      return animals.getVisibleCountInCap(
+        anchorNormScratch.x,
+        anchorNormScratch.z,
+        -anchorNormScratch.y,
+        0.78,
+      );
+    },
     get floraCount() {
       return flora.getVisibleStandCount();
+    },
+    get visibleCapFloraCount() {
+      controls.getAnchorNormal(anchorNormScratch);
+      return flora.getVisibleStandCountInCap(
+        anchorNormScratch.x,
+        anchorNormScratch.z,
+        -anchorNormScratch.y,
+        0.78,
+      );
     },
     get floraSpeciesCount() {
       return flora.getActiveSpeciesIds().length;
@@ -563,6 +588,7 @@ export function createWorld(
     updateAtmosphere(dt);
     biome.update(t, reduceMotion);
     flora.update(dt, t, reduceMotion);
+    animals.setPinnedEntityId(inspector.getSelectedEntityId());
     animals.update(dt, reduceMotion);
     inspector.update(dt, reduceMotion);
     renderer.render(scene, camera);

@@ -7,8 +7,20 @@ import {
   type FloraSeason,
   type FloraSpeciesId,
 } from '../flora';
-import { isFloraSpeciesId, MAX_FLORA_STANDS } from '../sim/flora';
-import type { FloraStand } from '../sim/types';
+import {
+  ASIAN_TREE_SPECIES,
+  AUSTRALIAN_PACK_SPECIES,
+  DESERT_PACK_SPECIES,
+  FERN_MOSS_SPECIES,
+  FLOWER_SPECIES,
+  GRASS_BAMBOO_SPECIES,
+  isFloraSpeciesId,
+  MAX_FLORA_STANDS,
+  SHRUB_SPECIES,
+  TEMPERATE_TREE_SPECIES,
+  TROPICAL_PACK_SPECIES,
+} from '../sim/flora';
+import type { BiomeType, FloraStand } from '../sim/types';
 import {
   computeFloraFoliageTint,
   computeSubpartIntensityTint,
@@ -16,7 +28,14 @@ import {
   type FloraPrototype,
 } from './floraPrototypes';
 import { RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
-import { orientOnSphere } from './sphereMath';
+import {
+  computeSphereTangentBasis,
+  coordsToSphereDirection,
+  directionToSpherePoint,
+  fibonacciSphereDirection,
+  orientOnSphereDirection,
+  sphereDirectionToCoords,
+} from './sphereMath';
 import { createTerrainField, type TerrainField } from './terrain';
 
 const FLOATING_AQUATIC_SPECIES = new Set<FloraSpeciesId>([
@@ -65,8 +84,12 @@ type TrackedStand = {
   speciesId: FloraSpeciesId;
   gridX: number;
   gridY: number;
+  ux: number;
+  uy: number;
+  uz: number;
   rx: number;
   rz: number;
+  isGlobal: boolean;
   yaw: number;
   jitterScale: number;
   swayPhase: number;
@@ -89,6 +112,20 @@ type TrackedStand = {
   foliageColorHex: number;
 };
 
+type GlobalSeedStand = {
+  id: string;
+  speciesId: FloraSpeciesId;
+  ux: number;
+  uy: number;
+  uz: number;
+  rx: number;
+  rz: number;
+  baseGrowth: number;
+  baseFlowering: number;
+  baseFruiting: number;
+  priority: number;
+};
+
 type SpeciesBucket = {
   proto: FloraPrototype;
   capacity: number;
@@ -106,8 +143,16 @@ export type FloraRenderSystem = {
     stands: readonly FloraStand[],
     options?: { season?: FloraSeason; immediate?: boolean },
   ) => void;
+  setViewAnchorNormal: (ux: number, uy: number, uz: number) => void;
   update: (dt: number, elapsedTime: number, reduceMotion: boolean) => void;
   getVisibleStandCount: (speciesId?: FloraSpeciesId) => number;
+  /** Count visible stands within a spherical cap (`dot(standDir, capDir) >= cosHalfAngle`) around `(ux, uy, uz)`. */
+  getVisibleStandCountInCap: (
+    ux: number,
+    uy: number,
+    uz: number,
+    cosHalfAngle?: number,
+  ) => number;
   getActiveSpeciesIds: () => FloraSpeciesId[];
   getStandPlacement: (id: string) => StandPlacementSnapshot | undefined;
   dispose: () => void;
@@ -122,13 +167,85 @@ function hashStandId(id: string, seed: number): number {
   return h >>> 0;
 }
 
+function chooseGlobalFloraSpecies(
+  biome: BiomeType,
+  ux: number,
+  uy: number,
+  uz: number,
+  rollA: number,
+  rollB: number,
+): FloraSpeciesId | null {
+  const pick = <T extends FloraSpeciesId>(arr: readonly T[]): T =>
+    arr[Math.floor(rollB * arr.length) % arr.length]!;
+
+  switch (biome) {
+    case 'coral_reef':
+      return rollA < 0.56 ? 'staghorn_coral' : 'brain_coral';
+    case 'kelp_forest':
+      return rollA < 0.72 ? 'giant_kelp' : 'eelgrass';
+    case 'coastal_shelf':
+      return rollA < 0.45 ? 'eelgrass' : rollA < 0.7 ? 'giant_kelp' : null;
+    case 'water_shallow':
+      if (rollA < 0.34) return 'white_water_lily';
+      if (rollA < 0.56) return 'sacred_lotus';
+      if (rollA < 0.78) return 'common_duckweed';
+      return 'rigid_hornwort';
+    case 'water_deep':
+      return rollA < 0.55 ? 'rigid_hornwort' : null;
+    case 'shore':
+      if (rollA < 0.55) {
+        return pick(['common_reed', 'broadleaf_cattail', 'japanese_iris', 'lesser_pond_sedge']);
+      }
+      return null;
+    case 'forest': {
+      if (rollA < 0.62) {
+        if (Math.abs(uz) < 0.32 && ux < 0.25) {
+          return pick([...TROPICAL_PACK_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+        }
+        if (ux > 0.28) {
+          return pick([...ASIAN_TREE_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+        }
+        if (uy < -0.25 && uz > 0.1) {
+          return pick([...AUSTRALIAN_PACK_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+        }
+        return pick(TEMPERATE_TREE_SPECIES);
+      }
+      if (rollA < 0.82) return pick([...SHRUB_SPECIES, ...FERN_MOSS_SPECIES]);
+      return pick([...FLOWER_SPECIES, ...GRASS_BAMBOO_SPECIES]);
+    }
+    case 'flower_meadow':
+      if (rollA < 0.62) return pick(FLOWER_SPECIES);
+      if (rollA < 0.86) return pick(SHRUB_SPECIES);
+      return pick(TEMPERATE_TREE_SPECIES);
+    case 'grass':
+      if (rollA < 0.42) return pick(GRASS_BAMBOO_SPECIES);
+      if (rollA < 0.72) return pick(FLOWER_SPECIES);
+      if (rollA < 0.9) return pick(SHRUB_SPECIES);
+      return pick(uy < -0.2 ? AUSTRALIAN_PACK_SPECIES : TEMPERATE_TREE_SPECIES);
+    case 'mountain':
+      if (rollA < 0.55) return pick(['scots_pine', 'japanese_black_pine', 'rowan', 'silver_birch']);
+      if (rollA < 0.85) return pick(['heather', 'bilberry', 'male_fern']);
+      return null;
+    case 'dirt':
+      if (rollA < 0.45) return pick(DESERT_PACK_SPECIES);
+      return null;
+    case 'open_ocean':
+    case 'snow_peak':
+    case 'lava':
+      return null;
+  }
+}
+
 export function createFloraSystem(options?: {
   seed?: number;
   terrain?: TerrainField;
   maxStands?: number;
+  enableGlobalBiosphere?: boolean;
 }): FloraRenderSystem {
   const seed = options?.seed ?? 20261128;
-  const maxStands = options?.maxStands ?? MAX_FLORA_STANDS;
+  const enableGlobalBiosphere = Boolean(options?.enableGlobalBiosphere);
+  const maxStands =
+    options?.maxStands ?? (enableGlobalBiosphere ? 4200 : MAX_FLORA_STANDS);
   const terrain =
     options?.terrain ??
     createTerrainField(seed, undefined, WORLD.sphereRadius, WORLD.worldRadius);
@@ -178,8 +295,10 @@ export function createFloraSystem(options?: {
   let needsMatrixUpload = false;
   let hasSyncedOnce = false;
   let lastElapsedTime = 0;
+  const viewAnchorDir = new THREE.Vector3(0, 1, 0);
 
   const scratchPos = new THREE.Vector3();
+  const scratchDir = new THREE.Vector3();
   const tiltQuat = new THREE.Quaternion();
   const baseQuat = new THREE.Quaternion();
   const subQuat = new THREE.Quaternion();
@@ -188,6 +307,133 @@ export function createFloraSystem(options?: {
   const scratchMat = new THREE.Matrix4();
   const scratchColor = new THREE.Color();
   const whiteColor = new THREE.Color(0xffffff);
+
+  // 64-Cell Spherical Biosphere Atlas: each cell covers ~13,680 sq ru (matching the 115x115 home patch)
+  // and streams ~380 botanical stands into the active camera hemisphere with home-equivalent lush density!
+  const GLOBAL_CELL_COUNT = 64;
+  const CELL_ACTIVATE_COS = 0.78;
+  const CELL_RADIUS_RAD = 0.38;
+  const cellCenters: THREE.Vector3[] = [];
+  const cellStandCache = new Map<number, GlobalSeedStand[]>();
+  const activeCellIds = new Set<number>();
+  const cellEast = new THREE.Vector3();
+  const cellUp = new THREE.Vector3();
+  const cellSouth = new THREE.Vector3();
+  let lastFloraStreamAnchor = new THREE.Vector3(0, 1, 0);
+  let cachedEcoVigor = {
+    validHomeCount: 0,
+    meanHealth: 0.9,
+    meanGrowth: 0.82,
+    meanBleaching: 0,
+    activeFraction: 1,
+  };
+
+  if (enableGlobalBiosphere) {
+    const phase = (seed % 113) * 0.19;
+    for (let c = 0; c < GLOBAL_CELL_COUNT; c += 1) {
+      cellCenters.push(fibonacciSphereDirection(c, GLOBAL_CELL_COUNT, phase, new THREE.Vector3()));
+    }
+  }
+
+  function isInsideHomeSimSquare(ux: number, uy: number, uz: number): boolean {
+    if (uy <= 0.85) return false;
+    const coords = sphereDirectionToCoords(ux, uy, uz, terrain.sphereRadius);
+    return Math.max(Math.abs(coords.x), Math.abs(coords.z)) < WORLD.simPatchHalfExtent - 1.5;
+  }
+
+  function getOrBuildCellStands(cellIdx: number): GlobalSeedStand[] {
+    const hit = cellStandCache.get(cellIdx);
+    if (hit) return hit;
+
+    const center = cellCenters[cellIdx]!;
+    computeSphereTangentBasis(center.x, center.y, center.z, cellEast, cellUp, cellSouth);
+    const standsOut: GlobalSeedStand[] = [];
+    const probes = 1100;
+
+    for (let p = 0; p < probes && standsOut.length < 400; p += 1) {
+      const h = hashStandId(`cell-flora:${cellIdx}:${p}`, seed);
+      const u1 = ((h & 0xffff) + 0.5) / 65536;
+      const u2 = (((h >>> 16) & 0xffff) + 0.5) / 65536;
+      const rRad = Math.sqrt(u1) * CELL_RADIUS_RAD;
+      const ang = u2 * Math.PI * 2;
+      const cr = Math.cos(rRad), sr = Math.sin(rRad);
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const tx = cellEast.x * ca + cellSouth.x * sa;
+      const ty = cellEast.y * ca + cellSouth.y * sa;
+      const tz = cellEast.z * ca + cellSouth.z * sa;
+      const ux = center.x * cr + tx * sr;
+      const uy = center.y * cr + ty * sr;
+      const uz = center.z * cr + tz * sr;
+
+      if (isInsideHomeSimSquare(ux, uy, uz)) continue;
+
+      // Voronoi ownership check: keep point only if `cellIdx` is its closest spherical cell -> 0 overlap!
+      let closestCell = cellIdx;
+      let bestDot = ux * center.x + uy * center.y + uz * center.z;
+      for (let other = 0; other < cellCenters.length; other += 1) {
+        if (other === cellIdx) continue;
+        const oc = cellCenters[other]!;
+        const d = ux * oc.x + uy * oc.y + uz * oc.z;
+        if (d > bestDot + 1e-6) {
+          closestCell = other;
+          break;
+        }
+      }
+      if (closestCell !== cellIdx) continue;
+
+      const sample = terrain.sampleAtDirection(ux, uy, uz);
+      if (sample.biome === 'lava' || sample.biome === 'snow_peak' || sample.biome === 'open_ocean') {
+        continue;
+      }
+      if (sample.slope > 0.66) continue;
+
+      const h2 = hashStandId(`sp:${cellIdx}:${p}`, seed + 71);
+      const rollA = (h2 & 0xffff) / 65535;
+      const rollB = ((h2 >>> 16) & 0xffff) / 65535;
+      const densityGate =
+        sample.biome === 'forest'
+          ? 0.90
+          : sample.biome === 'flower_meadow' || sample.biome === 'coral_reef' || sample.biome === 'kelp_forest'
+            ? 0.84
+            : sample.biome === 'grass' || sample.biome === 'water_shallow'
+              ? 0.66
+              : 0.44;
+      if ((((p * 2654435761) ^ cellIdx) >>> 0) / 4294967296 > densityGate) continue;
+
+      const speciesId = chooseGlobalFloraSpecies(sample.biome, ux, uy, uz, rollA, rollB);
+      if (!speciesId) continue;
+
+      if (sample.biome === 'shore' && EMERGENT_WETLAND_SPECIES.has(speciesId)) {
+        const probeNear = terrain.sampleAtDirection(ux + 0.008, uy, uz - 0.008);
+        if (
+          probeNear.biome === 'coastal_shelf' ||
+          probeNear.biome === 'coral_reef' ||
+          probeNear.biome === 'kelp_forest' ||
+          probeNear.biome === 'open_ocean'
+        ) {
+          continue;
+        }
+      }
+
+      const coords = sphereDirectionToCoords(ux, uy, uz, terrain.sphereRadius);
+      standsOut.push({
+        id: `globe-flora:${cellIdx}:${p}`,
+        speciesId,
+        ux,
+        uy,
+        uz,
+        rx: coords.x,
+        rz: coords.z,
+        baseGrowth: 0.62 + rollA * 0.36,
+        baseFlowering: rollB > 0.35 ? 0.42 + rollA * 0.5 : 0,
+        baseFruiting: rollA > 0.55 ? 0.35 + rollB * 0.45 : 0,
+        priority: ((h2 ^ (h2 >>> 9)) & 0xffff) / 65535,
+      });
+    }
+
+    cellStandCache.set(cellIdx, standsOut);
+    return standsOut;
+  }
 
   function ensureBucket(speciesId: FloraSpeciesId, minCapacity: number): SpeciesBucket {
     const existing = buckets.get(speciesId);
@@ -254,79 +500,93 @@ export function createFloraSystem(options?: {
     return next;
   }
 
-  function resolveStandCoordsAndElevation(
+  function resolveStandElevation(
     stand: TrackedStand,
     growthScale: number,
     elapsedTime: number,
     reduceMotion: boolean,
-  ): { rx: number; rz: number; elevation: number; valid: boolean } {
-    const simGrid = terrain.getSimGrid();
-    if (
-      stand.gridX >= 0 &&
-      stand.gridX < simGrid.width &&
-      stand.gridY >= 0 &&
-      stand.gridY < simGrid.height
-    ) {
-      const tile = simGrid.tiles[stand.gridY * simGrid.width + stand.gridX];
-      if (tile && tile.biome === 'lava') {
-        return { rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
-      }
-      if (tile && tile.biome === 'snow_peak' && !stand.senescing) {
-        return { rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
+  ): { ux: number; uy: number; uz: number; rx: number; rz: number; elevation: number; valid: boolean } {
+    if (!stand.isGlobal) {
+      const simGrid = terrain.getSimGrid();
+      if (
+        stand.gridX >= 0 &&
+        stand.gridX < simGrid.width &&
+        stand.gridY >= 0 &&
+        stand.gridY < simGrid.height
+      ) {
+        const tile = simGrid.tiles[stand.gridY * simGrid.width + stand.gridX];
+        if (tile && tile.biome === 'lava') {
+          return { ux: stand.ux, uy: stand.uy, uz: stand.uz, rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
+        }
+        if (tile && tile.biome === 'snow_peak' && !stand.senescing) {
+          return { ux: stand.ux, uy: stand.uy, uz: stand.uz, rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
+        }
       }
     }
 
-    let rx = stand.rx;
-    let rz = stand.rz;
-    let sample = terrain.sample(rx, rz);
+    let ux = stand.ux, uy = stand.uy, uz = stand.uz;
+    let rx = stand.rx, rz = stand.rz;
+    let sample = terrain.sampleAtDirection(ux, uy, uz);
 
     if (
       sample.biome === 'lava' ||
       sample.lavaIntensity >= 0.32 ||
       (sample.biome === 'snow_peak' && !stand.senescing)
     ) {
-      return { rx, rz, elevation: 0, valid: false };
+      return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
     }
 
     const spec = FLORA_CATALOG[stand.speciesId];
     const scaledHeight = spec.worldRenderScale * growthScale;
 
     if (FLOATING_AQUATIC_SPECIES.has(stand.speciesId)) {
-      if (sample.height > terrain.waterLevel - 0.01) {
+      if (!stand.isGlobal && sample.height > terrain.waterLevel - 0.01) {
+        const simGrid = terrain.getSimGrid();
         const tile = simGrid.tiles[stand.gridY * simGrid.width + stand.gridX];
         if (tile) {
           rx = tile.x * RENDER_HORIZONTAL_SCALE;
           rz = tile.z * RENDER_HORIZONTAL_SCALE;
-          sample = terrain.sample(rx, rz);
+          coordsToSphereDirection(rx, rz, terrain.sphereRadius, scratchDir);
+          ux = scratchDir.x; uy = scratchDir.y; uz = scratchDir.z;
+          sample = terrain.sampleAtDirection(ux, uy, uz);
         }
       }
       const wave = reduceMotion
         ? 0
-        : Math.sin(rx * 0.42 + elapsedTime * 1.85) *
-          Math.cos(rz * 0.38 - elapsedTime * 1.45) *
+        : Math.sin(ux * 88 + elapsedTime * 1.85) *
+          Math.cos(uz * 82 - elapsedTime * 1.45) *
           0.018;
       return {
+        ux,
+        uy,
+        uz,
         rx,
         rz,
         elevation: terrain.waterLevel + 0.026 + wave,
-        valid: sample.biome !== 'lava',
+        valid: sample.biome !== 'lava' && (!stand.isGlobal || sample.height <= terrain.waterLevel + 0.05),
       };
     }
 
     if (SUBMERGED_AQUATIC_SPECIES.has(stand.speciesId)) {
-      if (sample.height > terrain.waterLevel - 0.06) {
+      if (!stand.isGlobal && sample.height > terrain.waterLevel - 0.06) {
+        const simGrid = terrain.getSimGrid();
         const tile = simGrid.tiles[stand.gridY * simGrid.width + stand.gridX];
         if (tile) {
           rx = tile.x * RENDER_HORIZONTAL_SCALE;
           rz = tile.z * RENDER_HORIZONTAL_SCALE;
-          sample = terrain.sample(rx, rz);
+          coordsToSphereDirection(rx, rz, terrain.sphereRadius, scratchDir);
+          ux = scratchDir.x; uy = scratchDir.y; uz = scratchDir.z;
+          sample = terrain.sampleAtDirection(ux, uy, uz);
         }
+      }
+      if (stand.isGlobal && sample.height > terrain.waterLevel - 0.08) {
+        return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
       }
       const maxBase = terrain.waterLevel - scaledHeight - 0.06;
       const bedBase = sample.height + 0.04;
       const depthFloor = stand.speciesId === 'giant_kelp' ? 2.6 : 1.35;
       const elevation = Math.min(maxBase, Math.max(bedBase, terrain.waterLevel - depthFloor));
-      return { rx, rz, elevation, valid: elevation < terrain.waterLevel - 0.08 };
+      return { ux, uy, uz, rx, rz, elevation, valid: elevation < terrain.waterLevel - 0.08 };
     }
 
     if (EMERGENT_WETLAND_SPECIES.has(stand.speciesId)) {
@@ -334,11 +594,14 @@ export function createFloraSystem(options?: {
         sample.height >= terrain.waterLevel
           ? sample.height - 0.02
           : Math.max(sample.height, terrain.waterLevel - scaledHeight * 0.35);
-      return { rx, rz, elevation, valid: true };
+      return { ux, uy, uz, rx, rz, elevation, valid: true };
     }
 
+    if (stand.isGlobal && sample.height < terrain.waterLevel + 0.02) {
+      return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
+    }
     const elevation = Math.max(terrain.waterLevel - 0.01, sample.height - 0.03);
-    return { rx, rz, elevation, valid: true };
+    return { ux, uy, uz, rx, rz, elevation, valid: true };
   }
 
   function uploadInstances(elapsedTime: number, reduceMotion: boolean): void {
@@ -349,17 +612,19 @@ export function createFloraSystem(options?: {
         (0.22 + 0.78 * stand.displayGrowth) *
         stand.jitterScale *
         stand.spawnBlend;
-      const resolved = resolveStandCoordsAndElevation(
+      const resolved = resolveStandElevation(
         stand,
         growthScale,
         elapsedTime,
         reduceMotion,
       );
       if (!resolved.valid) {
-        // Burn/clear encroached lava stands immediately without visual orphans.
         activeStands.delete(id);
         continue;
       }
+      stand.ux = resolved.ux;
+      stand.uy = resolved.uy;
+      stand.uz = resolved.uz;
       stand.rx = resolved.rx;
       stand.rz = resolved.rz;
       stand.elevation = resolved.elevation;
@@ -369,7 +634,6 @@ export function createFloraSystem(options?: {
       else grouped.set(stand.speciesId, [stand]);
     }
 
-    // Hide any previously allocated species bucket that now has 0 stands.
     for (const [speciesId, bucket] of buckets.entries()) {
       if (!grouped.has(speciesId)) {
         for (const m of [
@@ -385,6 +649,8 @@ export function createFloraSystem(options?: {
         }
       }
     }
+
+    const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
 
     for (const [speciesId, list] of grouped.entries()) {
       const bucket = ensureBucket(speciesId, list.length);
@@ -415,10 +681,18 @@ export function createFloraSystem(options?: {
           1 - stand.displayHealth + (stand.senescing ? (1 - stand.spawnBlend) * 0.45 : 0),
         );
 
-        terrain.spherePoint(stand.rx, stand.rz, stand.elevation, scratchPos);
-        orientOnSphere(stand.rx, stand.rz, terrain.sphereRadius, stand.yaw, baseQuat);
+        directionToSpherePoint(
+          stand.ux,
+          stand.uy,
+          stand.uz,
+          terrain.sphereRadius,
+          stand.elevation,
+          scratchPos,
+        );
+        orientOnSphereDirection(stand.ux, stand.uy, stand.uz, stand.yaw, baseQuat);
 
-        if (!reduceMotion && !isFloating && !isCoralSpecies(speciesId)) {
+        const inFrontCap = stand.ux * vx + stand.uy * vy + stand.uz * vz >= 0.65;
+        if (!reduceMotion && inFrontCap && !isFloating && !isCoralSpecies(speciesId)) {
           const swayAmp = SUBMERGED_AQUATIC_SPECIES.has(speciesId) ? 0.042 : 0.016;
           const sway = Math.sin(elapsedTime * 1.4 + stand.swayPhase) * swayAmp;
           tiltQuat.setFromAxisAngle(
@@ -536,6 +810,87 @@ export function createFloraSystem(options?: {
     needsMatrixUpload = false;
   }
 
+  function upsertStand(
+    id: string,
+    speciesId: FloraSpeciesId,
+    gridX: number,
+    gridY: number,
+    ux: number,
+    uy: number,
+    uz: number,
+    rx: number,
+    rz: number,
+    isGlobal: boolean,
+    clampedGrowth: number,
+    clampedHealth: number,
+    clampedFlowering: number,
+    clampedFruiting: number,
+    clampedBleaching: number,
+    immediate: boolean,
+  ): void {
+    let tracked = activeStands.get(id);
+    if (!tracked || tracked.speciesId !== speciesId) {
+      const h = hashStandId(id, seed);
+      const normA = (h & 0xffff) / 65535;
+      const normB = ((h >>> 16) & 0xffff) / 65535;
+      tracked = {
+        id,
+        speciesId,
+        gridX,
+        gridY,
+        ux,
+        uy,
+        uz,
+        rx,
+        rz,
+        isGlobal,
+        yaw: normA * Math.PI * 2,
+        jitterScale: 0.92 + normB * 0.16,
+        swayPhase: normA * Math.PI * 4,
+        spawnBlend: immediate ? 1 : 0.05,
+        senescing: false,
+        targetGrowth: clampedGrowth,
+        displayGrowth: immediate ? clampedGrowth : Math.min(clampedGrowth, 0.06),
+        targetHealth: clampedHealth,
+        displayHealth: clampedHealth,
+        targetFlowering: clampedFlowering,
+        displayFlowering: immediate ? clampedFlowering : 0,
+        targetFruiting: clampedFruiting,
+        displayFruiting: immediate ? clampedFruiting : 0,
+        targetBleaching: clampedBleaching,
+        displayBleaching: clampedBleaching,
+        elevation: 0,
+        foliageVisible: true,
+        blossomVisible: false,
+        fruitVisible: false,
+        foliageColorHex: FLORA_CATALOG[speciesId].palette.foliagePrimary,
+      };
+      activeStands.set(id, tracked);
+    } else {
+      tracked.gridX = gridX;
+      tracked.gridY = gridY;
+      tracked.ux = ux;
+      tracked.uy = uy;
+      tracked.uz = uz;
+      tracked.rx = rx;
+      tracked.rz = rz;
+      tracked.senescing = false;
+      tracked.targetGrowth = clampedGrowth;
+      tracked.targetHealth = clampedHealth;
+      tracked.targetFlowering = clampedFlowering;
+      tracked.targetFruiting = clampedFruiting;
+      tracked.targetBleaching = clampedBleaching;
+      if (immediate) {
+        tracked.spawnBlend = 1;
+        tracked.displayGrowth = tracked.targetGrowth;
+        tracked.displayHealth = tracked.targetHealth;
+        tracked.displayFlowering = tracked.targetFlowering;
+        tracked.displayFruiting = tracked.targetFruiting;
+        tracked.displayBleaching = tracked.targetBleaching;
+      }
+    }
+  }
+
   const syncStands: FloraRenderSystem['syncStands'] = (stands, syncOpts) => {
     if (syncOpts?.season) {
       currentSeason = syncOpts.season;
@@ -544,9 +899,15 @@ export function createFloraSystem(options?: {
     hasSyncedOnce = true;
 
     const seenIds = new Set<string>();
-    const limit = Math.min(stands.length, maxStands);
+    const homeLimit = Math.min(stands.length, maxStands);
 
-    for (let i = 0; i < limit; i += 1) {
+    let healthSum = 0;
+    let growthSum = 0;
+    let coralBleachSum = 0;
+    let coralCount = 0;
+    let validHomeCount = 0;
+
+    for (let i = 0; i < homeLimit; i += 1) {
       const s = stands[i]!;
       if (!isFloraSpeciesId(s.speciesId)) continue;
       if (!Number.isFinite(s.health) || s.health <= 0.01) continue;
@@ -554,66 +915,122 @@ export function createFloraSystem(options?: {
       seenIds.add(s.id);
       const rx = s.x * RENDER_HORIZONTAL_SCALE;
       const rz = s.z * RENDER_HORIZONTAL_SCALE;
+      coordsToSphereDirection(rx, rz, terrain.sphereRadius, scratchDir);
+
       const clampedGrowth = THREE.MathUtils.clamp(s.growth, 0, 1);
       const clampedHealth = THREE.MathUtils.clamp(s.health, 0, 1);
       const clampedFlowering = THREE.MathUtils.clamp(s.flowering, 0, 1);
       const clampedFruiting = THREE.MathUtils.clamp(s.fruiting, 0, 1);
       const clampedBleaching = THREE.MathUtils.clamp(s.bleaching ?? 0, 0, 1);
 
-      let tracked = activeStands.get(s.id);
-      if (!tracked || tracked.speciesId !== s.speciesId) {
-        const h = hashStandId(s.id, seed);
-        const normA = (h & 0xffff) / 65535;
-        const normB = ((h >>> 16) & 0xffff) / 65535;
-        tracked = {
-          id: s.id,
-          speciesId: s.speciesId,
-          gridX: s.gridX,
-          gridY: s.gridY,
-          rx,
-          rz,
-          yaw: normA * Math.PI * 2,
-          jitterScale: 0.92 + normB * 0.16,
-          swayPhase: normA * Math.PI * 4,
-          spawnBlend: immediate ? 1 : 0.05,
-          senescing: false,
-          targetGrowth: clampedGrowth,
-          displayGrowth: immediate ? clampedGrowth : Math.min(clampedGrowth, 0.06),
-          targetHealth: clampedHealth,
-          displayHealth: clampedHealth,
-          targetFlowering: clampedFlowering,
-          displayFlowering: immediate ? clampedFlowering : 0,
-          targetFruiting: clampedFruiting,
-          displayFruiting: immediate ? clampedFruiting : 0,
-          targetBleaching: clampedBleaching,
-          displayBleaching: clampedBleaching,
-          elevation: 0,
-          foliageVisible: true,
-          blossomVisible: false,
-          fruitVisible: false,
-          foliageColorHex: FLORA_CATALOG[s.speciesId].palette.foliagePrimary,
-        };
-        activeStands.set(s.id, tracked);
-      } else {
-        tracked.gridX = s.gridX;
-        tracked.gridY = s.gridY;
-        tracked.rx = rx;
-        tracked.rz = rz;
-        tracked.senescing = false;
-        tracked.targetGrowth = clampedGrowth;
-        tracked.targetHealth = clampedHealth;
-        tracked.targetFlowering = clampedFlowering;
-        tracked.targetFruiting = clampedFruiting;
-        tracked.targetBleaching = clampedBleaching;
-        if (immediate) {
-          tracked.spawnBlend = 1;
-          tracked.displayGrowth = tracked.targetGrowth;
-          tracked.displayHealth = tracked.targetHealth;
-          tracked.displayFlowering = tracked.targetFlowering;
-          tracked.displayFruiting = tracked.targetFruiting;
-          tracked.displayBleaching = tracked.targetBleaching;
+      healthSum += clampedHealth;
+      growthSum += clampedGrowth;
+      validHomeCount += 1;
+      if (isCoralSpecies(s.speciesId)) {
+        coralBleachSum += clampedBleaching;
+        coralCount += 1;
+      }
+
+      upsertStand(
+        s.id,
+        s.speciesId,
+        s.gridX,
+        s.gridY,
+        scratchDir.x,
+        scratchDir.y,
+        scratchDir.z,
+        rx,
+        rz,
+        false,
+        clampedGrowth,
+        clampedHealth,
+        clampedFlowering,
+        clampedFruiting,
+        clampedBleaching,
+        immediate,
+      );
+    }
+
+    function syncGlobalCellsForCurrentAnchor(immediateFlag: boolean, seenSet?: Set<string>): void {
+      if (!enableGlobalBiosphere || cachedEcoVigor.validHomeCount <= 0) return;
+
+      lastFloraStreamAnchor.copy(viewAnchorDir);
+      const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
+      const desiredCells = new Set<number>();
+      for (let c = 0; c < cellCenters.length; c += 1) {
+        const cc = cellCenters[c]!;
+        const dot = cc.x * vx + cc.y * vy + cc.z * vz;
+        const keepCos = activeCellIds.has(c) ? 0.72 : CELL_ACTIVATE_COS;
+        if (dot >= keepCos) {
+          desiredCells.add(c);
         }
       }
+
+      // Drop global stands belonging to cells now well behind the planet horizon
+      for (const prevCell of [...activeCellIds]) {
+        if (!desiredCells.has(prevCell)) {
+          activeCellIds.delete(prevCell);
+          const cellList = cellStandCache.get(prevCell);
+          if (cellList) {
+            for (const g of cellList) {
+              activeStands.delete(g.id);
+            }
+          }
+        }
+      }
+
+      const { meanHealth, meanGrowth, meanBleaching, activeFraction } = cachedEcoVigor;
+      const seasonFlowerBoost =
+        currentSeason === 'spring' ? 1.15 : currentSeason === 'summer' ? 1.0 : currentSeason === 'autumn' ? 0.35 : 0.05;
+      const seasonFruitBoost =
+        currentSeason === 'autumn' ? 1.25 : currentSeason === 'summer' ? 0.85 : 0.15;
+
+      for (const c of desiredCells) {
+        const isNewlyActivated = !activeCellIds.has(c);
+        activeCellIds.add(c);
+        const cellList = getOrBuildCellStands(c);
+        for (let i = 0; i < cellList.length && activeStands.size < maxStands; i += 1) {
+          const g = cellList[i]!;
+          if (g.priority > activeFraction) {
+            if (!seenSet) activeStands.delete(g.id);
+            continue;
+          }
+          if (seenSet) seenSet.add(g.id);
+          const bleach = isCoralSpecies(g.speciesId) ? meanBleaching : 0;
+          upsertStand(
+            g.id,
+            g.speciesId,
+            -1,
+            -1,
+            g.ux,
+            g.uy,
+            g.uz,
+            g.rx,
+            g.rz,
+            true,
+            THREE.MathUtils.clamp(g.baseGrowth * (0.55 + meanGrowth * 0.65), 0.18, 1),
+            THREE.MathUtils.clamp(meanHealth * (0.9 + g.priority * 0.12), 0.15, 1),
+            THREE.MathUtils.clamp(g.baseFlowering * seasonFlowerBoost * meanHealth, 0, 1),
+            THREE.MathUtils.clamp(g.baseFruiting * seasonFruitBoost * meanHealth, 0, 1),
+            bleach,
+            immediateFlag || isNewlyActivated,
+          );
+        }
+      }
+    }
+
+    // Populate active spherical cells around `viewAnchorDir` proportionally to live ecosystem vigor!
+    cachedEcoVigor = {
+      validHomeCount,
+      meanHealth: validHomeCount > 0 ? THREE.MathUtils.clamp(healthSum / validHomeCount, 0.2, 1) : 0,
+      meanGrowth: validHomeCount > 0 ? THREE.MathUtils.clamp(growthSum / validHomeCount, 0.25, 1) : 0,
+      meanBleaching: coralCount > 0 ? coralBleachSum / coralCount : 0,
+      activeFraction: validHomeCount > 0 ? THREE.MathUtils.clamp(validHomeCount / 460, 0.18, 1) : 0,
+    };
+    if (enableGlobalBiosphere && validHomeCount > 0) {
+      syncGlobalCellsForCurrentAnchor(immediate, seenIds);
+    } else {
+      activeCellIds.clear();
     }
 
     const simGrid = terrain.getSimGrid();
@@ -621,18 +1038,20 @@ export function createFloraSystem(options?: {
       if (seenIds.has(id)) continue;
 
       const tile =
+        !tracked.isGlobal &&
         tracked.gridX >= 0 &&
         tracked.gridX < simGrid.width &&
         tracked.gridY >= 0 &&
         tracked.gridY < simGrid.height
           ? simGrid.tiles[tracked.gridY * simGrid.width + tracked.gridX]
           : undefined;
-      const onLava = Boolean(tile && tile.biome === 'lava');
+      const onLava =
+        Boolean(tile && tile.biome === 'lava') ||
+        terrain.sampleAtDirection(tracked.ux, tracked.uy, tracked.uz).biome === 'lava';
 
       if (immediate || onLava) {
         activeStands.delete(id);
       } else {
-        // Senesce smoothly: droop, discolor, and shrink before removal.
         tracked.senescing = true;
         tracked.targetHealth = 0;
         tracked.targetGrowth = 0;
@@ -642,6 +1061,81 @@ export function createFloraSystem(options?: {
     }
 
     uploadInstances(lastElapsedTime, Boolean(syncOpts?.immediate));
+  };
+
+  function streamFloraToAnchor(): void {
+    if (!enableGlobalBiosphere || cachedEcoVigor.validHomeCount <= 0) return;
+    lastFloraStreamAnchor.copy(viewAnchorDir);
+    const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
+    const desiredCells = new Set<number>();
+    for (let c = 0; c < cellCenters.length; c += 1) {
+      const cc = cellCenters[c]!;
+      const dot = cc.x * vx + cc.y * vy + cc.z * vz;
+      const keepCos = activeCellIds.has(c) ? 0.72 : CELL_ACTIVATE_COS;
+      if (dot >= keepCos) desiredCells.add(c);
+    }
+
+    let changed = false;
+    for (const prevCell of [...activeCellIds]) {
+      if (!desiredCells.has(prevCell)) {
+        activeCellIds.delete(prevCell);
+        changed = true;
+        const cellList = cellStandCache.get(prevCell);
+        if (cellList) {
+          for (const g of cellList) activeStands.delete(g.id);
+        }
+      }
+    }
+
+    const { meanHealth, meanGrowth, meanBleaching, activeFraction } = cachedEcoVigor;
+    const seasonFlowerBoost =
+      currentSeason === 'spring' ? 1.15 : currentSeason === 'summer' ? 1.0 : currentSeason === 'autumn' ? 0.35 : 0.05;
+    const seasonFruitBoost =
+      currentSeason === 'autumn' ? 1.25 : currentSeason === 'summer' ? 0.85 : 0.15;
+
+    for (const c of desiredCells) {
+      if (activeCellIds.has(c)) continue;
+      activeCellIds.add(c);
+      changed = true;
+      const cellList = getOrBuildCellStands(c);
+      for (let i = 0; i < cellList.length && activeStands.size < maxStands; i += 1) {
+        const g = cellList[i]!;
+        if (g.priority > activeFraction) continue;
+        const bleach = isCoralSpecies(g.speciesId) ? meanBleaching : 0;
+        upsertStand(
+          g.id,
+          g.speciesId,
+          -1,
+          -1,
+          g.ux,
+          g.uy,
+          g.uz,
+          g.rx,
+          g.rz,
+          true,
+          THREE.MathUtils.clamp(g.baseGrowth * (0.55 + meanGrowth * 0.65), 0.18, 1),
+          THREE.MathUtils.clamp(meanHealth * (0.9 + g.priority * 0.12), 0.15, 1),
+          THREE.MathUtils.clamp(g.baseFlowering * seasonFlowerBoost * meanHealth, 0, 1),
+          THREE.MathUtils.clamp(g.baseFruiting * seasonFruitBoost * meanHealth, 0, 1),
+          bleach,
+          true,
+        );
+      }
+    }
+
+    if (changed) {
+      uploadInstances(lastElapsedTime, false);
+    }
+  }
+
+  const setViewAnchorNormal = (ux: number, uy: number, uz: number) => {
+    const len = Math.hypot(ux, uy, uz);
+    if (len > 1e-6) {
+      viewAnchorDir.set(ux / len, uy / len, uz / len);
+      if (enableGlobalBiosphere && viewAnchorDir.dot(lastFloraStreamAnchor) < 0.996) {
+        streamFloraToAnchor();
+      }
+    }
   };
 
   let animAccum = 0;
@@ -717,7 +1211,7 @@ export function createFloraSystem(options?: {
     }
 
     animAccum += dt;
-    if (anyDamped || needsMatrixUpload || animAccum >= 0.045) {
+    if (anyDamped || needsMatrixUpload || animAccum >= 0.05) {
       animAccum = 0;
       uploadInstances(elapsedTime, false);
     }
@@ -728,6 +1222,23 @@ export function createFloraSystem(options?: {
     let count = 0;
     for (const stand of activeStands.values()) {
       if (stand.speciesId === speciesId) count += 1;
+    }
+    return count;
+  };
+
+  const getVisibleStandCountInCap = (
+    ux: number,
+    uy: number,
+    uz: number,
+    cosHalfAngle = 0.75,
+  ): number => {
+    const inv = 1 / (Math.hypot(ux, uy, uz) || 1);
+    const nx = ux * inv, ny = uy * inv, nz = uz * inv;
+    let count = 0;
+    for (const stand of activeStands.values()) {
+      if (stand.ux * nx + stand.uy * ny + stand.uz * nz >= cosHalfAngle) {
+        count += 1;
+      }
     }
     return count;
   };
@@ -748,9 +1259,15 @@ export function createFloraSystem(options?: {
       stand.jitterScale *
       stand.spawnBlend;
     const spec = FLORA_CATALOG[stand.speciesId];
-    const worldPos = terrain.spherePoint(stand.rx, stand.rz, stand.elevation);
-    const radialNormal = terrain.sphereNormal(stand.rx, stand.rz);
-    const q = orientOnSphere(stand.rx, stand.rz, terrain.sphereRadius, stand.yaw);
+    const worldPos = directionToSpherePoint(
+      stand.ux,
+      stand.uy,
+      stand.uz,
+      terrain.sphereRadius,
+      stand.elevation,
+    );
+    const radialNormal = new THREE.Vector3(stand.ux, stand.uy, stand.uz).normalize();
+    const q = orientOnSphereDirection(stand.ux, stand.uy, stand.uz, stand.yaw);
     const upAxisWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(q).normalize();
 
     return {
@@ -800,8 +1317,10 @@ export function createFloraSystem(options?: {
     maxStands,
     terrain,
     syncStands,
+    setViewAnchorNormal,
     update,
     getVisibleStandCount,
+    getVisibleStandCountInCap,
     getActiveSpeciesIds,
     getStandPlacement,
     dispose,

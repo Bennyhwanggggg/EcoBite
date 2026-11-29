@@ -13,7 +13,8 @@ import type { LandCoverFractions } from './simAdapter';
 import {
   buildClosedIcosphereTopology,
   directionToSpherePoint,
-  orientOnSphere,
+  fibonacciSphereDirection,
+  orientOnSphereDirection,
 } from './sphereMath';
 import { createTerrainField, type TerrainField } from './terrain';
 
@@ -46,8 +47,6 @@ type PropPlacement = {
   ux: number;
   uy: number;
   uz: number;
-  rx: number;
-  rz: number;
   baseY: number;
   scale: number;
   rotY: number;
@@ -75,6 +74,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
   const rng = mulberry32(seed);
   const scratchPos = new THREE.Vector3();
+  const scratchDir = new THREE.Vector3();
   const dummy = new THREE.Object3D();
   const tmpQuat = new THREE.Quaternion();
   const tiltQuat = new THREE.Quaternion();
@@ -116,7 +116,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   group.add(terrainMesh);
 
   // --- 2. Closed 360° Spherical Faceted Water Shell (Freshwater Ponds + Marine Oceans, 1 draw call) ---
-  const waterIco = buildClosedIcosphereTopology(40);
+  const waterIco = buildClosedIcosphereTopology(42);
   const waterPositions: number[] = [];
   const waterCornerDirs: number[] = [];
   const waterColors: number[] = [];
@@ -202,7 +202,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   group.add(mountainFormations.spires);
   group.add(mountainFormations.talus);
 
-  // --- 4. Glowing Volcanic Caldera & Dynamic Lava Fissure Mesh (1 draw call) ---
+  // --- 4. Glowing Volcanic Caldera & Global Lava Fissure Mesh (1 draw call) ---
   const lavaGeo = new THREE.BufferGeometry();
   const lavaMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -252,12 +252,30 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       }
     }
 
+    // Also emit molten fissure facets on global volcanic island vents outside the home patch!
+    for (let f = 0; f < faceCount; f += 1) {
+      const f3 = f * 3;
+      const fx = faceDirs[f3]!, fy = faceDirs[f3 + 1]!, fz = faceDirs[f3 + 2]!;
+      if (fy > 0.96) continue;
+      const s = terrain.sampleAtDirection(fx, fy, fz);
+      if (s.lavaIntensity < 0.44) continue;
+
+      const glow = THREE.MathUtils.clamp((s.lavaIntensity - 0.42) * 1.9, 0.15, 1);
+      cTmp.copy(cLavaEdge).lerp(cLavaHot, glow);
+      for (let c = 0; c < 3; c += 1) {
+        const uIdx = cornerToUnique[f3 + c]! * 3;
+        const ux = uniqueDirs[uIdx]!, uy = uniqueDirs[uIdx + 1]!, uz = uniqueDirs[uIdx + 2]!;
+        directionToSpherePoint(ux, uy, uz, terrain.sphereRadius, terrain.heightAtDirection(ux, uy, uz) + 0.05, scratchPos);
+        lavaPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
+        lavaColors.push(cTmp.r, cTmp.g, cTmp.b);
+      }
+    }
+
     lavaGeo.setAttribute('position', new THREE.Float32BufferAttribute(lavaPositions, 3));
     lavaGeo.setAttribute('color', new THREE.Float32BufferAttribute(lavaColors, 3));
     lavaGeo.computeVertexNormals();
   }
 
-  // Volcanic smoke & ember puffs rising from the SW caldera vent.
   const calderaRX = -13.2 * RENDER_HORIZONTAL_SCALE;
   const calderaRZ = 12.2 * RENDER_HORIZONTAL_SCALE;
   const smokeCount = 16;
@@ -274,7 +292,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   smokeMesh.frustumCulled = false;
   group.add(smokeMesh);
 
-  // --- 5. Global Spherical Dead Snags, Edible Turf Blades & Boulders ---
+  // --- 5. Whole-Globe Spherical Dead Snags, Edible Turf Blades & Boulders ---
   const snagMain = new THREE.CylinderGeometry(0.06, 0.17, 1.7, 5);
   snagMain.translate(0, 0.85, 0);
   const snagBranchL = new THREE.CylinderGeometry(0.03, 0.07, 0.72, 4);
@@ -300,27 +318,20 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const rockPlacements: PropPlacement[] = [];
 
   const sampleCandidateDir = (idx: number, total: number, homeBiased: boolean): {
-    ux: number; uy: number; uz: number; rx: number; rz: number;
+    ux: number; uy: number; uz: number;
   } => {
     if (homeBiased) {
-      const rad = Math.sqrt(rng()) * 68;
+      const rad = Math.sqrt(rng()) * 64;
       const ang = rng() * Math.PI * 2;
-      const rx = Math.cos(ang) * rad;
-      const rz = Math.sin(ang) * rad;
-      const dir = terrain.directionFromCoords(rx, rz);
-      return { ux: dir.x, uy: dir.y, uz: dir.z, rx, rz };
+      terrain.directionFromCoords(Math.cos(ang) * rad, Math.sin(ang) * rad, scratchDir);
+      return { ux: scratchDir.x, uy: scratchDir.y, uz: scratchDir.z };
     }
-    const uy = 1 - (2 * (idx + 0.5)) / total;
-    const rr = Math.sqrt(Math.max(0, 1 - uy * uy));
-    const phi = idx * 2.39996323 + rng() * 0.18;
-    const ux = Math.cos(phi) * rr;
-    const uz = Math.sin(phi) * rr;
-    const { x: rx, z: rz } = terrain.coordsFromDirection(ux, uy, uz);
-    return { ux, uy, uz, rx, rz };
+    fibonacciSphereDirection(idx, total, rng() * 0.22, scratchDir);
+    return { ux: scratchDir.x, uy: scratchDir.y, uz: scratchDir.z };
   };
 
-  for (let i = 0; i < 900 && deadPlacements.length < 36; i += 1) {
-    const c = sampleCandidateDir(i, 900, i < 550);
+  for (let i = 0; i < 2200 && deadPlacements.length < 120; i += 1) {
+    const c = sampleCandidateDir(i, 2200, i < 420);
     const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
     if (s.height < 0.35 || s.slope > 0.62 || s.biome === 'snow_peak') continue;
     if (s.biome === 'dirt' || (s.biome === 'lava' && s.lavaIntensity < 0.18)) {
@@ -336,8 +347,8 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     }
   }
 
-  for (let i = 0; i < 1800 && grassPlacements.length < 520; i += 1) {
-    const c = sampleCandidateDir(i, 1800, i < 950);
+  for (let i = 0; i < 4200 && grassPlacements.length < 1850; i += 1) {
+    const c = sampleCandidateDir(i, 4200, i < 550);
     const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
     if (s.height < 0.18 || s.height > 5.8 || s.biome === 'lava' || s.biome === 'snow_peak' || s.slope > 0.55) {
       continue;
@@ -353,8 +364,8 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     });
   }
 
-  for (let i = 0; i < 1100 && rockPlacements.length < 180; i += 1) {
-    const c = sampleCandidateDir(i, 1100, i < 550);
+  for (let i = 0; i < 2800 && rockPlacements.length < 520; i += 1) {
+    const c = sampleCandidateDir(i, 2800, i < 420);
     const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
     if (s.height < -0.2) continue;
     const wantRock =
@@ -378,7 +389,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     yScaleMul = 1,
   ): THREE.Matrix4 {
     directionToSpherePoint(p.ux, p.uy, p.uz, terrain.sphereRadius, liveBaseY, scratchPos);
-    orientOnSphere(p.rx, p.rz, terrain.sphereRadius, p.rotY, tmpQuat);
+    orientOnSphereDirection(p.ux, p.uy, p.uz, p.rotY, tmpQuat);
     if (p.tiltX !== 0 || p.tiltZ !== 0) {
       tiltQuat.setFromEuler(new THREE.Euler(p.tiltX, 0, p.tiltZ));
       tmpQuat.multiply(tiltQuat);
@@ -443,7 +454,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
   group.add(rocks);
 
-  // Drifting Low-Poly Sky Clouds distributed around the entire 360° atmosphere.
+  // Drifting Low-Poly Sky Clouds uniformly distributed on a Fibonacci sphere around the entire 360° globe.
   const cloudLobeA = new THREE.IcosahedronGeometry(2.6, 0);
   const cloudLobeB = new THREE.IcosahedronGeometry(1.9, 0);
   cloudLobeB.translate(2.3, -0.25, 0.4);
@@ -461,17 +472,23 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     transparent: true,
     opacity: 0.88,
   });
-  const cloudCount = 32;
+  const cloudCount = 68;
   const clouds = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudCount);
   clouds.name = 'clouds';
   clouds.frustumCulled = false;
-  const cloudSeeds = Array.from({ length: cloudCount }, (_, idx) => ({
-    angle: (idx / cloudCount) * Math.PI * 2 + rng() * 0.4,
-    arcRadius: idx < 12 ? 32 + rng() * 48 : 85 + rng() * (Math.PI * terrain.sphereRadius - 105),
-    altitude: 23 + rng() * 11,
-    scale: 0.8 + rng() * 0.75,
-    speed: 0.01 + rng() * 0.01,
-  }));
+
+  const cloudDriftAxis = new THREE.Vector3(0.22, 0.94, -0.26).normalize();
+  const cloudDriftQuat = new THREE.Quaternion();
+  const cloudSeeds = Array.from({ length: cloudCount }, (_, idx) => {
+    const baseDir = fibonacciSphereDirection(idx, cloudCount, rng() * 0.35, new THREE.Vector3());
+    return {
+      baseDir,
+      altitude: 23 + rng() * 11,
+      scale: 0.8 + rng() * 0.78,
+      yaw: rng() * Math.PI * 2,
+      speed: 0.0045 + rng() * 0.0055,
+    };
+  });
   group.add(clouds);
 
   let currentCover: LandCoverFractions = { ...DEFAULT_COVER };
@@ -588,7 +605,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       if (snapImmediately) currentUniqueHeights[u] = h;
     }
 
-    // Compute target facet steepness from targetUniqueHeights without mutating live posAttr when !snapImmediately!
     const rad = terrain.sphereRadius;
     for (let f = 0; f < faceCount; f += 1) {
       const f3 = f * 3;
@@ -876,14 +892,21 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       syncWaterMaterialFromCurrentPond();
     }
 
-    // Drifting sky clouds oriented along local sphere radial normal around the whole globe.
+    // Drifting sky clouds uniformly oriented along local sphere radial normal around the whole globe.
     for (let i = 0; i < cloudCount; i += 1) {
       const cs = cloudSeeds[i]!;
-      const ang = cs.angle + (reduceMotion ? 0 : time * cs.speed);
-      const cx = Math.cos(ang) * cs.arcRadius;
-      const cz = Math.sin(ang) * cs.arcRadius;
-      terrain.spherePoint(cx, cz, cs.altitude, scratchPos);
-      orientOnSphere(cx, cz, terrain.sphereRadius, ang, tmpQuat);
+      const driftAngle = reduceMotion ? 0 : time * cs.speed;
+      cloudDriftQuat.setFromAxisAngle(cloudDriftAxis, driftAngle);
+      scratchDir.copy(cs.baseDir).applyQuaternion(cloudDriftQuat).normalize();
+      directionToSpherePoint(
+        scratchDir.x,
+        scratchDir.y,
+        scratchDir.z,
+        terrain.sphereRadius,
+        cs.altitude,
+        scratchPos,
+      );
+      orientOnSphereDirection(scratchDir.x, scratchDir.y, scratchDir.z, cs.yaw, tmpQuat);
       dummy.position.copy(scratchPos);
       dummy.quaternion.copy(tmpQuat);
       dummy.scale.set(cs.scale * 1.35, cs.scale * 0.55, cs.scale);
@@ -892,7 +915,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     }
     clouds.instanceMatrix.needsUpdate = true;
 
-    // Rising volcanic smoke puffs above SW caldera.
     const calderaBaseY = terrain.heightAt(calderaRX, calderaRZ);
     for (let i = 0; i < smokeCount; i += 1) {
       const cycle = reduceMotion ? i / smokeCount : (time * 0.16 + i / smokeCount) % 1;
@@ -918,7 +940,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       return;
     }
 
-    // Seamless 3D radial water-shell wave shimmer across all freshwater & marine basins.
     const waveCoverDamp = 1 - THREE.MathUtils.clamp(currentPond.floatingCover, 0, 1) * 0.55;
     const wPos = waterGeo.getAttribute('position') as THREE.BufferAttribute;
     const wVertCount = wPos.count;
