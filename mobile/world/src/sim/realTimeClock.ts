@@ -1075,7 +1075,7 @@ export function advanceSessionToWallClock(
   let completedSubsteps = 0;
   const targetFinalSimTime = session.simTime + elapsedWallSec;
 
-  const foldThresholdMs = budgetMs * 0.5;
+  const foldThresholdMs = budgetMs * 0.22;
 
   if (plan.mode === 'fine') {
     for (let i = 0; i < plan.substeps.length; i += 1) {
