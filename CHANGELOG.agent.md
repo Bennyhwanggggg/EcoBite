@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Calibrate realistic species locomotion kinematics and real-world simulation time (22 files) (PR #17)
+
+- **What:** Calibrate realistic species locomotion kinematics and real-world simulation time (22 files)
+- **Why:** Replaces EcoBite's uniform greybox animal velocities, continuous sliding motion, and fixed `1/60` frame counter with **biologically calibrated multi-tier species locomotion kinematics** across all EcoBite fauna (`11` inland terrestrial/fres
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files) (PR #16)
 
 - **What:** Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files)
