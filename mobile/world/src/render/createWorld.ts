@@ -22,6 +22,61 @@ export type WorldOptions = {
   initialMode?: CameraMode;
 };
 
+export type AtmosphereVisualState = {
+  sunIntensity: number;
+  hemiIntensity: number;
+  fogNear: number;
+  fogFar: number;
+  fogHex: number;
+  sunHex: number;
+};
+
+export type AtmosphereTargets = {
+  sunIntensity: number;
+  hemiIntensity: number;
+  fogNear: number;
+  fogFar: number;
+  fogColor: THREE.Color;
+  bgColor: THREE.Color;
+  sunColor: THREE.Color;
+  hemiGroundColor: THREE.Color;
+};
+
+const COL_FOG_THRIVING = new THREE.Color(Palette.skyFog);
+const COL_FOG_STRESSED = new THREE.Color(0xc8beae);
+const COL_BG_THRIVING = new THREE.Color(Palette.skyHorizon);
+const COL_BG_STRESSED = new THREE.Color(0xcfc5b6);
+const COL_SUN_THRIVING = new THREE.Color(0xfff4e2);
+const COL_SUN_STRESSED = new THREE.Color(0xf5dfc4);
+const COL_GROUND_THRIVING = new THREE.Color(0x5c4a38);
+const COL_GROUND_STRESSED = new THREE.Color(0x56463b);
+
+export function computeAtmosphereTargets(snapshot: WorldVisualSnapshot): AtmosphereTargets {
+  const pollution = snapshot.effectiveAttributes?.pollution ?? snapshot.landCover.lava * 2;
+  const recovery =
+    snapshot.effectiveAttributes?.recovery ??
+    snapshot.landCover.forest + snapshot.landCover.meadow;
+  const stressMix = THREE.MathUtils.clamp(
+    snapshot.landCover.lava * 2.1 +
+      snapshot.landCover.dirt * 0.45 +
+      pollution * 0.42 -
+      recovery * 0.25,
+    0,
+    1,
+  );
+
+  return {
+    sunIntensity: THREE.MathUtils.lerp(1.32, 1.06, stressMix),
+    hemiIntensity: THREE.MathUtils.lerp(1.08, 0.9, stressMix),
+    fogNear: THREE.MathUtils.lerp(88, 72, stressMix),
+    fogFar: THREE.MathUtils.lerp(232, 192, stressMix),
+    fogColor: COL_FOG_THRIVING.clone().lerp(COL_FOG_STRESSED, stressMix),
+    bgColor: COL_BG_THRIVING.clone().lerp(COL_BG_STRESSED, stressMix),
+    sunColor: COL_SUN_THRIVING.clone().lerp(COL_SUN_STRESSED, stressMix),
+    hemiGroundColor: COL_GROUND_THRIVING.clone().lerp(COL_GROUND_STRESSED, stressMix),
+  };
+}
+
 export type WorldHandle = SimSnapshotConsumer & {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -31,6 +86,7 @@ export type WorldHandle = SimSnapshotConsumer & {
   flora: FloraRenderSystem;
   animals: AnimalSystem;
   terrain: TerrainField;
+  getAtmosphereState: () => AtmosphereVisualState;
   dispose: () => void;
   setPaused: (paused: boolean) => void;
   setReduceMotion: (value: boolean) => void;
@@ -164,8 +220,48 @@ export function createWorld(
   let paused = false;
   let reduceMotion = false;
   let frame = 0;
+  let hasAppliedAtmosphereOnce = false;
   const clock = new THREE.Clock();
   let lastSnapshot = createMockVisualSnapshot(seed);
+  let targetAtmosphere = computeAtmosphereTargets(lastSnapshot);
+  const sceneBg = scene.background as THREE.Color;
+  const sceneFog = scene.fog as THREE.Fog;
+
+  const snapAtmosphereToTarget = () => {
+    sun.intensity = targetAtmosphere.sunIntensity;
+    hemi.intensity = targetAtmosphere.hemiIntensity;
+    sun.color.copy(targetAtmosphere.sunColor);
+    hemi.groundColor.copy(targetAtmosphere.hemiGroundColor);
+    sceneFog.near = targetAtmosphere.fogNear;
+    sceneFog.far = targetAtmosphere.fogFar;
+    sceneFog.color.copy(targetAtmosphere.fogColor);
+    sceneBg.copy(targetAtmosphere.bgColor);
+  };
+
+  const updateAtmosphere = (dt: number) => {
+    if (reduceMotion) {
+      snapAtmosphereToTarget();
+      return;
+    }
+    const alpha = 1 - Math.exp(-dt * 1.8);
+    sun.intensity += (targetAtmosphere.sunIntensity - sun.intensity) * alpha;
+    hemi.intensity += (targetAtmosphere.hemiIntensity - hemi.intensity) * alpha;
+    sun.color.lerp(targetAtmosphere.sunColor, alpha);
+    hemi.groundColor.lerp(targetAtmosphere.hemiGroundColor, alpha);
+    sceneFog.near += (targetAtmosphere.fogNear - sceneFog.near) * alpha;
+    sceneFog.far += (targetAtmosphere.fogFar - sceneFog.far) * alpha;
+    sceneFog.color.lerp(targetAtmosphere.fogColor, alpha);
+    sceneBg.lerp(targetAtmosphere.bgColor, alpha);
+  };
+
+  const getAtmosphereState = (): AtmosphereVisualState => ({
+    sunIntensity: sun.intensity,
+    hemiIntensity: hemi.intensity,
+    fogNear: sceneFog.near,
+    fogFar: sceneFog.far,
+    fogHex: sceneFog.color.getHex(),
+    sunHex: sun.color.getHex(),
+  });
 
   const resize = () => {
     const w = Math.max(container.clientWidth || window.innerWidth || 390, 1);
@@ -177,10 +273,10 @@ export function createWorld(
   resize();
   window.addEventListener('resize', resize);
 
-  const syncAnimals = (snapshot: WorldVisualSnapshot) => {
+  const syncAnimals = (snapshot: WorldVisualSnapshot, immediate = false) => {
     if (snapshot.entities !== undefined) {
       // Strict 1:1 sync with live `session.state.entities` (both in preview & play!).
-      animals.syncEntities(snapshot.entities);
+      animals.syncEntities(snapshot.entities, { immediate });
       return;
     }
     const counts: Record<string, number> = {};
@@ -192,17 +288,31 @@ export function createWorld(
 
   const applySnapshot = (snapshot: WorldVisualSnapshot) => {
     lastSnapshot = snapshot;
-    biome.applyLandCover(snapshot.landCover, snapshot.terrain, snapshot.pondState);
+    const immediate =
+      Boolean(snapshot.immediate) || reduceMotion || !hasAppliedAtmosphereOnce;
+    hasAppliedAtmosphereOnce = true;
+
+    targetAtmosphere = computeAtmosphereTargets(snapshot);
+    if (immediate) {
+      snapAtmosphereToTarget();
+    }
+
+    biome.applyLandCover(
+      snapshot.landCover,
+      snapshot.terrain,
+      snapshot.pondState,
+      { immediate },
+    );
     if (snapshot.floraStands !== undefined) {
       flora.syncStands(snapshot.floraStands, {
         season: snapshot.season,
-        immediate: reduceMotion,
+        immediate,
       });
     }
-    syncAnimals(snapshot);
+    syncAnimals(snapshot, immediate);
   };
 
-  applySnapshot(lastSnapshot);
+  applySnapshot({ ...lastSnapshot, immediate: true });
 
   const setMode = (nextMode: CameraMode) => {
     mode = nextMode;
@@ -226,6 +336,8 @@ export function createWorld(
     get floraSpeciesCount() {
       return flora.getActiveSpeciesIds().length;
     },
+    atmosphereState: () => getAtmosphereState(),
+    waterState: () => biome.getWaterVisualState(),
     biomeChildren: biome.group.children.length,
     patchChildren: localRoot.children.length,
     get cameraPos() {
@@ -274,6 +386,7 @@ export function createWorld(
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
     controls.update(dt, reduceMotion);
+    updateAtmosphere(dt);
     biome.update(t, reduceMotion);
     flora.update(dt, t, reduceMotion);
     animals.update(dt, reduceMotion);
@@ -290,6 +403,7 @@ export function createWorld(
     flora,
     animals,
     terrain,
+    getAtmosphereState,
     greyboxLabel,
     applySnapshot,
     setMode,

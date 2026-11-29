@@ -92,6 +92,8 @@ export type AnimalAgent = {
   actionState: AnimalActionState;
   juvenile: boolean;
   scaleFactor: number;
+  displayScaleFactor: number;
+  spawnScaleBlend: number;
   dyingProgress: number;
   home: THREE.Vector3;
   phase: number;
@@ -109,7 +111,10 @@ export type AnimalSystem = {
   /** Sync exact integer species counts when spatial entities are not provided. */
   syncCounts: (counts: Record<string, number>) => void;
   /** Sync 1:1 with `session.state.entities` (`AnimalEntity[]`). */
-  syncEntities: (entities: readonly RenderEntityInput[]) => void;
+  syncEntities: (
+    entities: readonly RenderEntityInput[],
+    options?: { immediate?: boolean },
+  ) => void;
   /** Count currently visible agents, optionally filtered by speciesId. */
   getVisibleCount: (speciesId?: string) => number;
   dispose: () => void;
@@ -281,6 +286,8 @@ export function createAnimalSystem(options?: {
       actionState: defaultLocomotion(species, start.sample.height - terrain.waterLevel),
       juvenile: false,
       scaleFactor: 1,
+      displayScaleFactor: 1,
+      spawnScaleBlend: 1,
       dyingProgress: 0,
       home: new THREE.Vector3(start.x, 0, start.z),
       phase: (idx * 1.13) % (Math.PI * 2),
@@ -329,12 +336,27 @@ export function createAnimalSystem(options?: {
     agent.targetZ = valid.z;
   }
 
-  const syncEntities = (entities: readonly RenderEntityInput[]) => {
+  let hasSyncedEntitiesOnce = false;
+
+  const syncEntities: AnimalSystem['syncEntities'] = (entities, syncOpts) => {
     for (const a of agents) {
       if (a.root.visible && !activeByEntityId.has(a.id)) {
         releaseAgent(a);
       }
     }
+
+    if (entities.length === 0) {
+      for (const [, agent] of activeByEntityId) {
+        releaseAgent(agent);
+      }
+      activeByEntityId.clear();
+      hasSyncedEntitiesOnce = false;
+      return;
+    }
+
+    const immediate =
+      (syncOpts?.immediate ?? false) || !hasSyncedEntitiesOnce || clockAcc === 0;
+    hasSyncedEntitiesOnce = true;
 
     const seenIds = new Set<string>();
     const limit = Math.min(entities.length, maxAgents);
@@ -369,7 +391,6 @@ export function createAnimalSystem(options?: {
       let targetAlt: number | null = null;
 
       if (isFullSimEntity(entity)) {
-        // Direct conversion from `sim/terrain.ts` [-24..+24] patch meters into 3D render units.
         rx = entity.position.x * RENDER_HORIZONTAL_SCALE;
         rz = entity.position.z * RENDER_HORIZONTAL_SCALE;
         rvx = entity.velocity.vx * RENDER_HORIZONTAL_SCALE;
@@ -415,7 +436,6 @@ export function createAnimalSystem(options?: {
         }
       }
 
-      // Preserve dying location on lava; otherwise ensure valid water/land contour.
       const finalPos =
         !alive || rawState === 'dying'
           ? { x: rx, z: rz, sample: terrain.sample(rx, rz) }
@@ -427,7 +447,15 @@ export function createAnimalSystem(options?: {
         agent.x = finalPos.x;
         agent.z = finalPos.z;
         agent.currentAltitude = targetAlt;
+        agent.displayScaleFactor = scaleMul;
+        agent.spawnScaleBlend = immediate ? 1 : 0.16;
         activeByEntityId.set(uniqueId, agent);
+      } else if (immediate) {
+        agent.x = finalPos.x;
+        agent.z = finalPos.z;
+        agent.currentAltitude = targetAlt;
+        agent.displayScaleFactor = scaleMul;
+        agent.spawnScaleBlend = 1;
       }
 
       agent.liveDriven = true;
@@ -442,13 +470,16 @@ export function createAnimalSystem(options?: {
       agent.vz = rvz;
       agent.juvenile = juvenile;
       agent.scaleFactor = scaleMul;
-      agent.root.scale.setScalar(spec.scale * scaleMul);
+
+      if (isNewlySpawned || immediate) {
+        agent.displayScaleFactor = scaleMul;
+      }
 
       if (typeof heading === 'number' && Number.isFinite(heading)) {
-        if (isNewlySpawned) {
+        if (isNewlySpawned || immediate) {
           agent.heading = heading;
         }
-      } else if (Math.hypot(rvx, rvz) > 0.02 && isNewlySpawned) {
+      } else if (Math.hypot(rvx, rvz) > 0.02 && (isNewlySpawned || immediate)) {
         agent.heading = Math.atan2(rvx, rvz);
       }
 
@@ -456,6 +487,7 @@ export function createAnimalSystem(options?: {
       const airborne = targetAlt !== null;
       const speedMag = Math.hypot(rvx, rvz);
 
+      const prevAction = agent.actionState;
       agent.actionState = resolveActionState(
         species,
         rawState,
@@ -466,10 +498,17 @@ export function createAnimalSystem(options?: {
         alive,
       );
       if (agent.actionState === 'dying') {
-        agent.dyingProgress = Math.max(0.35, agent.dyingProgress);
+        if (prevAction !== 'dying') {
+          agent.dyingProgress = 0;
+        }
       } else {
         agent.dyingProgress = 0;
       }
+
+      const dyingShrink = 1 - agent.dyingProgress * 0.28;
+      agent.root.scale.setScalar(
+        spec.scale * agent.displayScaleFactor * agent.spawnScaleBlend * dyingShrink,
+      );
 
       const posed = poseAnimalRig(
         agent.rig,
@@ -526,6 +565,8 @@ export function createAnimalSystem(options?: {
         agent.liveDriven = false;
         agent.juvenile = false;
         agent.scaleFactor = 1;
+        agent.displayScaleFactor = 1;
+        agent.spawnScaleBlend = 1;
         agent.root.scale.setScalar(agent.rig.spec.scale);
         const homePt = terrain.findHabitatPoint(agent.rig.spec.habitat, slotIndex, sIdx);
         agent.home.set(homePt.x, 0, homePt.z);
@@ -556,6 +597,9 @@ export function createAnimalSystem(options?: {
 
       if (reduceMotion) {
         agent.mixer.setTime(0);
+        agent.spawnScaleBlend = 1;
+        agent.displayScaleFactor = agent.scaleFactor;
+        agent.root.scale.setScalar(agent.rig.spec.scale * agent.displayScaleFactor);
         if (agent.liveDriven) {
           agent.x = agent.targetX;
           agent.z = agent.targetZ;
@@ -569,12 +613,33 @@ export function createAnimalSystem(options?: {
       agent.mixer.update(dt);
       const spec = agent.rig.spec;
 
+      agent.spawnScaleBlend = THREE.MathUtils.damp(
+        agent.spawnScaleBlend,
+        1,
+        3.6,
+        dt,
+      );
+      agent.displayScaleFactor = THREE.MathUtils.damp(
+        agent.displayScaleFactor,
+        agent.scaleFactor,
+        4.5,
+        dt,
+      );
+
       if (agent.actionState === 'dying') {
-        agent.dyingProgress = Math.min(1, agent.dyingProgress + dt * 0.9);
+        agent.dyingProgress = Math.min(1, agent.dyingProgress + dt * 0.85);
+        const dyingShrink = 1 - agent.dyingProgress * 0.28;
+        agent.root.scale.setScalar(
+          spec.scale * agent.displayScaleFactor * agent.spawnScaleBlend * dyingShrink,
+        );
         const posed = poseAnimalRig(agent.rig, 'dying', agent.phase, 0, 0, agent.dyingProgress);
         placeAgentOnSphere(agent, posed.verticalOffset);
         continue;
       }
+
+      agent.root.scale.setScalar(
+        spec.scale * agent.displayScaleFactor * agent.spawnScaleBlend,
+      );
 
       const prevX = agent.x;
       const prevZ = agent.z;

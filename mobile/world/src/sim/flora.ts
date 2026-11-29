@@ -655,10 +655,10 @@ export function evaluateFloraPerformance(
         2.6
       : 0;
 
-  // Eutrophic nutrient boost for fast-floating duckweed vs pollution stress on sensitive moss/herbs.
+  // Eutrophic nutrient boost for fast-floating duckweed vs oligotrophic thinning in clean water.
   const nutrientRunoffBoost =
     spec.id === 'common_duckweed'
-      ? 1 + pollution * 0.95
+      ? 0.28 + pollution * 1.95
       : spec.id === 'sphagnum_moss'
         ? Math.max(0.15, 1 - pollution * 1.1)
         : Math.max(0.45, 1 - pollution * 0.25);
@@ -944,19 +944,55 @@ export function stepPondWaterState(
   fishCount = 0,
   summerWarmth = 0.5,
 ): PondWaterState {
-  const { floatingCover, submergedBiomass, underwaterLight } =
-    computePondMetricsFromStands(terrain, stands, attrs, prev);
+  const targetMetrics = computePondMetricsFromStands(terrain, stands, attrs, prev);
 
-  const detritusDecay = prev.plantDetritus * 0.14 * dt;
-  const runoffDetritus = attrs.pollution * 0.015 * dt;
-  const plantDetritus = clamp01(
-    prev.plantDetritus + newDetritusInput + runoffDetritus - detritusDecay,
+  const coverBlend = 1 - Math.exp(-0.55 * dt);
+  const lightBlend = 1 - Math.exp(-0.65 * dt);
+  const floatingCover = clamp01(
+    prev.floatingCover + (targetMetrics.floatingCover - prev.floatingCover) * coverBlend,
+  );
+  const submergedBiomass = clamp01(
+    prev.submergedBiomass +
+      (targetMetrics.submergedBiomass - prev.submergedBiomass) * coverBlend,
   );
 
-  // Oxygen sources: submerged macrophyte photosynthesis + open-surface atmospheric reaeration.
+  const detritusDecay =
+    prev.plantDetritus * (0.14 + attrs.recovery * (1 - attrs.pollution) * 0.12) * dt;
+  const runoffDetritus = attrs.pollution * 0.015 * dt;
+  const boundedDetritusInput = Math.min(
+    0.022 * Math.max(1, dt / 0.05),
+    newDetritusInput,
+  );
+  const plantDetritus = clamp01(
+    prev.plantDetritus + boundedDetritusInput + runoffDetritus - detritusDecay,
+  );
+
+  const surfaceLight = 0.92;
+  const shadingTransmittance = Math.pow(
+    Math.max(0, 1 - floatingCover * 0.9),
+    1.35,
+  );
+  const turbidityFactor = clamp(
+    1 - attrs.pollution * 0.28 - plantDetritus * 0.2,
+    0.25,
+    1,
+  );
+  const instantaneousLight = clamp01(
+    surfaceLight * shadingTransmittance * turbidityFactor,
+  );
+  const underwaterLight = clamp01(
+    prev.underwaterLight + (instantaneousLight - prev.underwaterLight) * lightBlend,
+  );
+
+  // Oxygen sources: submerged macrophyte photosynthesis + open-surface atmospheric reaeration
+  // + clean riparian stream inflow when recovery is high and pollution is low.
   const saturationDO = clamp(0.88 - summerWarmth * 0.1, 0.72, 0.94);
+  const riparianReaerationBoost = 1 + attrs.recovery * (1 - attrs.pollution) * 0.55;
   const reaeration =
-    0.26 * (1 - floatingCover * 0.82) * (saturationDO - prev.dissolvedOxygen);
+    0.28 *
+    riparianReaerationBoost *
+    (1 - floatingCover * 0.8) *
+    (saturationDO - prev.dissolvedOxygen);
   const photosynthesisO2 =
     submergedBiomass * underwaterLight * 0.42;
 
@@ -1169,6 +1205,7 @@ export function stepFloraState(opts: {
 
   const grassVigourGrid = new Float32Array(width * height);
   const standCountGrid = new Uint8Array(width * height);
+  const tileLayersGrid = new Map<number, Set<FloraLayer>>();
   for (const stand of opts.floraStands) {
     if (
       stand.gridX < 0 ||
@@ -1181,6 +1218,12 @@ export function stepFloraState(opts: {
     const idx = stand.gridY * width + stand.gridX;
     standCountGrid[idx] = Math.min(255, standCountGrid[idx]! + 1);
     const spec = FLORA_SPECIES_SPECS[stand.speciesId];
+    let layerSet = tileLayersGrid.get(idx);
+    if (!layerSet) {
+      layerSet = new Set();
+      tileLayersGrid.set(idx, layerSet);
+    }
+    layerSet.add(spec.layer);
     if (spec.group === 'grass_bamboo' || spec.competitiveVigour >= 0.8) {
       grassVigourGrid[idx] = Math.max(
         grassVigourGrid[idx]!,
@@ -1214,24 +1257,48 @@ export function stepFloraState(opts: {
     }
     const idx = prev.gridY * width + prev.gridX;
     const tile = tiles[idx]!;
-    if (tile.biome === 'lava' || tile.biome === 'snow_peak') {
-      if (isWaterBiome(tile.biome)) {
-        aquaticDetritusInput += prev.growth * 0.04;
-      }
+
+    // Direct molten lava contact consumes botanical stands immediately.
+    if (tile.biome === 'lava') {
+      standCountGrid[idx] = Math.max(0, standCountGrid[idx]! - 1);
       continue;
     }
 
     const spec = FLORA_SPECIES_SPECS[prev.speciesId];
     const climate = tileMicroclimates[idx]!;
-    const perf = evaluateFloraPerformance(spec, climate, prev.growth, {
-      pondState: opts.pondState,
-      grassCompetition: grassVigourGrid[idx]!,
-      seasonPhase,
-      pollution: attrs.pollution,
-    });
 
-    const nextGrowth = clamp(prev.growth + perf.growthDeltaPerSec * dt, 0.03, 1);
-    const nextHealth = clamp01(prev.health + perf.healthDeltaPerSec * dt);
+    let growthDeltaPerSec: number;
+    let healthDeltaPerSec: number;
+    let floweringTarget = 0;
+    let fruitingTarget = 0;
+
+    if (tile.biome === 'snow_peak') {
+      // Gradual alpine freeze senescence rather than instant frame-0 removal.
+      growthDeltaPerSec = -0.055;
+      healthDeltaPerSec = -0.22;
+    } else {
+      const perf = evaluateFloraPerformance(spec, climate, prev.growth, {
+        pondState: opts.pondState,
+        grassCompetition: grassVigourGrid[idx]!,
+        seasonPhase,
+        pollution: attrs.pollution,
+      });
+      growthDeltaPerSec = perf.growthDeltaPerSec;
+      healthDeltaPerSec = perf.healthDeltaPerSec;
+      floweringTarget = perf.floweringTarget;
+      fruitingTarget = perf.fruitingTarget;
+    }
+
+    const nextHealth = clamp01(prev.health + healthDeltaPerSec * dt);
+    const senescenceShrink =
+      healthDeltaPerSec < 0 && nextHealth < 0.38
+        ? (0.38 - nextHealth) * 0.09 * dt
+        : 0;
+    const nextGrowth = clamp(
+      prev.growth + growthDeltaPerSec * dt - senescenceShrink,
+      0.03,
+      1,
+    );
 
     if (
       (spec.layer === 'submerged_aquatic' ||
@@ -1266,34 +1333,52 @@ export function stepFloraState(opts: {
       growth: nextGrowth,
       health: nextHealth,
       flowering: clamp01(
-        prev.flowering + (perf.floweringTarget - prev.flowering) * phenologyBlend,
+        prev.flowering + (floweringTarget - prev.flowering) * phenologyBlend,
       ),
       fruiting: clamp01(
-        prev.fruiting + (perf.fruitingTarget - prev.fruiting) * phenologyBlend,
+        prev.fruiting + (fruitingTarget - prev.fruiting) * phenologyBlend,
       ),
       age: prev.age + dt,
     });
   }
 
-  // Gentle ecological succession / colonization on open habitable tiles.
+  // Gentle ecological succession / colonization on open or multi-story habitable tiles.
+  // Newly colonized stands always germinate as small sprouts (growth 0.12–0.20).
   let nextSeq = opts.nextFloraSeq;
-  if (nextStands.length < MAX_FLORA_STANDS - 2 && nextFloraRng(rng) < 0.35) {
+  const colonizeChance = clamp01((0.42 + attrs.recovery * 0.25) * Math.min(2, dt / 0.05));
+  if (nextStands.length < MAX_FLORA_STANDS - 2 && nextFloraRng(rng) < colonizeChance) {
     const probeIdx = Math.floor(nextFloraRng(rng) * tiles.length);
     const probeTile = tiles[probeIdx]!;
+    const climate = tileMicroclimates[probeIdx]!;
+    const maxTileStands =
+      probeTile.biome === 'forest' ||
+      probeTile.biome === 'flower_meadow' ||
+      probeTile.biome === 'water_shallow' ||
+      climate.regionalZone === 'desert'
+        ? 2
+        : 1;
+
     if (
-      standCountGrid[probeIdx]! === 0 &&
+      standCountGrid[probeIdx]! < maxTileStands &&
       probeTile.biome !== 'lava' &&
       probeTile.biome !== 'snow_peak'
     ) {
-      const climate = tileMicroclimates[probeIdx]!;
-      const candidates = pickTileCandidateSpecies(probeTile, climate);
+      const existingLayers = tileLayersGrid.get(probeIdx);
+      const rawCandidates = pickTileCandidateSpecies(probeTile, climate);
+      const candidates = existingLayers
+        ? rawCandidates.filter(
+            (cid) => !existingLayers.has(FLORA_SPECIES_SPECS[cid].layer),
+          )
+        : rawCandidates;
+
       if (candidates.length > 0) {
         const chosen =
           candidates[Math.floor(nextFloraRng(rng) * candidates.length)]!;
+        const sproutGrowth = 0.12 + nextFloraRng(rng) * 0.08;
         const check = evaluateFloraPerformance(
           FLORA_SPECIES_SPECS[chosen],
           climate,
-          0.2,
+          sproutGrowth,
           { pondState: opts.pondState, seasonPhase, pollution: attrs.pollution },
         );
         if (check.growthDeltaPerSec > 0 && check.healthDeltaPerSec >= -0.01) {
@@ -1303,8 +1388,8 @@ export function stepFloraState(opts: {
               speciesId: chosen,
               tile: probeTile,
               sphereRadius: terrain.sphereRadius,
-              growth: 0.16,
-              health: 0.85,
+              growth: sproutGrowth,
+              health: 0.78 + nextFloraRng(rng) * 0.14,
               flowering: 0,
               fruiting: 0,
               age: 0,

@@ -91,7 +91,7 @@ export default function HomeScreen() {
             key="food-sheet"
             visible
             onClose={() => setSheet(null)}
-            onApply={(attrs) => applyMockAttributes(attrs)}
+            onApply={(attrs) => applyMockAttributes(attrs, 'food')}
           />
         ) : null}
 
@@ -100,7 +100,7 @@ export default function HomeScreen() {
             key="health-sheet"
             visible
             onClose={() => setSheet(null)}
-            onApply={applyMockAttributes}
+            onApply={(attrs) => applyMockAttributes(attrs, 'health')}
           />
         ) : null}
 

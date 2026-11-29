@@ -11,6 +11,7 @@ import {
 } from '../attributes/types';
 import type { WorldBridgeHandle } from '../bridge/WorldWebView';
 import type {
+  AttributeInputSource,
   BiomeFocusId,
   CameraAction,
   GameSessionSnapshot,
@@ -21,7 +22,9 @@ import type {
 import { maybeBuildCallout } from '../insights/callouts';
 import {
   countLivingWildlife,
+  isLegacyExtinctSave,
   reconcileWorldInsightsSnapshot,
+  shouldHydrateSavedInsights,
 } from '../insights/insightsModel';
 import {
   AUTOSAVE_INTERVAL_MS,
@@ -34,6 +37,8 @@ import type { AppSettings, ShellSave } from '../persistence/types';
 import { DEFAULT_SETTINGS } from '../persistence/types';
 import type { SheetId } from '../ui/HudChrome';
 import { ONBOARDING_STEP_COUNT } from '../ui/OnboardingTour';
+
+export { isLegacyExtinctSave, shouldHydrateSavedInsights };
 
 export type GamePhase = 'loading' | 'title' | 'tour' | 'play';
 
@@ -113,6 +118,7 @@ export function useGameController({ bridgeRef }: Options) {
     const savedSession = saveRef.current.session;
     const savedHasLife =
       savedSession != null &&
+      !isLegacyExtinctSave(savedSession) &&
       countLivingWildlife(savedSession.state?.populations) > 0;
 
     bridgeRef.current?.post({ type: 'shell:mode', mode: 'preview' });
@@ -132,6 +138,7 @@ export function useGameController({ bridgeRef }: Options) {
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
         attributes: PREVIEW_SHOWCASE_ATTRIBUTES,
+        immediate: true,
       });
     }
     bridgeRef.current?.post({ type: 'shell:resume' });
@@ -141,40 +148,55 @@ export function useGameController({ bridgeRef }: Options) {
   const syncPlaySession = useCallback(() => {
     if (!worldReadyRef.current) return;
     const savedSession = saveRef.current.session;
+    const usableSavedSession =
+      savedSession && !isLegacyExtinctSave(savedSession) ? savedSession : null;
+
     bridgeRef.current?.post({ type: 'shell:mode', mode: 'play' });
     bridgeRef.current?.post({
       type: 'shell:reduceMotion',
       reduceMotion: saveRef.current.settings.reduceMotion,
     });
-    if (savedSession) {
-      attrsRef.current = savedSession.attributes;
-      bridgeRef.current?.post({ type: 'shell:load', session: savedSession });
+    if (usableSavedSession) {
+      attrsRef.current = usableSavedSession.attributes;
+      bridgeRef.current?.post({ type: 'shell:load', session: usableSavedSession });
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
-        attributes: savedSession.attributes,
+        attributes: usableSavedSession.attributes,
       });
     } else {
       const targetAttrs = dietToAttributes(saveRef.current.diet);
       attrsRef.current = targetAttrs;
+      bridgeRef.current?.post({ type: 'shell:load', session: null });
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
         attributes: targetAttrs,
+        immediate: true,
       });
     }
     bridgeRef.current?.post({ type: 'shell:resume' });
   }, [bridgeRef]);
 
   const pushAttributes = useCallback(
-    (attrs: AttributeVector, dietShares?: DietShares) => {
+    (
+      attrs: AttributeVector,
+      dietShares?: DietShares,
+      source?: AttributeInputSource,
+      targetOverride?: AttributeVector,
+    ) => {
       const prev = attrsRef.current;
-      attrsRef.current = attrs;
-      bridgeRef.current?.post({ type: 'shell:setAttributes', attributes: attrs });
+      const nextTarget = targetOverride ?? attrs;
+      attrsRef.current = nextTarget;
+      bridgeRef.current?.post({
+        type: 'shell:setAttributes',
+        attributes: attrs,
+        source,
+      });
 
       const live = saveRef.current.lastInsights;
       if (live) {
         const callout = maybeBuildCallout({
           prevAttrs: prev,
-          nextAttrs: attrs,
+          nextAttrs: nextTarget,
           populations: live.populations,
           landCover: live.landCover,
           simTime: live.simTime,
@@ -193,7 +215,13 @@ export function useGameController({ bridgeRef }: Options) {
         {
           diet: dietShares ?? saveRef.current.diet,
           session: saveRef.current.session
-            ? { ...saveRef.current.session, attributes: attrs }
+            ? {
+                ...saveRef.current.session,
+                attributes: nextTarget,
+                effectiveAttributes:
+                  saveRef.current.session.effectiveAttributes ??
+                  saveRef.current.session.attributes,
+              }
             : null,
         },
         { whisper: true },
@@ -215,7 +243,9 @@ export function useGameController({ bridgeRef }: Options) {
           setSettings(loaded.settings);
           setTourStep(loaded.tourStep);
           if (loaded.lastInsights) {
-            setInsights((curr) => curr ?? loaded.lastInsights);
+            if (shouldHydrateSavedInsights(loaded.lastInsights)) {
+              setInsights((curr) => curr ?? loaded.lastInsights);
+            }
             const latestCallout =
               loaded.lastInsights.callouts[loaded.lastInsights.callouts.length - 1];
             if (latestCallout) {
@@ -387,15 +417,21 @@ export function useGameController({ bridgeRef }: Options) {
   const applyDiet = useCallback(
     (nextDiet: DietShares) => {
       setDiet(nextDiet);
-      pushAttributes(dietToAttributes(nextDiet), nextDiet);
+      pushAttributes(dietToAttributes(nextDiet), nextDiet, 'diet');
     },
     [pushAttributes],
   );
 
   const applyMockAttributes = useCallback(
-    (attrs: AttributeVector) => {
+    (attrs: AttributeVector, source: 'food' | 'health' = 'food') => {
       const merged = mergeAttributes(attrsRef.current, attrs);
-      pushAttributes(merged);
+      const blendRatio = source === 'health' ? 0.27 : 0.273;
+      const targetBlended = { ...attrsRef.current };
+      (Object.keys(targetBlended) as (keyof AttributeVector)[]).forEach((k) => {
+        targetBlended[k] =
+          attrsRef.current[k] * (1 - blendRatio) + merged[k] * blendRatio;
+      });
+      pushAttributes(merged, undefined, source, targetBlended);
     },
     [pushAttributes],
   );

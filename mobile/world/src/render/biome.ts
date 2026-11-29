@@ -21,8 +21,12 @@ export type BiomeSystem = {
     cover: LandCoverFractions,
     simTerrain?: TerrainGrid,
     pondState?: PondWaterState,
+    options?: { immediate?: boolean },
   ) => void;
-  applyPondState: (pondState?: PondWaterState) => void;
+  applyPondState: (
+    pondState?: PondWaterState,
+    options?: { immediate?: boolean },
+  ) => void;
   getWaterVisualState: () => WaterVisualState;
   update: (time: number, reduceMotion: boolean) => void;
   dispose: () => void;
@@ -510,6 +514,16 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   let targetCover: LandCoverFractions = { ...DEFAULT_COVER };
   let hasAppliedOnce = false;
   let terrainDirty = true;
+  let surfaceMorphing = false;
+
+  const currentVertHeights = new Float32Array(vertCount);
+  const targetVertHeights = new Float32Array(vertCount);
+  const currentFaceColors = new Float32Array(faceCount * 3);
+  const targetFaceColors = new Float32Array(faceCount * 3);
+  const currentDeadScale = new Float32Array(deadPlacements.length);
+  const targetDeadScale = new Float32Array(deadPlacements.length);
+  const currentGrassBio = new Float32Array(grassPlacements.length);
+  const targetGrassBio = new Float32Array(grassPlacements.length);
 
   const colSnow = new THREE.Color(Palette.snow);
   const colSnowShade = new THREE.Color(Palette.snowShadow);
@@ -525,19 +539,71 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const colAsh = new THREE.Color(Palette.ash);
   const colLava = new THREE.Color(Palette.lavaCore);
 
-  function rebuildTerrainSurfaceAndProps(): void {
-    // 1. Update vertex elevations & per-facet biome colors from live `TerrainField`.
+  function flushSurfaceBuffers(): void {
     for (let v = 0; v < vertCount; v += 1) {
       const vx = vertBaseXZ[v * 2]!;
       const vz = vertBaseXZ[v * 2 + 1]!;
-      const h = terrain.heightAt(vx, vz);
-      terrain.spherePoint(vx, vz, h, scratchPos);
+      terrain.spherePoint(vx, vz, currentVertHeights[v]!, scratchPos);
       posAttr.setXYZ(v, scratchPos.x, scratchPos.y, scratchPos.z);
     }
     posAttr.needsUpdate = true;
     terrainGeo.computeVertexNormals();
 
     const colorAttr = terrainGeo.getAttribute('color') as THREE.BufferAttribute;
+    for (let f = 0; f < faceCount; f += 1) {
+      const cr = currentFaceColors[f * 3]!;
+      const cg = currentFaceColors[f * 3 + 1]!;
+      const cb = currentFaceColors[f * 3 + 2]!;
+      const base = f * 3;
+      colorAttr.setXYZ(base, cr, cg, cb);
+      colorAttr.setXYZ(base + 1, cr, cg, cb);
+      colorAttr.setXYZ(base + 2, cr, cg, cb);
+    }
+    colorAttr.needsUpdate = true;
+
+    deadPlacements.forEach((p, idx) => {
+      const ds = currentDeadScale[idx]!;
+      const liveH = terrain.heightAt(p.x, p.z) - 0.05;
+      deadTrees.setMatrixAt(
+        idx,
+        ds > 0.03 ? applySphericalMatrix(p, liveH, ds, ds) : hideMatrix,
+      );
+    });
+    deadTrees.instanceMatrix.needsUpdate = true;
+
+    let meanGrass = 0;
+    grassPlacements.forEach((p, idx) => {
+      const bio = currentGrassBio[idx]!;
+      meanGrass += bio;
+      if (bio > 0.05 && p.priority <= bio * 1.1) {
+        const bladeHeight = 0.3 + bio * 0.72;
+        const liveH = terrain.heightAt(p.x, p.z) - 0.02;
+        grassMesh.setMatrixAt(
+          idx,
+          applySphericalMatrix(p, liveH, 0.72 + bio * 0.28, bladeHeight),
+        );
+      } else {
+        grassMesh.setMatrixAt(idx, hideMatrix);
+      }
+    });
+    meanGrass /= Math.max(1, grassPlacements.length);
+    grassMat.color
+      .setHex(Palette.grassDry)
+      .lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
+    grassMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function computeTerrainTargets(snapImmediately: boolean): void {
+    for (let v = 0; v < vertCount; v += 1) {
+      const vx = vertBaseXZ[v * 2]!;
+      const vz = vertBaseXZ[v * 2 + 1]!;
+      const h = terrain.heightAt(vx, vz);
+      targetVertHeights[v] = h;
+      if (snapImmediately) {
+        currentVertHeights[v] = h;
+      }
+    }
+
     for (let f = 0; f < faceCount; f += 1) {
       const m = faceMeta[f]!;
       const s = terrain.sample(m.cx, m.cz);
@@ -574,55 +640,53 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         }
       }
       cTmp.offsetHSL(0, 0, m.jitter);
-      const base = f * 3;
-      colorAttr.setXYZ(base, cTmp.r, cTmp.g, cTmp.b);
-      colorAttr.setXYZ(base + 1, cTmp.r, cTmp.g, cTmp.b);
-      colorAttr.setXYZ(base + 2, cTmp.r, cTmp.g, cTmp.b);
+      targetFaceColors[f * 3] = cTmp.r;
+      targetFaceColors[f * 3 + 1] = cTmp.g;
+      targetFaceColors[f * 3 + 2] = cTmp.b;
+      if (snapImmediately) {
+        currentFaceColors[f * 3] = cTmp.r;
+        currentFaceColors[f * 3 + 1] = cTmp.g;
+        currentFaceColors[f * 3 + 2] = cTmp.b;
+      }
     }
-    colorAttr.needsUpdate = true;
 
-    // 2. Rebuild molten lava fissure veins for active `lava` tiles & SW caldera.
     rebuildLavaFissures();
 
-    // 3. Dead snags appear on stressed dirt / cooled lava edges.
     const stressRatio = THREE.MathUtils.clamp(
-      0.3 + (currentCover.dirt + currentCover.lava * 2.2) * 1.3,
+      0.3 + (targetCover.dirt + targetCover.lava * 2.2) * 1.3,
       0.18,
       1,
     );
     deadPlacements.forEach((p, idx) => {
       const s = terrain.sample(p.x, p.z);
       const show = s.height > 0.15 && s.lavaIntensity < 0.4 && p.priority <= stressRatio;
-      deadTrees.setMatrixAt(idx, show ? applySphericalMatrix(p, s.height - 0.05) : hideMatrix);
+      targetDeadScale[idx] = show ? 1 : 0;
+      if (snapImmediately) {
+        currentDeadScale[idx] = targetDeadScale[idx]!;
+      }
     });
-    deadTrees.instanceMatrix.needsUpdate = true;
 
-    // 4. Ground turf responds directly to local `tile.grassBiomass` alongside `floraSystem` stands.
-    let meanGrass = 0;
     grassPlacements.forEach((p, idx) => {
       const s = terrain.sample(p.x, p.z);
       const localBio = s.biome === 'lava' || s.height < 0.12 ? 0 : s.grassBiomass;
-      meanGrass += localBio;
-      if (localBio > 0.05 && p.priority <= localBio * 1.1) {
-        const bladeHeight = 0.3 + localBio * 0.72;
-        grassMesh.setMatrixAt(
-          idx,
-          applySphericalMatrix(p, s.height - 0.02, 0.72 + localBio * 0.28, bladeHeight),
-        );
-      } else {
-        grassMesh.setMatrixAt(idx, hideMatrix);
+      targetGrassBio[idx] = localBio;
+      if (snapImmediately) {
+        currentGrassBio[idx] = localBio;
       }
     });
-    meanGrass /= Math.max(1, grassPlacements.length);
-    grassMat.color
-      .setHex(Palette.grassDry)
-      .lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
-    grassMesh.instanceMatrix.needsUpdate = true;
 
     terrainDirty = false;
+    if (snapImmediately) {
+      surfaceMorphing = false;
+      flushSurfaceBuffers();
+    } else {
+      surfaceMorphing = true;
+    }
   }
 
   let currentPond: PondWaterState = { ...DEFAULT_POND_WATER_STATE };
+  let targetPond: PondWaterState = { ...DEFAULT_POND_WATER_STATE };
+  let pondMorphing = false;
   const colClearTint = new THREE.Color(0xffffff);
   const colEutrophicTint = new THREE.Color(0x95b884);
   const colHypoxicTint = new THREE.Color(0x6e8575);
@@ -658,49 +722,68 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
   let waterVisuals = computeWaterVisuals(currentPond);
 
-  const applyPondState = (pondState?: PondWaterState) => {
-    if (!pondState) return;
-    currentPond = { ...pondState };
+  const syncWaterMaterialFromCurrentPond = () => {
     waterVisuals = computeWaterVisuals(currentPond);
     waterMat.color.copy(waterVisuals.tint);
     waterMat.roughness = waterVisuals.roughness;
     waterMat.opacity = waterVisuals.baseOpacity;
   };
 
-  applyPondState(currentPond);
+  const applyPondState = (
+    pondState?: PondWaterState,
+    options?: { immediate?: boolean },
+  ) => {
+    if (!pondState) return;
+    targetPond = { ...pondState };
+    const immediate = options?.immediate ?? true;
+    if (immediate) {
+      currentPond = { ...pondState };
+      pondMorphing = false;
+      syncWaterMaterialFromCurrentPond();
+    } else {
+      pondMorphing = true;
+    }
+  };
+
+  applyPondState(currentPond, { immediate: true });
 
   // Initial build so first rendered frame has full terrain & props.
-  rebuildTerrainSurfaceAndProps();
+  computeTerrainTargets(true);
 
   const applyLandCover = (
     cover: LandCoverFractions,
     simTerrain?: TerrainGrid,
     pondState?: PondWaterState,
+    options?: { immediate?: boolean },
   ) => {
+    const snapImmediately = Boolean(options?.immediate) || !hasAppliedOnce;
     targetCover = { ...cover };
     if (simTerrain) {
       const gridChanged = terrain.setSimGrid(simTerrain);
-      if (gridChanged) terrainDirty = true;
+      if (gridChanged || snapImmediately) terrainDirty = true;
     }
     if (pondState) {
-      applyPondState(pondState);
+      applyPondState(pondState, { immediate: snapImmediately });
     }
 
-    if (!hasAppliedOnce) {
+    if (snapImmediately) {
       hasAppliedOnce = true;
       currentCover = { ...targetCover };
-      rebuildTerrainSurfaceAndProps();
+      computeTerrainTargets(true);
+    } else if (terrainDirty) {
+      computeTerrainTargets(false);
     }
   };
 
   let lastTime = 0;
   let refreshAccum = 0;
+  let normalAccum = 0;
 
   const update = (time: number, reduceMotion: boolean) => {
     const dt = Math.min(Math.max(0, time - lastTime), 0.1);
     lastTime = time;
 
-    const lerpRate = reduceMotion ? 1 : 1 - Math.exp(-dt * 1.2);
+    const lerpRate = reduceMotion ? 1 : 1 - Math.exp(-dt * 1.6);
     let coverDiff = 0;
     for (const key of ['forest', 'meadow', 'dirt', 'water', 'lava'] as const) {
       const d = targetCover[key] - currentCover[key];
@@ -709,9 +792,129 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     }
 
     refreshAccum += dt;
-    if ((terrainDirty || coverDiff > 0.008) && refreshAccum >= 0.22) {
+    if ((terrainDirty || coverDiff > 0.008) && refreshAccum >= 0.2) {
       refreshAccum = 0;
-      rebuildTerrainSurfaceAndProps();
+      computeTerrainTargets(reduceMotion);
+    }
+
+    if (surfaceMorphing) {
+      if (reduceMotion) {
+        currentVertHeights.set(targetVertHeights);
+        currentFaceColors.set(targetFaceColors);
+        currentDeadScale.set(targetDeadScale);
+        currentGrassBio.set(targetGrassBio);
+        surfaceMorphing = false;
+        flushSurfaceBuffers();
+      } else {
+        const hAlpha = 1 - Math.exp(-dt * 2.6);
+        const cAlpha = 1 - Math.exp(-dt * 2.2);
+        let maxDiff = 0;
+
+        for (let v = 0; v < vertCount; v += 1) {
+          const diff = targetVertHeights[v]! - currentVertHeights[v]!;
+          const absD = Math.abs(diff);
+          if (absD > maxDiff) maxDiff = absD;
+          currentVertHeights[v] += diff * hAlpha;
+          const vx = vertBaseXZ[v * 2]!;
+          const vz = vertBaseXZ[v * 2 + 1]!;
+          terrain.spherePoint(vx, vz, currentVertHeights[v]!, scratchPos);
+          posAttr.setXYZ(v, scratchPos.x, scratchPos.y, scratchPos.z);
+        }
+        posAttr.needsUpdate = true;
+        normalAccum += dt;
+        if (normalAccum >= 0.08 || maxDiff <= 3e-4) {
+          normalAccum = 0;
+          terrainGeo.computeVertexNormals();
+        }
+
+        const colorAttr = terrainGeo.getAttribute('color') as THREE.BufferAttribute;
+        for (let f = 0; f < faceCount; f += 1) {
+          const idx3 = f * 3;
+          const dr = targetFaceColors[idx3]! - currentFaceColors[idx3]!;
+          const dg = targetFaceColors[idx3 + 1]! - currentFaceColors[idx3 + 1]!;
+          const db = targetFaceColors[idx3 + 2]! - currentFaceColors[idx3 + 2]!;
+          const cDiff = Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db));
+          if (cDiff > maxDiff) maxDiff = cDiff;
+
+          const nr = (currentFaceColors[idx3] += dr * cAlpha);
+          const ng = (currentFaceColors[idx3 + 1] += dg * cAlpha);
+          const nb = (currentFaceColors[idx3 + 2] += db * cAlpha);
+
+          colorAttr.setXYZ(idx3, nr, ng, nb);
+          colorAttr.setXYZ(idx3 + 1, nr, ng, nb);
+          colorAttr.setXYZ(idx3 + 2, nr, ng, nb);
+        }
+        colorAttr.needsUpdate = true;
+
+        for (let i = 0; i < deadPlacements.length; i += 1) {
+          const d = targetDeadScale[i]! - currentDeadScale[i]!;
+          if (Math.abs(d) > maxDiff) maxDiff = Math.abs(d);
+          currentDeadScale[i] += d * cAlpha;
+          const p = deadPlacements[i]!;
+          const ds = currentDeadScale[i]!;
+          const liveH = terrain.heightAt(p.x, p.z) - 0.05;
+          deadTrees.setMatrixAt(
+            i,
+            ds > 0.03 ? applySphericalMatrix(p, liveH, ds, ds) : hideMatrix,
+          );
+        }
+        deadTrees.instanceMatrix.needsUpdate = true;
+
+        let meanGrass = 0;
+        for (let i = 0; i < grassPlacements.length; i += 1) {
+          const d = targetGrassBio[i]! - currentGrassBio[i]!;
+          if (Math.abs(d) > maxDiff) maxDiff = Math.abs(d);
+          currentGrassBio[i] += d * cAlpha;
+          const bio = currentGrassBio[i]!;
+          meanGrass += bio;
+          const p = grassPlacements[i]!;
+          if (bio > 0.05 && p.priority <= bio * 1.1) {
+            const bladeHeight = 0.3 + bio * 0.72;
+            const liveH = terrain.heightAt(p.x, p.z) - 0.02;
+            grassMesh.setMatrixAt(
+              i,
+              applySphericalMatrix(p, liveH, 0.72 + bio * 0.28, bladeHeight),
+            );
+          } else {
+            grassMesh.setMatrixAt(i, hideMatrix);
+          }
+        }
+        meanGrass /= Math.max(1, grassPlacements.length);
+        grassMat.color
+          .setHex(Palette.grassDry)
+          .lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
+        grassMesh.instanceMatrix.needsUpdate = true;
+
+        if (maxDiff <= 2.5e-4) {
+          surfaceMorphing = false;
+        }
+      }
+    }
+
+    if (pondMorphing) {
+      if (reduceMotion) {
+        currentPond = { ...targetPond };
+        pondMorphing = false;
+      } else {
+        const pAlpha = 1 - Math.exp(-dt * 2.4);
+        let maxPDiff = 0;
+        for (const k of [
+          'dissolvedOxygen',
+          'floatingCover',
+          'submergedBiomass',
+          'plantDetritus',
+          'underwaterLight',
+        ] as const) {
+          const d = targetPond[k] - currentPond[k];
+          if (Math.abs(d) > maxPDiff) maxPDiff = Math.abs(d);
+          currentPond[k] += d * pAlpha;
+        }
+        if (maxPDiff <= 2.5e-4) {
+          currentPond = { ...targetPond };
+          pondMorphing = false;
+        }
+      }
+      syncWaterMaterialFromCurrentPond();
     }
 
     // Drifting sky clouds.

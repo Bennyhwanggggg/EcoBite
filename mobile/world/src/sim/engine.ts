@@ -1,5 +1,11 @@
-import { DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
-import { mergeAttributes } from '../attributes/merge';
+import { dietToAttributes, type DietShares } from '../attributes/diet';
+import { blendAttributes, mergeAttributes } from '../attributes/merge';
+import {
+  ATTRIBUTE_KEYS,
+  clampAttributeVector,
+  DEFAULT_ATTRIBUTES,
+  type AttributeVector,
+} from '../attributes/types';
 import {
   buildFloraTileIndex,
   computeFishHypoxiaStress,
@@ -39,7 +45,9 @@ import type {
   AnimalAnimState,
   AnimalBehaviorState,
   AnimalEntity,
+  AttributeApplyOptions,
   BiomeType,
+  EcologicalImpulse,
   EcosystemState,
   FloraStand,
   GameSession,
@@ -56,6 +64,12 @@ export const FIXED_DT = 0.05;
 
 /** Rapid lethal damage per second when an animal is on a lava tile. */
 export const LAVA_DAMAGE_PER_SEC = 1.05;
+
+/** Time constant (seconds) over which target diet/meal/health shifts ease into active biosphere drivers. */
+export const ECOLOGICAL_INERTIA_TAU_SEC = 14;
+
+/** Time constant (seconds) over which transient meal/health impulses relax toward sustained diet baseline. */
+export const IMPULSE_DECAY_TAU_SEC = 36;
 
 const MAX_SAMPLES = 120;
 const SAMPLE_INTERVAL = 1;
@@ -77,6 +91,65 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function clamp01(v: number): number {
   return clamp(v, 0, 1);
+}
+
+export function createZeroImpulse(): EcologicalImpulse {
+  return {
+    landIntensity: 0,
+    waterDemand: 0,
+    trophicPressure: 0,
+    pollution: 0,
+    recovery: 0,
+    energy: 0,
+  };
+}
+
+export function sanitizeEcologicalImpulse(
+  raw?: Partial<EcologicalImpulse> | null,
+): EcologicalImpulse {
+  const zero = createZeroImpulse();
+  if (!raw || typeof raw !== 'object') return zero;
+  for (const key of ATTRIBUTE_KEYS) {
+    const val = raw[key];
+    zero[key] = typeof val === 'number' && Number.isFinite(val) ? clamp(val, -1, 1) : 0;
+  }
+  return zero;
+}
+
+/**
+ * Advance the ecological inertia reservoir by `dt`:
+ * `effectiveAttributes` eases smoothly toward `clamp01(targetAttributes + pendingImpulse)`
+ * while `pendingImpulse` decays organically toward 0.
+ */
+export function stepEcologicalReservoir(
+  targetAttributes: AttributeVector,
+  prevEffective: AttributeVector,
+  prevImpulse: EcologicalImpulse,
+  dt: number,
+): {
+  effectiveAttributes: AttributeVector;
+  pendingImpulse: EcologicalImpulse;
+} {
+  const safeDt = Math.max(0, dt);
+  const blend = 1 - Math.exp(-safeDt / ECOLOGICAL_INERTIA_TAU_SEC);
+  const impulseDecay = Math.exp(-safeDt / IMPULSE_DECAY_TAU_SEC);
+
+  const nextEffective = { ...prevEffective };
+  const nextImpulse = { ...prevImpulse };
+
+  for (const key of ATTRIBUTE_KEYS) {
+    const combinedTarget = clamp01(targetAttributes[key] + prevImpulse[key]);
+    nextEffective[key] = clamp01(
+      prevEffective[key] + (combinedTarget - prevEffective[key]) * blend,
+    );
+    const decayed = prevImpulse[key] * impulseDecay;
+    nextImpulse[key] = Math.abs(decayed) < 1e-5 ? 0 : clamp(decayed, -1, 1);
+  }
+
+  return {
+    effectiveAttributes: nextEffective,
+    pendingImpulse: nextImpulse,
+  };
 }
 
 export function computeEntityScale(age: number, maturityAge: number): number {
@@ -309,7 +382,58 @@ function collectCandidateTiles(
   return primary.length > 0 ? primary : fallback;
 }
 
-function spawnInitialEntities(
+export function spawnSpeciesCohortOnTerrain(
+  terrain: TerrainGrid,
+  speciesId: AnimalSpeciesId,
+  count: number,
+  startSeq: number,
+  rng: { value: number },
+): { entities: AnimalEntity[]; nextEntitySeq: number } {
+  const def = SPECIES_DEFS[speciesId];
+  const candidates = collectCandidateTiles(terrain, speciesId, false);
+  if (candidates.length === 0 || count <= 0) {
+    return { entities: [], nextEntitySeq: startSeq };
+  }
+
+  const entities: AnimalEntity[] = [];
+  let seq = startSeq;
+  for (let i = 0; i < count; i += 1) {
+    const tile = candidates[Math.floor(nextRng(rng) * candidates.length)]!;
+    const jitterX = (nextRng(rng) - 0.5) * terrain.tileSize * 0.7;
+    const jitterZ = (nextRng(rng) - 0.5) * terrain.tileSize * 0.7;
+    const x = clamp(tile.x + jitterX, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
+    const z = clamp(tile.z + jitterZ, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
+    const age =
+      i < 2
+        ? def.maturityAge * (1.1 + nextRng(rng) * 0.6)
+        : def.maturityAge * (0.55 + nextRng(rng) * 1.4);
+
+    entities.push(
+      createAnimalEntity({
+        id: `${speciesId}-${seq}`,
+        speciesId,
+        x,
+        z,
+        terrain,
+        heading: nextRng(rng) * Math.PI * 2,
+        age,
+        hunger: 0.15 + nextRng(rng) * 0.22,
+        thirst: 0.1 + nextRng(rng) * 0.2,
+        energy: 0.75 + nextRng(rng) * 0.25,
+        reproductiveUrge: 0.25 + nextRng(rng) * 0.35,
+        sex: i % 2 === 0 ? 'female' : 'male',
+        speedScale: 0.92 + nextRng(rng) * 0.16,
+        sensoryScale: 0.92 + nextRng(rng) * 0.16,
+        mateCooldownTimer: 3 + nextRng(rng) * 6,
+      }),
+    );
+    seq += 1;
+  }
+
+  return { entities, nextEntitySeq: seq };
+}
+
+export function spawnInitialEntities(
   terrain: TerrainGrid,
   rng: { value: number },
 ): { entities: AnimalEntity[]; nextEntitySeq: number } {
@@ -318,41 +442,15 @@ function spawnInitialEntities(
 
   for (const speciesId of ANIMAL_SPECIES) {
     const def = SPECIES_DEFS[speciesId];
-    const candidates = collectCandidateTiles(terrain, speciesId, false);
-    if (candidates.length === 0) continue;
-
-    for (let i = 0; i < def.initialCount; i += 1) {
-      const tile = candidates[Math.floor(nextRng(rng) * candidates.length)]!;
-      const jitterX = (nextRng(rng) - 0.5) * terrain.tileSize * 0.7;
-      const jitterZ = (nextRng(rng) - 0.5) * terrain.tileSize * 0.7;
-      const x = clamp(tile.x + jitterX, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
-      const z = clamp(tile.z + jitterZ, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
-      const age =
-        i < 2
-          ? def.maturityAge * (1.1 + nextRng(rng) * 0.6)
-          : def.maturityAge * (0.55 + nextRng(rng) * 1.4);
-
-      entities.push(
-        createAnimalEntity({
-          id: `${speciesId}-${seq}`,
-          speciesId,
-          x,
-          z,
-          terrain,
-          heading: nextRng(rng) * Math.PI * 2,
-          age,
-          hunger: 0.15 + nextRng(rng) * 0.22,
-          thirst: 0.1 + nextRng(rng) * 0.2,
-          energy: 0.75 + nextRng(rng) * 0.25,
-          reproductiveUrge: 0.25 + nextRng(rng) * 0.35,
-          sex: i % 2 === 0 ? 'female' : 'male',
-          speedScale: 0.92 + nextRng(rng) * 0.16,
-          sensoryScale: 0.92 + nextRng(rng) * 0.16,
-          mateCooldownTimer: 3 + nextRng(rng) * 6,
-        }),
-      );
-      seq += 1;
-    }
+    const spawned = spawnSpeciesCohortOnTerrain(
+      terrain,
+      speciesId,
+      def.initialCount,
+      seq,
+      rng,
+    );
+    entities.push(...spawned.entities);
+    seq = spawned.nextEntitySeq;
   }
 
   return { entities, nextEntitySeq: seq };
@@ -404,10 +502,11 @@ export function createInitialState(
   seed: number,
   attrs: AttributeVector = DEFAULT_ATTRIBUTES,
 ): EcosystemState {
+  const clamped = clampAttributeVector(attrs);
   const rng = { value: (seed ^ 0x51a7_ec02) >>> 0 };
-  const terrain = createTerrainGrid(seed, attrs);
+  const terrain = createTerrainGrid(seed, clamped);
   const { entities, nextEntitySeq } = spawnInitialEntities(terrain, rng);
-  const floraInit = createInitialFloraState(terrain, seed, attrs);
+  const floraInit = createInitialFloraState(terrain, seed, clamped);
   const landCover = computeLandCoverFromTerrain(terrain);
   const populations = buildPopulationStocks(
     entities,
@@ -423,6 +522,8 @@ export function createInitialState(
     tileMicroclimates: floraInit.tileMicroclimates,
     populations,
     landCover,
+    effectiveAttributes: { ...clamped },
+    pendingImpulse: createZeroImpulse(),
     nextEntitySeq,
     nextFloraSeq: floraInit.nextFloraSeq,
     rngState: rng.value,
@@ -430,36 +531,222 @@ export function createInitialState(
   };
 }
 
-export function createSession(seed = 20261128): GameSession {
+export function createSession(
+  seed = 20261128,
+  initialAttributes: AttributeVector = DEFAULT_ATTRIBUTES,
+): GameSession {
+  const clamped = clampAttributeVector(initialAttributes);
   return {
     worldSeed: seed,
     simTime: 0,
-    attributes: { ...DEFAULT_ATTRIBUTES },
-    state: createInitialState(seed, DEFAULT_ATTRIBUTES),
+    attributes: { ...clamped },
+    effectiveAttributes: { ...clamped },
+    state: createInitialState(seed, clamped),
     timeAccumulator: 0,
     samples: [],
     version: 1,
   };
 }
 
-/** Apply diet / mock food / health attributes without advancing time. */
+function getEffectiveAttributes(session: GameSession): AttributeVector {
+  return clampAttributeVector(
+    session.effectiveAttributes ??
+      session.state.effectiveAttributes ??
+      session.attributes,
+  );
+}
+
+function isDietSharesInput(
+  input: DietShares | AttributeVector,
+): input is DietShares {
+  return 'plants' in input && 'meat' in input && 'processed' in input;
+}
+
+/**
+ * Buffer diet / mock food / health attribute updates into the ecological reservoir
+ * without advancing time or snapping active biosphere drivers on frame 0
+ * (unless `options.immediate` is explicitly true, e.g. Homescreen preview showcase).
+ */
 export function applyAttributes(
   session: GameSession,
   patch: Partial<AttributeVector>,
+  options?: AttributeApplyOptions,
 ): GameSession {
+  const nextTarget = mergeAttributes(session.attributes, patch);
+  const currentEffective = getEffectiveAttributes(session);
+  const nextEffective = options?.immediate ? { ...nextTarget } : currentEffective;
+  const nextImpulse = options?.immediate
+    ? createZeroImpulse()
+    : sanitizeEcologicalImpulse(session.state.pendingImpulse);
+
   return {
     ...session,
-    attributes: mergeAttributes(session.attributes, patch),
+    attributes: nextTarget,
+    effectiveAttributes: nextEffective,
+    state: {
+      ...session.state,
+      effectiveAttributes: nextEffective,
+      pendingImpulse: nextImpulse,
+    },
   };
 }
 
 export function setAttributes(
   session: GameSession,
   attributes: AttributeVector,
+  options?: AttributeApplyOptions,
 ): GameSession {
+  if (options?.source === 'food') {
+    return applyFood(session, attributes, options);
+  }
+  if (options?.source === 'health') {
+    return applyHealth(session, attributes, options);
+  }
+  const nextTarget = mergeAttributes(DEFAULT_ATTRIBUTES, attributes);
+  const currentEffective = getEffectiveAttributes(session);
+  const nextEffective = options?.immediate ? { ...nextTarget } : currentEffective;
+  const nextImpulse = options?.immediate
+    ? createZeroImpulse()
+    : sanitizeEcologicalImpulse(session.state.pendingImpulse);
+
   return {
     ...session,
-    attributes: mergeAttributes(DEFAULT_ATTRIBUTES, attributes),
+    attributes: nextTarget,
+    effectiveAttributes: nextEffective,
+    state: {
+      ...session.state,
+      effectiveAttributes: nextEffective,
+      pendingImpulse: nextImpulse,
+    },
+  };
+}
+
+/**
+ * Apply a player diet selection (`DietShares` or pre-mapped `AttributeVector`).
+ * Updates the sustained dietary baseline while keeping frame-0 active biosphere
+ * drivers, biome tiles, flora stands, pond state, and wildlife completely jump-free.
+ */
+export function applyDiet(
+  session: GameSession,
+  sharesOrAttrs: DietShares | AttributeVector,
+  options?: AttributeApplyOptions,
+): GameSession {
+  const target = isDietSharesInput(sharesOrAttrs)
+    ? dietToAttributes(sharesOrAttrs)
+    : mergeAttributes(DEFAULT_ATTRIBUTES, sharesOrAttrs);
+
+  if (options?.immediate) {
+    return setAttributes(session, target, { ...options, source: 'diet' });
+  }
+
+  const currentEffective = getEffectiveAttributes(session);
+  const prevImpulse = sanitizeEcologicalImpulse(session.state.pendingImpulse);
+  const dampedImpulse = createZeroImpulse();
+  for (const key of ATTRIBUTE_KEYS) {
+    dampedImpulse[key] = prevImpulse[key] * 0.5;
+  }
+
+  return {
+    ...session,
+    attributes: target,
+    effectiveAttributes: currentEffective,
+    state: {
+      ...session.state,
+      effectiveAttributes: currentEffective,
+      pendingImpulse: dampedImpulse,
+    },
+  };
+}
+
+/**
+ * Log a meal / food scan into the ecological reservoir.
+ * Buffers a meal impulse and blends the dietary trajectory without any frame-0 jump.
+ */
+export function applyFood(
+  session: GameSession,
+  mealAttrs: Partial<AttributeVector>,
+  options?: AttributeApplyOptions,
+): GameSession {
+  const mealVec = mergeAttributes(session.attributes, mealAttrs);
+  if (options?.immediate) {
+    return setAttributes(session, mealVec, { immediate: true });
+  }
+
+  const weight = clamp(options?.impulseWeight ?? 0.42, 0.05, 1);
+  const nextTarget = blendAttributes(
+    [
+      { vector: session.attributes, weight: 1 - weight * 0.65 },
+      { vector: mealVec, weight: weight * 0.65 },
+    ],
+    session.attributes,
+  );
+  const currentEffective = getEffectiveAttributes(session);
+  const prevImpulse = sanitizeEcologicalImpulse(session.state.pendingImpulse);
+  const nextImpulse = createZeroImpulse();
+  for (const key of ATTRIBUTE_KEYS) {
+    nextImpulse[key] = clamp(
+      prevImpulse[key] + (mealVec[key] - currentEffective[key]) * (weight * 0.55),
+      -0.45,
+      0.45,
+    );
+  }
+
+  return {
+    ...session,
+    attributes: nextTarget,
+    effectiveAttributes: currentEffective,
+    state: {
+      ...session.state,
+      effectiveAttributes: currentEffective,
+      pendingImpulse: nextImpulse,
+    },
+  };
+}
+
+export const applyMeal = applyFood;
+
+/**
+ * Log an exercise / health event into the ecological reservoir.
+ * Buffers a restorative vitality impulse that unfolds gradually over ticks.
+ */
+export function applyHealth(
+  session: GameSession,
+  healthAttrs: Partial<AttributeVector>,
+  options?: AttributeApplyOptions,
+): GameSession {
+  const healthVec = mergeAttributes(session.attributes, healthAttrs);
+  if (options?.immediate) {
+    return setAttributes(session, healthVec, { immediate: true });
+  }
+
+  const weight = clamp(options?.impulseWeight ?? 0.45, 0.05, 1);
+  const nextTarget = blendAttributes(
+    [
+      { vector: session.attributes, weight: 1 - weight * 0.6 },
+      { vector: healthVec, weight: weight * 0.6 },
+    ],
+    session.attributes,
+  );
+  const currentEffective = getEffectiveAttributes(session);
+  const prevImpulse = sanitizeEcologicalImpulse(session.state.pendingImpulse);
+  const nextImpulse = createZeroImpulse();
+  for (const key of ATTRIBUTE_KEYS) {
+    nextImpulse[key] = clamp(
+      prevImpulse[key] + (healthVec[key] - currentEffective[key]) * (weight * 0.6),
+      -0.45,
+      0.45,
+    );
+  }
+
+  return {
+    ...session,
+    attributes: nextTarget,
+    effectiveAttributes: currentEffective,
+    state: {
+      ...session.state,
+      effectiveAttributes: currentEffective,
+      pendingImpulse: nextImpulse,
+    },
   };
 }
 
@@ -674,7 +961,15 @@ function computeHazardAvoidance(
  */
 export function step(session: GameSession): GameSession {
   const dt = FIXED_DT;
-  const attrs = session.attributes;
+  const prevEffective = getEffectiveAttributes(session);
+  const prevImpulse = sanitizeEcologicalImpulse(session.state.pendingImpulse);
+  const reservoir = stepEcologicalReservoir(
+    session.attributes,
+    prevEffective,
+    prevImpulse,
+    dt,
+  );
+  const attrs = reservoir.effectiveAttributes;
   const simTime = session.simTime + dt;
   const rng = { value: session.state.rngState >>> 0 };
 
@@ -1185,9 +1480,11 @@ export function step(session: GameSession): GameSession {
   const entities = [...survivors, ...newborns];
 
   // Gentle spherical-patch refugia migration ONLY when habitat health genuinely supports the species.
+  // Capped to at most 1 migrant per step so wildlife never mass-spawns on a single tick.
   const migrationTimers: Partial<Record<AnimalSpeciesId, number>> = {
     ...session.state.migrationTimers,
   };
+  let migratedThisStep = false;
   if (
     landCover.lavaArea < 0.32 &&
     attrs.pollution < 0.78 &&
@@ -1199,7 +1496,7 @@ export function step(session: GameSession): GameSession {
       const cap = capBySpecies.get(speciesId) ?? 0;
 
       if (count <= 1 && cap >= 2.2) {
-        if (prevTimer <= 0) {
+        if (prevTimer <= 0 && !migratedThisStep) {
           const edgeTiles = collectCandidateTiles(terrain, speciesId, true);
           const pool =
             edgeTiles.length > 0
@@ -1218,14 +1515,15 @@ export function step(session: GameSession): GameSession {
                 age: SPECIES_DEFS[speciesId].maturityAge * 1.15,
                 hunger: 0.22,
                 sex: count === 1 ? 'male' : 'female',
-                mateCooldownTimer: 3,
+                mateCooldownTimer: 6 + nextRng(rng) * 6,
               }),
             );
             nextSeq += 1;
+            migratedThisStep = true;
             migrationTimers[speciesId] = MIGRATION_COOLDOWN_SEC;
           }
         } else {
-          migrationTimers[speciesId] = prevTimer;
+          migrationTimers[speciesId] = Math.max(0.25, prevTimer);
         }
       } else {
         migrationTimers[speciesId] = MIGRATION_COOLDOWN_SEC * 0.6;
@@ -1257,6 +1555,7 @@ export function step(session: GameSession): GameSession {
   return {
     ...session,
     simTime,
+    effectiveAttributes: attrs,
     state: {
       entities,
       terrain,
@@ -1265,6 +1564,8 @@ export function step(session: GameSession): GameSession {
       tileMicroclimates: steppedFlora.tileMicroclimates,
       populations,
       landCover: finalLandCover,
+      effectiveAttributes: attrs,
+      pendingImpulse: reservoir.pendingImpulse,
       nextEntitySeq: nextSeq,
       nextFloraSeq: steppedFlora.nextFloraSeq,
       rngState: rng.value,
