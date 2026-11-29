@@ -450,15 +450,21 @@ export type AnimalEntity = {
   animState: AnimalAnimState;
   /** 0 = satiated, 1 = lethal starvation. */
   hunger: number;
-  /** 0 = hydrated, 1 = lethal dehydration. */
+  /** 1 = well-fed (100% satiety), 0 = empty stomach (`1 - hunger`). */
+  satiety: number;
+  /** 0 = hydrated, 1 = very thirsty. */
   thirst: number;
   /** 0 = exhausted, 1 = full stamina. */
   energy: number;
   /** 0 = none, 1 = ready to seek a mate. */
   reproductiveUrge: number;
-  /** Age in sim-seconds. */
+  /** In-session maturity age counter in sim-seconds. */
   age: number;
-  /** 1 = healthy, 0 = dead (drops rapidly on lava). */
+  /** Continuous biological age in simulation days (`simTime / 86400` + initial cohort age). */
+  ageDays: number;
+  /** Researched wild life expectancy in days for this individual (`±15%` around species typical). */
+  lifeExpectancyDays: number;
+  /** 1 = healthy, 0 = dead (decreases strictly on predator collision, lava contact, or starvation). */
   health: number;
   /** Visual scale factor (juveniles grow from ~0.55 → adult ~1.0). */
   scale: number;
@@ -469,6 +475,10 @@ export type AnimalEntity = {
   targetEntityId: string | null;
   mateCooldownTimer: number;
   actionTimer: number;
+  /** Cooldown (seconds) between consecutive physical bite strikes. */
+  attackCooldownTimer?: number;
+  /** Recent physical attack alert timer (seconds) pausing passive heal and sustaining flight. */
+  lastAttackedTimer?: number;
   /** Angular yaw velocity (rad/s) governed by species rotational inertia. */
   turnRate?: number;
   /** Aerodynamic / hydrodynamic roll bank angle (radians). */

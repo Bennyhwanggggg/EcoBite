@@ -1,5 +1,9 @@
 import type { AttributeVector } from '../attributes/types';
 import {
+  SECONDS_PER_SIM_DAY,
+  SPECIES_LIFE_HISTORY,
+} from './lifeHistory';
+import {
   MARINE_LOCOMOTION_SPECIES,
   metersPerSecToSimSpeed,
   SPECIES_LOCOMOTION_PROFILES,
@@ -92,9 +96,9 @@ function def(
     eatRate,
     speed: spd(id),
     sensoryRadius,
-    hungerRate,
+    hungerRate: SPECIES_LIFE_HISTORY[id].basalHungerRatePerSec,
     maturityAge,
-    maxAge,
+    maxAge: SPECIES_LIFE_HISTORY[id].typicalLifespanDays * SECONDS_PER_SIM_DAY,
     mateCooldown,
     eatFlora,
     preySpecies,
@@ -104,18 +108,18 @@ function def(
 }
 
 export const MARINE_SPECIES_DEFS: Record<MarineSpeciesId, SpeciesDef> = {
-  clownfish: def('clownfish', 'omnivore', 'aquatic', 10, 5, 0.22, 0.4, 6.0, 0.011, 13, 180, 15, true, [], ['flowers', 'grass']),
-  sardine: def('sardine', 'aquatic', 'aquatic', 16, 8, 0.26, 0.42, 7.5, 0.012, 12, 165, 13, true, [], ['grass']),
-  shore_crab: def('shore_crab', 'omnivore', 'amphibious', 9, 4, 0.2, 0.38, 5.5, 0.01, 14, 190, 16, true, [], ['grass', 'shrubs']),
-  moon_jellyfish: def('moon_jellyfish', 'aquatic', 'aquatic', 10, 4, 0.24, 0.36, 5.5, 0.008, 12, 160, 14, true, [], ['grass']),
-  common_octopus: def('common_octopus', 'predator', 'aquatic', 5, 3, 0.14, 0.48, 8.5, 0.01, 18, 200, 22, false, ['shore_crab', 'clownfish', 'sardine'], ['shore_crab', 'clownfish', 'sardine']),
-  sea_turtle: def('sea_turtle', 'omnivore', 'amphibious', 5, 3, 0.1, 0.44, 9.5, 0.008, 24, 340, 28, true, ['moon_jellyfish'], ['moon_jellyfish', 'grass']),
-  manta_ray: def('manta_ray', 'aquatic', 'aquatic', 4, 2, 0.08, 0.46, 10.5, 0.0085, 26, 290, 32, true, [], ['grass']),
-  sea_otter: def('sea_otter', 'predator', 'amphibious', 5, 3, 0.12, 0.48, 9.0, 0.01, 20, 230, 24, false, ['shore_crab', 'sardine'], ['shore_crab', 'sardine']),
-  dolphin: def('dolphin', 'predator', 'aquatic', 5, 3, 0.1, 0.5, 11.5, 0.009, 24, 265, 28, false, ['sardine', 'common_octopus'], ['sardine', 'common_octopus']),
-  shark: def('shark', 'predator', 'aquatic', 4, 2, 0.07, 0.55, 12.5, 0.008, 30, 315, 36, false, ['sardine', 'common_octopus', 'clownfish', 'sea_turtle', 'manta_ray', 'dolphin'], ['sardine', 'common_octopus', 'clownfish', 'sea_turtle', 'manta_ray', 'dolphin']),
-  humpback_whale: def('humpback_whale', 'predator', 'aquatic', 3, 2, 0.065, 0.54, 14.0, 0.0075, 32, 360, 38, false, ['sardine'], ['sardine']),
-  seagull: def('seagull', 'generalist', 'aerial', 7, 4, 0.16, 0.42, 11.5, 0.01, 18, 215, 21, true, ['sardine', 'shore_crab'], ['sardine', 'shore_crab', 'grass']),
+  clownfish: def('clownfish', 'omnivore', 'aquatic', 10, 5, 0.22, 0.4, 6.0, 0.0095, 13, 180, 15, true, [], ['flowers', 'grass']),
+  sardine: def('sardine', 'aquatic', 'aquatic', 16, 8, 0.26, 0.42, 7.5, 0.0105, 12, 165, 13, true, [], ['grass']),
+  shore_crab: def('shore_crab', 'omnivore', 'amphibious', 9, 4, 0.2, 0.38, 5.5, 0.0088, 14, 190, 16, true, [], ['grass', 'shrubs']),
+  moon_jellyfish: def('moon_jellyfish', 'aquatic', 'aquatic', 10, 4, 0.24, 0.36, 5.5, 0.0068, 12, 160, 14, true, [], ['grass']),
+  common_octopus: def('common_octopus', 'predator', 'aquatic', 5, 3, 0.14, 0.48, 8.5, 0.009, 18, 200, 22, false, ['shore_crab', 'clownfish', 'sardine'], ['shore_crab', 'clownfish', 'sardine']),
+  sea_turtle: def('sea_turtle', 'omnivore', 'amphibious', 5, 3, 0.1, 0.44, 9.5, 0.0066, 24, 340, 28, true, ['moon_jellyfish'], ['moon_jellyfish', 'grass']),
+  manta_ray: def('manta_ray', 'aquatic', 'aquatic', 4, 2, 0.08, 0.46, 10.5, 0.0074, 26, 290, 32, true, [], ['grass']),
+  sea_otter: def('sea_otter', 'predator', 'amphibious', 5, 3, 0.12, 0.48, 9.0, 0.0096, 20, 230, 24, false, ['shore_crab', 'sardine'], ['shore_crab', 'sardine']),
+  dolphin: def('dolphin', 'predator', 'aquatic', 5, 3, 0.1, 0.5, 11.5, 0.008, 24, 265, 28, false, ['sardine', 'common_octopus'], ['sardine', 'common_octopus']),
+  shark: def('shark', 'predator', 'aquatic', 4, 2, 0.07, 0.55, 12.5, 0.007, 30, 315, 36, false, ['sardine', 'common_octopus', 'clownfish', 'sea_turtle', 'manta_ray', 'sea_otter', 'dolphin'], ['sardine', 'common_octopus', 'clownfish', 'sea_turtle', 'manta_ray', 'sea_otter', 'dolphin']),
+  humpback_whale: def('humpback_whale', 'predator', 'aquatic', 3, 2, 0.065, 0.54, 14.0, 0.0064, 32, 360, 38, true, ['sardine'], ['sardine', 'grass']),
+  seagull: def('seagull', 'generalist', 'aerial', 7, 4, 0.16, 0.42, 11.5, 0.0088, 18, 215, 21, true, ['sardine', 'shore_crab'], ['sardine', 'shore_crab', 'grass']),
 };
 
 export function computeMarineSpeciesSuitability(

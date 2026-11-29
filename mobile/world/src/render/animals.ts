@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 
 import {
+  computeIndividualLifeExpectancyDays,
+  computeSeededInitialAgeDays,
+} from '../sim/lifeHistory';
+import {
   computeMediumSpeedMultiplier,
   getSpeciesLocomotionProfile,
   renderSpeedToMetersPerSec,
@@ -62,6 +66,19 @@ export type SimpleEntityInput = {
   juvenile?: boolean;
   alive?: boolean;
   health?: number;
+  hunger?: number;
+  satiety?: number;
+  ageDays?: number;
+  lifeExpectancyDays?: number;
+};
+
+export type AgentBiologicalTelemetry = {
+  health: number;
+  hunger: number;
+  satiety: number;
+  ageDays: number;
+  lifeExpectancyDays: number;
+  simState: string;
 };
 
 export type RenderEntityInput = AnimalEntity | SimpleEntityInput;
@@ -113,6 +130,7 @@ export type AnimalAgent = {
   speed: number;
   liveDriven: boolean;
   stateTimer: number;
+  bio: AgentBiologicalTelemetry;
 };
 
 export type AnimalSystem = {
@@ -130,6 +148,8 @@ export type AnimalSystem = {
   ) => void;
   /** Count currently visible agents, optionally filtered by speciesId. */
   getVisibleCount: (speciesId?: string) => number;
+  /** Lookup a currently visible agent by its entity id. */
+  getAgentById: (id: string) => AnimalAgent | undefined;
   dispose: () => void;
 };
 
@@ -273,6 +293,9 @@ export function createAnimalSystem(options?: {
     const start = terrain.findHabitatPoint(rig.spec.habitat, idx, speciesIdx, species);
     group.add(rig.root);
 
+    const defaultLifeDays = computeIndividualLifeExpectancyDays(species, id);
+    const defaultAction = defaultLocomotion(species, start.sample.height - terrain.waterLevel);
+
     const agent: AnimalAgent = {
       id,
       speciesId: species,
@@ -293,7 +316,7 @@ export function createAnimalSystem(options?: {
       desiredHeading: (idx * 1.7) % (Math.PI * 2),
       turnRate: 0,
       bankRad: 0,
-      actionState: defaultLocomotion(species, start.sample.height - terrain.waterLevel),
+      actionState: defaultAction,
       juvenile: false,
       scaleFactor: 1,
       displayScaleFactor: 1,
@@ -305,6 +328,14 @@ export function createAnimalSystem(options?: {
       speed: rig.spec.cruiseSpeed * (0.9 + ((idx * 7) % 5) * 0.05),
       liveDriven: false,
       stateTimer: 1.5 + (idx % 5) * 0.9,
+      bio: {
+        health: 1,
+        hunger: 0.2,
+        satiety: 0.8,
+        ageDays: computeSeededInitialAgeDays(species, defaultLifeDays, false, id),
+        lifeExpectancyDays: defaultLifeDays,
+        simState: defaultAction,
+      },
     };
 
     const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.5, 0, 0, {
@@ -406,6 +437,11 @@ export function createAnimalSystem(options?: {
       let juvenile = false;
       let alive = true;
       let targetAlt: number | null = null;
+      let bioHealth = 1;
+      let bioHunger = 0.2;
+      let bioSatiety = 0.8;
+      let bioLifeDays = computeIndividualLifeExpectancyDays(species, uniqueId);
+      let bioAgeDays: number | undefined;
 
       if (isFullSimEntity(entity)) {
         rx = entity.position.x * RENDER_HORIZONTAL_SCALE;
@@ -418,6 +454,23 @@ export function createAnimalSystem(options?: {
         rawState = entity.state;
         rawAnimState = entity.animState;
         juvenile = entity.juvenile;
+        bioHealth = THREE.MathUtils.clamp(entity.health, 0, 1);
+        bioHunger = THREE.MathUtils.clamp(entity.hunger, 0, 1);
+        bioSatiety =
+          typeof entity.satiety === 'number' && Number.isFinite(entity.satiety)
+            ? THREE.MathUtils.clamp(entity.satiety, 0, 1)
+            : THREE.MathUtils.clamp(1 - bioHunger, 0, 1);
+        if (
+          typeof entity.lifeExpectancyDays === 'number' &&
+          Number.isFinite(entity.lifeExpectancyDays) &&
+          entity.lifeExpectancyDays > 0
+        ) {
+          bioLifeDays = entity.lifeExpectancyDays;
+        }
+        bioAgeDays =
+          typeof entity.ageDays === 'number' && Number.isFinite(entity.ageDays)
+            ? Math.max(0, entity.ageDays)
+            : computeSeededInitialAgeDays(species, bioLifeDays, juvenile, uniqueId);
         scaleMul =
           typeof entity.scale === 'number' && entity.scale > 0
             ? entity.scale
@@ -440,6 +493,31 @@ export function createAnimalSystem(options?: {
         rawState = entity.state;
         rawAnimState = entity.animState;
         juvenile = Boolean(entity.juvenile);
+        bioHealth =
+          typeof entity.health === 'number' && Number.isFinite(entity.health)
+            ? THREE.MathUtils.clamp(entity.health, 0, 1)
+            : 1;
+        bioHunger =
+          typeof entity.hunger === 'number' && Number.isFinite(entity.hunger)
+            ? THREE.MathUtils.clamp(entity.hunger, 0, 1)
+            : typeof entity.satiety === 'number' && Number.isFinite(entity.satiety)
+              ? THREE.MathUtils.clamp(1 - entity.satiety, 0, 1)
+              : 0.2;
+        bioSatiety =
+          typeof entity.satiety === 'number' && Number.isFinite(entity.satiety)
+            ? THREE.MathUtils.clamp(entity.satiety, 0, 1)
+            : THREE.MathUtils.clamp(1 - bioHunger, 0, 1);
+        if (
+          typeof entity.lifeExpectancyDays === 'number' &&
+          Number.isFinite(entity.lifeExpectancyDays) &&
+          entity.lifeExpectancyDays > 0
+        ) {
+          bioLifeDays = entity.lifeExpectancyDays;
+        }
+        bioAgeDays =
+          typeof entity.ageDays === 'number' && Number.isFinite(entity.ageDays)
+            ? Math.max(0, entity.ageDays)
+            : computeSeededInitialAgeDays(species, bioLifeDays, juvenile, uniqueId);
         scaleMul =
           typeof entity.scale === 'number' && entity.scale > 0
             ? entity.scale
@@ -489,6 +567,14 @@ export function createAnimalSystem(options?: {
       agent.vz = rvz;
       agent.juvenile = juvenile;
       agent.scaleFactor = scaleMul;
+      agent.bio = {
+        health: bioHealth,
+        hunger: bioHunger,
+        satiety: bioSatiety,
+        ageDays: bioAgeDays ?? agent.bio.ageDays,
+        lifeExpectancyDays: bioLifeDays,
+        simState: rawState ?? agent.actionState,
+      };
 
       if (isNewlySpawned || immediate) {
         agent.displayScaleFactor = scaleMul;
@@ -851,6 +937,12 @@ export function createAnimalSystem(options?: {
     return n;
   };
 
+  const getAgentById = (id: string): AnimalAgent | undefined => {
+    const active = activeByEntityId.get(id);
+    if (active && active.root.visible) return active;
+    return agents.find((a) => a.root.visible && a.id === id);
+  };
+
   const dispose = () => {
     for (const agent of agents) {
       agent.mixer.stopAllAction();
@@ -871,6 +963,7 @@ export function createAnimalSystem(options?: {
     syncCounts,
     syncEntities,
     getVisibleCount,
+    getAgentById,
     dispose,
   };
 }
