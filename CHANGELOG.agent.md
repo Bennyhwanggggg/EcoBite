@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files) (PR #19)
+
+- **What:** Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files)
+- **Why:** Adds coastal & pelagic sea biomes, 12 marine fauna species, 4 biogenic marine foundation habitats, and a coupled 9-axis `MarineWaterState` ocean chemistry simulation to **EcoBite** (`mobile/`), rebased cleanly onto PR #18's modular `render/
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (43). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files) (PR #18)
 
 - **What:** Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files)
