@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files) (PR #16)
+
+- **What:** Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files)
+- **Why:** Updates EcoBite's spatial ecosystem simulation and Three.js spherical world renderer so player actions (**Diet**, **Food / Meal scans**, and **Health / Exercise events**) unfold **gradually over ~20–60s of live play** rather than snapping o
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (21). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files) (PR #15)
 
 - **What:** Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files)
