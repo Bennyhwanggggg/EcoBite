@@ -9,15 +9,19 @@ import { createWorld } from './render/createWorld';
 import { gameSessionToVisualSnapshot } from './render/simAdapter';
 import type { BiomeFocusTarget } from './render/terrain';
 import {
+  advanceSessionToWallClock,
   applyDiet,
   applyFood,
   applyHealth,
   createSession,
   deserializeSession,
+  MIN_OFFLINE_CATCHUP_SEC,
   populationCounts,
+  RealTimeSimClock,
   serializeSession,
   setAttributes,
   tick,
+  type DayCycleState,
   type GameSession,
   type SerializedGameSession,
 } from './sim';
@@ -38,6 +42,13 @@ declare global {
     __ecobiteHandlesCamera?: boolean;
     __ecobiteDebug?: {
       getSession: () => GameSession;
+      getDayCycle: () => DayCycleState;
+      setLocalHourOverride: (hour: number | null) => void;
+      simulateOfflineSeconds: (seconds: number) => {
+        elapsedWallSec: number;
+        cpuDurationMs: number;
+        integratedSubsteps: number;
+      };
       applyDiet: (attrs: AttributeVector) => void;
       applyFood: (attrs: Partial<AttributeVector>) => void;
       applyHealth: (attrs: Partial<AttributeVector>) => void;
@@ -79,11 +90,28 @@ function start(): void {
   }
 
   const world = createWorld(root, { initialMode });
+  const simClock = new RealTimeSimClock(Date.now());
   let loadedFromSavedSession = false;
-  let session: GameSession =
+
+  const stampSessionClock = (s: GameSession, nowMs: number): GameSession => {
+    const cycle = simClock.getDayCycle({
+      nowMs,
+      previewShowcase:
+        world.getMode() === 'preview' && simClock.getOverrideLocalHour() === null,
+    });
+    return {
+      ...s,
+      lastSimulatedAtMs: nowMs,
+      localHour: cycle.localHour,
+    };
+  };
+
+  let session: GameSession = stampSessionClock(
     initialMode === 'preview'
       ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
-      : createSession();
+      : createSession(),
+    simClock.getLastSimulatedAtMs(),
+  );
   world.applySnapshot(gameSessionToVisualSnapshot(session, { immediate: true }));
 
   let lastSave = 0;
@@ -100,8 +128,9 @@ function start(): void {
     lastVisualBucket = Math.floor(session.simTime * 10);
   };
 
-  const emitAutosave = () => {
-    const blob = serializeSession(session);
+  const emitAutosave = (nowMs = Date.now()) => {
+    session = stampSessionClock(session, nowMs);
+    const blob = serializeSession(session, { nowMs });
     cacheSessionLocally(session);
     postToShell({
       type: 'world:autosave',
@@ -181,7 +210,10 @@ function start(): void {
 
     postToShell({
       type: 'world:insights',
-      snapshot: buildWorldInsightsSnapshot(session, callouts),
+      snapshot: buildWorldInsightsSnapshot(session, callouts, {
+        nowMs: Date.now(),
+        overrideHour: simClock.getOverrideLocalHour(),
+      }),
     });
   };
 
@@ -207,6 +239,8 @@ function start(): void {
     const message = data as {
       type: string;
       session?: SerializedGameSession | null;
+      savedAtMs?: number;
+      nowMs?: number;
       attributes?: AttributeVector;
       source?: 'diet' | 'food' | 'health';
       immediate?: boolean;
@@ -218,19 +252,53 @@ function start(): void {
     };
 
     if (message.type === 'shell:load') {
+      const nowMs =
+        typeof message.nowMs === 'number' && Number.isFinite(message.nowMs)
+          ? message.nowMs
+          : Date.now();
+      let caughtUpSec = 0;
+
       if (message.session == null) {
         loadedFromSavedSession = false;
-        session =
+        session = stampSessionClock(
           world.getMode() === 'preview'
             ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
-            : createSession();
+            : createSession(),
+          nowMs,
+        );
       } else {
         loadedFromSavedSession = true;
-        session = deserializeSession(message.session);
+        let restored = deserializeSession(message.session);
+        const savedAnchorMs =
+          restored.lastSimulatedAtMs ??
+          (typeof message.savedAtMs === 'number' && Number.isFinite(message.savedAtMs)
+            ? message.savedAtMs
+            : undefined);
+
+        if (world.getMode() === 'play' && savedAnchorMs !== undefined) {
+          const catchUp = advanceSessionToWallClock(restored, {
+            lastSimulatedAtMs: savedAnchorMs,
+            nowMs,
+          });
+          restored = catchUp.session;
+          caughtUpSec = catchUp.elapsedWallSec;
+        }
+        session = stampSessionClock(restored, nowMs);
       }
+
+      simClock.syncAnchor(nowMs);
       prevAttrs = { ...session.attributes };
+      if (caughtUpSec >= 60) {
+        maybePushCallout(
+          `catchup-${Math.floor(session.simTime)}`,
+          'Ecosystem evolved while you were away — plants, water, and wildlife progressed in real time.',
+        );
+      }
       syncVisual({ immediate: true });
       emitInsights();
+      if (world.getMode() === 'play' && caughtUpSec >= 10) {
+        emitAutosave(nowMs);
+      }
     }
 
     if (message.type === 'shell:setAttributes' && message.attributes) {
@@ -267,13 +335,15 @@ function start(): void {
     }
 
     if (message.type === 'shell:reset') {
+      const nowMs = Date.now();
       loadedFromSavedSession = false;
-      session = createSession(Date.now() % 1_000_000);
+      session = stampSessionClock(createSession(nowMs % 1_000_000), nowMs);
+      simClock.syncAnchor(nowMs);
       callouts.length = 0;
       prevAttrs = { ...session.attributes };
       syncVisual({ immediate: true });
       emitInsights();
-      emitAutosave();
+      emitAutosave(nowMs);
     }
 
     if (
@@ -302,9 +372,27 @@ function start(): void {
 
     if (message.type === 'shell:pause') {
       simPaused = true;
+      simClock.pause(Date.now());
       world.setPaused(true);
     }
     if (message.type === 'shell:resume') {
+      const nowMs = Date.now();
+      const { elapsedOfflineSec } = simClock.resume(nowMs, {
+        catchUpBackgroundTime: world.getMode() === 'play',
+      });
+      if (world.getMode() === 'play' && elapsedOfflineSec >= MIN_OFFLINE_CATCHUP_SEC) {
+        const catchUp = advanceSessionToWallClock(session, {
+          lastSimulatedAtMs: simClock.getLastSimulatedAtMs(),
+          nowMs,
+        });
+        session = stampSessionClock(catchUp.session, nowMs);
+        simClock.syncAnchor(nowMs);
+        syncVisual({ immediate: elapsedOfflineSec >= 8 });
+        emitInsights();
+        emitAutosave(nowMs);
+      } else {
+        simClock.syncAnchor(nowMs);
+      }
       simPaused = false;
       world.setPaused(false);
     }
@@ -318,7 +406,22 @@ function start(): void {
 
     if (simPaused) return;
 
-    session = tick(session, 1 / 60);
+    const wallNowMs = Date.now();
+    const frameDelta = simClock.consumeFrameDelta(wallNowMs);
+    if (frameDelta.needsCatchUp) {
+      if (world.getMode() === 'play') {
+        const catchUp = advanceSessionToWallClock(session, {
+          lastSimulatedAtMs: frameDelta.previousSimulatedAtMs,
+          nowMs: wallNowMs,
+        });
+        session = stampSessionClock(catchUp.session, wallNowMs);
+      } else {
+        session = stampSessionClock(session, wallNowMs);
+      }
+      simClock.syncAnchor(wallNowMs);
+    } else if (frameDelta.liveDtSec > 0) {
+      session = tick(stampSessionClock(session, wallNowMs), frameDelta.liveDtSec);
+    }
 
     const visualBucket = Math.floor(session.simTime * 10);
     if (visualBucket !== lastVisualBucket) {
@@ -328,8 +431,9 @@ function start(): void {
 
     const counts = populationCounts(session);
     const rabbits = counts.rabbit ?? 0;
+    const cycle = world.getDayCycleState();
     setHudText(
-      `${world.greyboxLabel} · ${world.getMode()} · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · flora ${session.state.floraStands.length} · rabbits ${rabbits}`,
+      `${world.greyboxLabel} · ${world.getMode()} · ${cycle.formattedClock} (${cycle.phaseLabel}) · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · flora ${session.state.floraStands.length} · rabbits ${rabbits}`,
     );
 
     const now = performance.now();
@@ -339,13 +443,38 @@ function start(): void {
     }
     if (now - lastSave > 5000 && world.getMode() === 'play') {
       lastSave = now;
-      emitAutosave();
+      emitAutosave(wallNowMs);
     }
   };
   loop();
 
   window.__ecobiteDebug = {
     getSession: () => session,
+    getDayCycle: () => world.getDayCycleState(),
+    setLocalHourOverride: (hour) => {
+      simClock.setOverrideLocalHour(hour);
+      world.setLocalHourOverride(hour);
+      session = stampSessionClock(session, Date.now());
+      syncVisual({ immediate: true });
+      emitInsights();
+    },
+    simulateOfflineSeconds: (seconds) => {
+      const anchorMs = Date.now();
+      const futureMs = anchorMs + Math.max(0, seconds) * 1000;
+      const res = advanceSessionToWallClock(session, {
+        lastSimulatedAtMs: anchorMs,
+        nowMs: futureMs,
+      });
+      session = stampSessionClock(res.session, Date.now());
+      simClock.syncAnchor(Date.now());
+      syncVisual({ immediate: true });
+      emitInsights();
+      return {
+        elapsedWallSec: res.elapsedWallSec,
+        cpuDurationMs: res.cpuDurationMs,
+        integratedSubsteps: res.integratedSubsteps,
+      };
+    },
     applyDiet: (attrs) => {
       session = applyDiet(session, attrs);
       syncVisual();

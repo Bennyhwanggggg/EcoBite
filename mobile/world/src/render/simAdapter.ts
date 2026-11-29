@@ -43,6 +43,8 @@ export type PopulationVisual = {
 export type WorldVisualSnapshot = {
   simTime: number;
   worldSeed: number;
+  /** Optional local fractional hour in `[0, 24)` driving real-world day-night sky & lighting. */
+  localHour?: number;
   populations: PopulationVisual[];
   landCover: LandCoverFractions;
   entities?: AnimalEntity[];
@@ -114,6 +116,7 @@ export function sessionToVisualSnapshot(
   session: {
     simTime: number;
     worldSeed: number;
+    localHour?: number;
     effectiveAttributes?: AttributeVector;
     state?: {
       populations?: { speciesId: string; count: number }[];
@@ -172,6 +175,7 @@ export function sessionToVisualSnapshot(
   return {
     simTime: session.simTime,
     worldSeed: session.worldSeed,
+    localHour: session.localHour,
     populations,
     landCover,
     entities: session.state?.entities,
@@ -194,6 +198,7 @@ export function gameSessionToVisualSnapshot(
   return {
     simTime: session.simTime,
     worldSeed: session.worldSeed,
+    localHour: session.localHour,
     populations: ALL_SPECIES.map((speciesId) => ({
       speciesId,
       count: counts[speciesId] ?? 0,

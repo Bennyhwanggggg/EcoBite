@@ -233,13 +233,19 @@ function sanitizeEntities(
         sensoryRadius: isFiniteNumber(e.sensoryRadius)
           ? Math.max(1, e.sensoryRadius)
           : def.sensoryRadius,
-        speed: isFiniteNumber(e.speed) ? Math.max(0.2, e.speed) : def.speed,
+        speed: isFiniteNumber(e.speed)
+          ? Math.min(def.speed * 1.25, Math.max(def.speed * 0.75, e.speed))
+          : def.speed,
         sex: e.sex === 'male' ? 'male' : 'female',
         targetEntityId: typeof e.targetEntityId === 'string' ? e.targetEntityId : null,
         mateCooldownTimer: isFiniteNumber(e.mateCooldownTimer)
           ? Math.max(0, e.mateCooldownTimer)
           : 0,
         actionTimer: isFiniteNumber(e.actionTimer) ? Math.max(0, e.actionTimer) : 0,
+        turnRate: isFiniteNumber(e.turnRate) ? e.turnRate : 0,
+        bankRad: isFiniteNumber(e.bankRad) ? e.bankRad : 0,
+        sprintExhausted: Boolean(e.sprintExhausted),
+        phaseSeed: isFiniteNumber(e.phaseSeed) ? e.phaseSeed : undefined,
       });
     }
     return out;
@@ -442,7 +448,10 @@ function sanitizePondState(
 }
 
 /** Serialize full session (including entities, flora stands, pond state, reservoir & terrain) for single-slot autosave. */
-export function serializeSession(session: GameSession): SerializedGameSession {
+export function serializeSession(
+  session: GameSession,
+  options?: { nowMs?: number },
+): SerializedGameSession {
   const floraStands = session.state.floraStands ?? [];
   const populations = buildPopulationStocks(
     session.state.entities,
@@ -456,10 +465,17 @@ export function serializeSession(session: GameSession): SerializedGameSession {
       session.attributes),
   });
   const pendingImpulse = sanitizeEcologicalImpulse(session.state.pendingImpulse);
+  const stampedAtMs = isFiniteNumber(options?.nowMs)
+    ? options!.nowMs
+    : isFiniteNumber(session.lastSimulatedAtMs)
+      ? session.lastSimulatedAtMs
+      : Date.now();
 
   return {
     worldSeed: session.worldSeed,
     simTime: session.simTime,
+    lastSimulatedAtMs: stampedAtMs,
+    ...(isFiniteNumber(session.localHour) ? { localHour: session.localHour } : {}),
     attributes: clampAttributeVector({ ...session.attributes }),
     effectiveAttributes,
     state: {
@@ -510,6 +526,11 @@ export function deserializeSession(raw: unknown): GameSession {
   const blob = data as Partial<SerializedGameSession>;
   const seed = isFiniteNumber(blob.worldSeed) ? blob.worldSeed >>> 0 : 20261128;
   const simTime = isFiniteNumber(blob.simTime) ? Math.max(0, blob.simTime) : 0;
+  const lastSimulatedAtMs =
+    isFiniteNumber(blob.lastSimulatedAtMs) && blob.lastSimulatedAtMs > 0
+      ? blob.lastSimulatedAtMs
+      : undefined;
+  const localHour = isFiniteNumber(blob.localHour) ? blob.localHour : undefined;
 
   const attributes = clampAttributeVector({
     ...DEFAULT_ATTRIBUTES,
@@ -584,6 +605,8 @@ export function deserializeSession(raw: unknown): GameSession {
   return {
     worldSeed: seed,
     simTime,
+    ...(lastSimulatedAtMs !== undefined ? { lastSimulatedAtMs } : {}),
+    ...(localHour !== undefined ? { localHour } : {}),
     attributes,
     effectiveAttributes,
     state,

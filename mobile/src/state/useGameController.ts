@@ -94,6 +94,7 @@ export function useGameController({ bridgeRef }: Options) {
       const next: ShellSave = {
         ...saveRef.current,
         ...patch,
+        savedAt: patch?.savedAt ?? Date.now(),
         settings: patch?.settings ?? saveRef.current.settings,
         diet: patch?.diet ?? saveRef.current.diet,
       };
@@ -157,8 +158,16 @@ export function useGameController({ bridgeRef }: Options) {
       reduceMotion: saveRef.current.settings.reduceMotion,
     });
     if (usableSavedSession) {
+      const nowMs = Date.now();
+      const savedAtMs =
+        usableSavedSession.lastSimulatedAtMs ?? saveRef.current.savedAt;
       attrsRef.current = usableSavedSession.attributes;
-      bridgeRef.current?.post({ type: 'shell:load', session: usableSavedSession });
+      bridgeRef.current?.post({
+        type: 'shell:load',
+        session: usableSavedSession,
+        savedAtMs,
+        nowMs,
+      });
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
         attributes: usableSavedSession.attributes,
@@ -166,7 +175,11 @@ export function useGameController({ bridgeRef }: Options) {
     } else {
       const targetAttrs = dietToAttributes(saveRef.current.diet);
       attrsRef.current = targetAttrs;
-      bridgeRef.current?.post({ type: 'shell:load', session: null });
+      bridgeRef.current?.post({
+        type: 'shell:load',
+        session: null,
+        nowMs: Date.now(),
+      });
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
         attributes: targetAttrs,

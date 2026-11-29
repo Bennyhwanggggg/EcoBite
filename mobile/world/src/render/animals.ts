@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 
+import {
+  computeMediumSpeedMultiplier,
+  getSpeciesLocomotionProfile,
+  renderSpeedToMetersPerSec,
+  stepHeadingAndBank,
+  stepStrideAnimationPhase,
+} from '../sim/locomotion';
 import { ANIMAL_SPECIES, type AnimalSpeciesId } from '../sim/species';
 import type { AnimalEntity } from '../sim/types';
 import {
@@ -88,7 +95,9 @@ export type AnimalAgent = {
   vx: number;
   vz: number;
   heading: number;
+  desiredHeading: number;
   turnRate: number;
+  bankRad: number;
   actionState: AnimalActionState;
   juvenile: boolean;
   scaleFactor: number;
@@ -96,7 +105,10 @@ export type AnimalAgent = {
   spawnScaleBlend: number;
   dyingProgress: number;
   home: THREE.Vector3;
+  /** Stride-locked `[0, 2π)` locomotion cycle angle (`speed / strideLength`). */
   phase: number;
+  /** Calm `[0, 2π)` breathing / ear-twitch / head-scan phase. */
+  idlePhase: number;
   speed: number;
   liveDriven: boolean;
   stateTimer: number;
@@ -138,8 +150,8 @@ function resolveActionState(
 
   if (habitat === 'aerial') {
     if (!airborne) {
-      if (rawState === 'eat' || rawState === 'forage' || rawAnimState === 'eat') return 'eat';
-      return speedMag > 0.2 ? 'walk' : 'idle';
+      if (rawState === 'eat' || rawAnimState === 'eat') return 'eat';
+      return speedMag > 0.008 ? 'walk' : 'idle';
     }
     if (rawState === 'hunt') return 'hunt';
     return 'fly';
@@ -156,9 +168,9 @@ function resolveActionState(
   }
 
   if (rawState === 'hunt') return 'hunt';
-  if (rawState === 'eat' || rawState === 'forage' || rawAnimState === 'eat') return 'eat';
-  if (rawState === 'flee' || rawAnimState === 'run') return 'run';
-  if (rawAnimState === 'walk' || rawState === 'wander' || rawState === 'mate' || speedMag > 0.25) {
+  if (rawState === 'eat' || rawAnimState === 'eat') return 'eat';
+  if ((rawState === 'flee' || rawAnimState === 'run') && speedMag > 0.02) return 'run';
+  if (speedMag > 0.008 && (rawAnimState === 'walk' || rawState === 'wander' || rawState === 'forage' || rawState === 'mate')) {
     return 'walk';
   }
   return 'idle';
@@ -282,7 +294,9 @@ export function createAnimalSystem(options?: {
       vx: 0,
       vz: 0,
       heading: (idx * 1.7) % (Math.PI * 2),
+      desiredHeading: (idx * 1.7) % (Math.PI * 2),
       turnRate: 0,
+      bankRad: 0,
       actionState: defaultLocomotion(species, start.sample.height - terrain.waterLevel),
       juvenile: false,
       scaleFactor: 1,
@@ -291,12 +305,17 @@ export function createAnimalSystem(options?: {
       dyingProgress: 0,
       home: new THREE.Vector3(start.x, 0, start.z),
       phase: (idx * 1.13) % (Math.PI * 2),
-      speed: rig.spec.cruiseSpeed * (0.85 + ((idx * 7) % 5) * 0.07),
+      idlePhase: (idx * 0.79) % (Math.PI * 2),
+      speed: rig.spec.cruiseSpeed * (0.9 + ((idx * 7) % 5) * 0.05),
       liveDriven: false,
       stateTimer: 1.5 + (idx % 5) * 0.9,
     };
 
-    const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.5, 0, 0);
+    const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.5, 0, 0, {
+      strideLocked: true,
+      idlePhase: agent.idlePhase,
+      bankRad: 0,
+    });
     placeAgentOnSphere(agent, posed.verticalOffset);
     agents.push(agent);
     return agent;
@@ -383,6 +402,8 @@ export function createAnimalSystem(options?: {
       let rvx: number;
       let rvz: number;
       let heading: number | undefined;
+      let entityBankRad: number | undefined;
+      let entityTurnRate: number | undefined;
       let rawState: string | undefined;
       let rawAnimState: string | undefined;
       let scaleMul = 1;
@@ -396,6 +417,8 @@ export function createAnimalSystem(options?: {
         rvx = entity.velocity.vx * RENDER_HORIZONTAL_SCALE;
         rvz = entity.velocity.vz * RENDER_HORIZONTAL_SCALE;
         heading = entity.heading;
+        entityBankRad = entity.bankRad;
+        entityTurnRate = entity.turnRate;
         rawState = entity.state;
         rawAnimState = entity.animState;
         juvenile = entity.juvenile;
@@ -476,11 +499,23 @@ export function createAnimalSystem(options?: {
       }
 
       if (typeof heading === 'number' && Number.isFinite(heading)) {
+        agent.desiredHeading = heading;
         if (isNewlySpawned || immediate) {
           agent.heading = heading;
         }
-      } else if (Math.hypot(rvx, rvz) > 0.02 && (isNewlySpawned || immediate)) {
-        agent.heading = Math.atan2(rvx, rvz);
+      } else if (Math.hypot(rvx, rvz) > 0.005) {
+        const velHeading = Math.atan2(rvx, rvz);
+        agent.desiredHeading = velHeading;
+        if (isNewlySpawned || immediate) {
+          agent.heading = velHeading;
+        }
+      }
+
+      if (typeof entityBankRad === 'number' && Number.isFinite(entityBankRad) && (isNewlySpawned || immediate)) {
+        agent.bankRad = entityBankRad;
+      }
+      if (typeof entityTurnRate === 'number' && Number.isFinite(entityTurnRate) && (isNewlySpawned || immediate)) {
+        agent.turnRate = entityTurnRate;
       }
 
       const inWater = finalPos.sample.height < terrain.waterLevel - 0.03;
@@ -514,9 +549,14 @@ export function createAnimalSystem(options?: {
         agent.rig,
         agent.actionState,
         agent.phase,
-        Math.min(1.6, speedMag / Math.max(0.5, spec.cruiseSpeed)),
+        Math.min(1.8, speedMag / Math.max(0.03, spec.cruiseSpeed)),
         agent.turnRate,
         agent.dyingProgress,
+        {
+          strideLocked: true,
+          idlePhase: agent.idlePhase,
+          bankRad: agent.bankRad,
+        },
       );
       placeAgentOnSphere(agent, posed.verticalOffset);
     }
@@ -577,7 +617,11 @@ export function createAnimalSystem(options?: {
           species,
           homePt.sample.height - terrain.waterLevel,
         );
-        const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.6, 0, 0);
+        const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.6, 0, 0, {
+          strideLocked: true,
+          idlePhase: agent.idlePhase,
+          bankRad: 0,
+        });
         placeAgentOnSphere(agent, posed.verticalOffset);
         current.push(agent);
         totalVisible += 1;
@@ -674,38 +718,36 @@ export function createAnimalSystem(options?: {
         const dz = agent.targetZ - agent.z;
         const dist = Math.hypot(dx, dz);
 
-        if (agent.stateTimer <= 0 || dist < 0.55) {
-          pickAutonomousWaypoint(agent, clockAcc + agent.phase);
+        if (agent.stateTimer <= 0 || dist < 0.35) {
+          pickAutonomousWaypoint(agent, clockAcc + agent.idlePhase);
           const sample = terrain.sample(agent.x, agent.z);
           const relH = sample.height - terrain.waterLevel;
-          const roll = Math.abs(Math.sin(clockAcc * 1.9 + agent.phase * 3.1));
+          const profile = getSpeciesLocomotionProfile(agent.speciesId);
+          const roll = Math.abs(Math.sin(clockAcc * 1.7 + agent.idlePhase * 3.1));
 
           if (spec.habitat === 'aerial') {
-            agent.actionState = roll > 0.88 ? 'hunt' : 'fly';
-            agent.stateTimer = agent.actionState === 'hunt' ? 1.4 : 4.5;
+            agent.actionState = roll > 0.88 ? 'hunt' : roll < 0.22 ? 'idle' : 'fly';
+            agent.stateTimer =
+              agent.actionState === 'hunt'
+                ? 1.6
+                : agent.actionState === 'idle'
+                  ? profile.dutyCycle.pauseBoutSec
+                  : profile.dutyCycle.moveBoutSec;
           } else if (spec.habitat === 'aquatic') {
-            agent.actionState = roll > 0.85 && agent.speciesId === 'shark' ? 'hunt' : 'swim';
-            agent.stateTimer = 3.8;
+            agent.actionState = roll > 0.86 && agent.speciesId === 'shark' ? 'hunt' : 'swim';
+            agent.stateTimer = Math.max(2.5, profile.dutyCycle.moveBoutSec * 0.4);
           } else if (spec.habitat === 'amphibious' && relH < -0.06) {
             agent.actionState = 'swim';
-            agent.stateTimer = 3.2;
-          } else if (roll < 0.22) {
-            const isPred =
-              agent.speciesId === 'fox' ||
-              agent.speciesId === 'wolf' ||
-              agent.speciesId === 'bear' ||
-              agent.speciesId === 'crocodile';
-            agent.actionState = isPred ? 'hunt' : 'eat';
-            agent.stateTimer = 1.8 + roll * 3;
-          } else if (roll < 0.34) {
-            agent.actionState = 'idle';
-            agent.stateTimer = 1.4;
-          } else if (roll > 0.84) {
+            agent.stateTimer = Math.max(2.4, profile.dutyCycle.moveBoutSec);
+          } else if (roll < 0.38 && !profile.obligateContinuousMover) {
+            agent.actionState = roll < 0.18 ? 'eat' : 'idle';
+            agent.stateTimer = Math.max(1.4, profile.dutyCycle.pauseBoutSec);
+          } else if (roll > 0.9) {
             agent.actionState = 'run';
-            agent.stateTimer = 2.2;
+            agent.stateTimer = Math.min(2.6, profile.stamina.burstDurationSec * 0.5);
           } else {
             agent.actionState = 'walk';
-            agent.stateTimer = 3.6;
+            agent.stateTimer = Math.max(1.5, profile.dutyCycle.moveBoutSec);
           }
         }
 
@@ -714,57 +756,89 @@ export function createAnimalSystem(options?: {
           agent.actionState !== 'eat' &&
           (agent.actionState !== 'hunt' || spec.habitat !== 'terrestrial');
 
-        if (canMove && dist > 0.05) {
-          const mult = agent.actionState === 'run' ? 1.6 : 1;
-          const stepLen = Math.min(dist, agent.speed * mult * dt);
+        if (canMove && dist > 0.03) {
+          const sampleHere = terrain.sample(agent.x, agent.z);
+          const airborne = spec.habitat === 'aerial' && agent.actionState !== 'walk';
+          const mediumMult = computeMediumSpeedMultiplier(agent.speciesId, {
+            biome: sampleHere.biome,
+            slope: sampleHere.slope,
+            airborne,
+            tier: agent.actionState === 'run' ? 'burst' : 'cruise',
+          });
+          const profile = getSpeciesLocomotionProfile(agent.speciesId);
+          const tierRatio =
+            agent.actionState === 'run'
+              ? Math.min(2.8, profile.speedsMps.burst / Math.max(0.1, profile.speedsMps.cruise))
+              : 1;
+          const stepLen = Math.min(dist, agent.speed * mediumMult * tierRatio * dt);
           const candX = agent.x + (dx / dist) * stepLen;
           const candZ = agent.z + (dz / dist) * stepLen;
           const valid = terrain.constrainToHabitat(candX, candZ, spec.habitat);
           agent.x = valid.x;
           agent.z = valid.z;
+          agent.desiredHeading = Math.atan2(dx, dz);
         }
       }
 
       const movedX = agent.x - prevX;
       const movedZ = agent.z - prevZ;
-      const actualSpeed = dt > 1e-4 ? Math.hypot(movedX, movedZ) / dt : 0;
-      const speedNorm = THREE.MathUtils.clamp(
-        actualSpeed / Math.max(0.4, spec.cruiseSpeed),
-        0,
-        1.8,
-      );
+      const actualSpeedRu = dt > 1e-4 ? Math.hypot(movedX, movedZ) / dt : 0;
+      const sampleAfter = terrain.sample(agent.x, agent.z);
+      const inWaterNow =
+        spec.habitat === 'aquatic' ||
+        (spec.habitat === 'amphibious' && sampleAfter.height < terrain.waterLevel - 0.03);
+      const airborneNow =
+        spec.habitat === 'aerial' &&
+        agent.actionState !== 'idle' &&
+        agent.actionState !== 'eat' &&
+        agent.actionState !== 'walk';
 
-      if (Math.hypot(movedX, movedZ) > 0.0008) {
-        const desiredHeading = Math.atan2(movedX, movedZ);
-        let deltaYaw = desiredHeading - agent.heading;
-        while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-        while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-        const turnStep = deltaYaw * Math.min(1, dt * 8.5);
-        agent.heading += turnStep;
-        agent.turnRate = dt > 1e-4 ? turnStep / dt : 0;
-      } else {
-        agent.turnRate = THREE.MathUtils.damp(agent.turnRate, 0, 6, dt);
+      if (Math.hypot(movedX, movedZ) > 0.0002) {
+        agent.desiredHeading = Math.atan2(movedX, movedZ);
       }
 
-      const walkWeight = THREE.MathUtils.clamp(speedNorm, 0, 1);
-      agent.walkAction.setEffectiveWeight(walkWeight);
-      agent.idleAction.setEffectiveWeight(1 - walkWeight * 0.65);
+      const turnOut = stepHeadingAndBank(agent.speciesId, {
+        currentHeading: agent.heading,
+        desiredHeading: agent.desiredHeading,
+        prevTurnRate: agent.turnRate,
+        prevBankRad: agent.bankRad,
+        speedMps: renderSpeedToMetersPerSec(actualSpeedRu),
+        inWater: inWaterNow,
+        airborne: airborneNow,
+        dt,
+      });
+      agent.heading = turnOut.heading;
+      agent.turnRate = turnOut.turnRate;
+      agent.bankRad = turnOut.bankRad;
 
-      const phaseRate =
-        agent.actionState === 'idle' ||
-        agent.actionState === 'eat' ||
-        agent.actionState === 'hunt'
-          ? 2.2
-          : 1.6 + speedNorm * 2.4;
-      agent.phase += dt * phaseRate;
+      const phaseOut = stepStrideAnimationPhase(agent.speciesId, {
+        prevLocoPhase: agent.phase,
+        prevIdlePhase: agent.idlePhase,
+        renderSpeedRu: actualSpeedRu,
+        actionState: agent.actionState,
+        inWater: inWaterNow,
+        airborne: airborneNow,
+        entityScale: agent.displayScaleFactor,
+        dt,
+      });
+      agent.phase = phaseOut.locoPhase;
+      agent.idlePhase = phaseOut.idlePhase;
+
+      agent.walkAction.setEffectiveWeight(phaseOut.walkBlendWeight);
+      agent.idleAction.setEffectiveWeight(1 - phaseOut.walkBlendWeight * 0.65);
 
       const posed = poseAnimalRig(
         agent.rig,
         agent.actionState,
         agent.phase,
-        speedNorm,
+        phaseOut.normalizedSpeed,
         agent.turnRate,
         agent.dyingProgress,
+        {
+          strideLocked: true,
+          idlePhase: agent.idlePhase,
+          bankRad: agent.bankRad,
+        },
       );
       placeAgentOnSphere(agent, posed.verticalOffset);
     }

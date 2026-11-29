@@ -428,6 +428,14 @@ export type AnimalEntity = {
   targetEntityId: string | null;
   mateCooldownTimer: number;
   actionTimer: number;
+  /** Angular yaw velocity (rad/s) governed by species rotational inertia. */
+  turnRate?: number;
+  /** Aerodynamic / hydrodynamic roll bank angle (radians). */
+  bankRad?: number;
+  /** True while recovering from an anaerobic burst sprint below readyThreshold. */
+  sprintExhausted?: boolean;
+  /** Deterministic per-individual phase offset in [0, 2π) for intermittent bouts. */
+  phaseSeed?: number;
 };
 
 export type PopulationStock = {
@@ -485,6 +493,10 @@ export type SimSample = {
 export type GameSession = {
   worldSeed: number;
   simTime: number;
+  /** Unix wall-clock timestamp (`Date.now()`) when `simTime` was last integrated. */
+  lastSimulatedAtMs?: number;
+  /** Local fractional device hour in `[0, 24)` driving diel wildlife & solar/lunar rhythms. */
+  localHour?: number;
   /** Target player-selected attribute vector (diet / meal / health goal). */
   attributes: AttributeVector;
   /** Active smoothed biosphere drivers governing terrain, flora, pond, and wildlife. */
@@ -516,6 +528,9 @@ export type SerializedEcosystemState = {
 export type SerializedGameSession = {
   worldSeed: number;
   simTime: number;
+  /** Unix wall-clock timestamp (`Date.now()`) persisted for offline elapsed catch-up. */
+  lastSimulatedAtMs?: number;
+  localHour?: number;
   attributes: AttributeVector;
   effectiveAttributes?: AttributeVector;
   state: SerializedEcosystemState;

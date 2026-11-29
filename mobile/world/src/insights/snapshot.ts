@@ -6,10 +6,12 @@
 
 import {
   ALL_SPECIES,
+  computeRealWorldDayCycle,
   DEFAULT_POND_WATER_STATE,
   FLORA_SPECIES_IDS,
   FLORA_SPECIES_SPECS,
   populationCounts,
+  type DayCyclePhaseId,
   type EcosystemState,
   type FloraGroupId,
   type FloraSpeciesId,
@@ -56,8 +58,18 @@ export type PondTelemetry = PondWaterState & {
   hypoxiaRisk: HypoxiaRiskLevel;
 };
 
+export type DayCycleTelemetry = {
+  localHour: number;
+  formattedClock: string;
+  phase: DayCyclePhaseId;
+  phaseLabel: string;
+  isNight: boolean;
+};
+
 export type WorldInsightsSnapshot = {
   simTime: number;
+  lastSimulatedAtMs?: number;
+  dayCycle?: DayCycleTelemetry;
   populations: { speciesId: SpeciesId; count: number }[];
   landCover: GameSession['state']['landCover'];
   botanical?: BotanicalTelemetry;
@@ -217,10 +229,28 @@ export function populationsForInsights(
 export function buildWorldInsightsSnapshot(
   session: GameSession,
   callouts: InsightCallout[],
+  options?: { nowMs?: number; overrideHour?: number | null },
 ): WorldInsightsSnapshot {
   const { botanical, pond } = buildBotanicalAndPondTelemetry(session.state);
+  const resolvedCycle = computeRealWorldDayCycle({
+    nowMs: options?.nowMs ?? session.lastSimulatedAtMs,
+    overrideHour:
+      options?.overrideHour !== undefined
+        ? options.overrideHour
+        : session.localHour,
+  });
   return {
     simTime: session.simTime,
+    ...(typeof session.lastSimulatedAtMs === 'number'
+      ? { lastSimulatedAtMs: session.lastSimulatedAtMs }
+      : {}),
+    dayCycle: {
+      localHour: resolvedCycle.localHour,
+      formattedClock: resolvedCycle.formattedClock,
+      phase: resolvedCycle.phase,
+      phaseLabel: resolvedCycle.phaseLabel,
+      isNight: resolvedCycle.isNight,
+    },
     populations: populationsForInsights(session),
     landCover: { ...session.state.landCover },
     botanical,

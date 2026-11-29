@@ -137,7 +137,11 @@ export function HudChrome({
             accessibilityRole="button"
             accessibilityLabel={
               vm.hasWorldData
-                ? `Ecosystem health ${vm.health.score} percent ${vm.health.status}, ${vm.totalWildlife} wildlife, ${vm.health.season} day ${vm.health.day}. Tap for Insights.`
+                ? `Ecosystem health ${vm.health.score} percent ${vm.health.status}, ${vm.totalWildlife} wildlife, ${
+                    vm.dayCycle
+                      ? `${vm.dayCycle.formattedClock} ${vm.dayCycle.phaseLabel}, `
+                      : ''
+                  }${vm.health.season} day ${vm.health.day}. Tap for Insights.`
                 : 'Ecosystem status loading. Tap for Insights.'
             }
             style={({ pressed }) => [
@@ -169,9 +173,14 @@ export function HudChrome({
             <View style={styles.divider} />
 
             <View style={styles.statusSegment}>
-              <SunCycleIcon size={13} color={colors.sand} />
-              <Text style={styles.statusSecondary}>
-                {vm.health.season} · D{vm.health.day}
+              <SunCycleIcon
+                size={13}
+                color={vm.dayCycle?.isNight ? '#A8D0E6' : colors.sand}
+              />
+              <Text style={styles.statusSecondary} numberOfLines={1}>
+                {vm.dayCycle
+                  ? `${vm.dayCycle.formattedClock} · ${vm.dayCycle.phaseLabel}`
+                  : `${vm.health.season} · D${vm.health.day}`}
               </Text>
             </View>
           </Pressable>
