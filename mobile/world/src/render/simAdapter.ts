@@ -19,6 +19,7 @@ import type {
   FloraStand,
   GameSession,
   LandCover,
+  MarineWaterState,
   PondWaterState,
   SeasonName,
   TerrainGrid,
@@ -51,6 +52,7 @@ export type WorldVisualSnapshot = {
   terrain?: TerrainGrid;
   floraStands?: FloraStand[];
   pondState?: PondWaterState;
+  marineState?: MarineWaterState;
   effectiveAttributes?: AttributeVector;
   season?: SeasonName;
   /** When true (initial boot / load / reset), snap visual buffers instead of lerping from prior state. */
@@ -125,6 +127,7 @@ export function sessionToVisualSnapshot(
       terrain?: TerrainGrid;
       floraStands?: FloraStand[];
       pondState?: PondWaterState;
+      marineState?: MarineWaterState;
       effectiveAttributes?: AttributeVector;
     };
     attributes?: {
@@ -182,6 +185,7 @@ export function sessionToVisualSnapshot(
     terrain: session.state?.terrain,
     floraStands: session.state?.floraStands,
     pondState: session.state?.pondState,
+    marineState: session.state?.marineState,
     effectiveAttributes:
       session.effectiveAttributes ?? session.state?.effectiveAttributes,
     season: seasonNameFromPhase(seasonPhaseFromSimTime(session.simTime)),
@@ -208,6 +212,7 @@ export function gameSessionToVisualSnapshot(
     terrain: session.state.terrain,
     floraStands: session.state.floraStands,
     pondState: session.state.pondState,
+    marineState: session.state.marineState,
     effectiveAttributes:
       session.effectiveAttributes ??
       session.state.effectiveAttributes ??
@@ -220,7 +225,7 @@ export function gameSessionToVisualSnapshot(
 /** Deterministic mock for isolated render QA across all 14 animal species + 45-species flora + spatial terrain. */
 export function createMockVisualSnapshot(seed = 20261128, simTime = 0): WorldVisualSnapshot {
   const terrain = createTerrainGrid(seed);
-  const { floraStands, pondState } = createInitialFloraState(terrain, seed, {
+  const { floraStands, pondState, marineState } = createInitialFloraState(terrain, seed, {
     landIntensity: 0.18,
     waterDemand: 0.28,
     trophicPressure: 0.2,
@@ -239,6 +244,7 @@ export function createMockVisualSnapshot(seed = 20261128, simTime = 0): WorldVis
     terrain,
     floraStands,
     pondState,
+    marineState,
     season: seasonNameFromPhase(seasonPhaseFromSimTime(simTime)),
   };
 }

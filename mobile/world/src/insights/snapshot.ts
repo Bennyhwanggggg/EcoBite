@@ -6,7 +6,9 @@
 
 import {
   ALL_SPECIES,
+  computeCoralBleachingIndex,
   computeRealWorldDayCycle,
+  DEFAULT_MARINE_WATER_STATE,
   DEFAULT_POND_WATER_STATE,
   FLORA_SPECIES_IDS,
   FLORA_SPECIES_SPECS,
@@ -16,6 +18,7 @@ import {
   type FloraGroupId,
   type FloraSpeciesId,
   type GameSession,
+  type MarineWaterState,
   type PondWaterState,
   type SpeciesId,
 } from '../sim';
@@ -34,7 +37,8 @@ export type BotanicalBucketId =
   | 'meadow_flowers'
   | 'grass_fern_moss'
   | 'wetland_aquatic'
-  | 'regional_biomes';
+  | 'regional_biomes'
+  | 'marine_habitats';
 
 export type BotanicalGroupSummary = {
   id: BotanicalBucketId;
@@ -58,6 +62,11 @@ export type PondTelemetry = PondWaterState & {
   hypoxiaRisk: HypoxiaRiskLevel;
 };
 
+export type MarineTelemetry = MarineWaterState & {
+  hypoxiaRisk: HypoxiaRiskLevel;
+  coralBleachingIndex: number;
+};
+
 export type DayCycleTelemetry = {
   localHour: number;
   formattedClock: string;
@@ -74,6 +83,7 @@ export type WorldInsightsSnapshot = {
   landCover: GameSession['state']['landCover'];
   botanical?: BotanicalTelemetry;
   pond?: PondTelemetry;
+  marine?: MarineTelemetry;
   timeSeries: {
     t: number;
     populations: Record<string, number>;
@@ -127,6 +137,11 @@ const BOTANICAL_BUCKET_DEFS: readonly {
     label: 'Regional Biomes',
     sourceGroups: ['australian_pack', 'tropical_pack', 'desert_pack'],
   },
+  {
+    id: 'marine_habitats',
+    label: 'Coral Reefs & Kelp',
+    sourceGroups: ['marine_flora'],
+  },
 ] as const;
 
 export function classifyHypoxiaRisk(dissolvedOxygen: number): HypoxiaRiskLevel {
@@ -136,10 +151,18 @@ export function classifyHypoxiaRisk(dissolvedOxygen: number): HypoxiaRiskLevel {
   return 'none';
 }
 
-/** Compute exact 45-species botanical stand breakdown and pond oxygen telemetry. */
+export function classifyMarineHypoxiaRisk(dissolvedOxygenMgL: number): HypoxiaRiskLevel {
+  if (!Number.isFinite(dissolvedOxygenMgL)) return 'none';
+  if (dissolvedOxygenMgL < 2.8) return 'severe';
+  if (dissolvedOxygenMgL < 4.5) return 'moderate';
+  return 'none';
+}
+
+/** Compute exact 49-species botanical/marine stand breakdown and pond + ocean telemetry. */
 export function buildBotanicalAndPondTelemetry(state: EcosystemState): {
   botanical: BotanicalTelemetry;
   pond: PondTelemetry;
+  marine: MarineTelemetry;
 } {
   const stands = state.floraStands ?? [];
   const activeSpecies = new Set<FloraSpeciesId>();
@@ -200,6 +223,13 @@ export function buildBotanicalAndPondTelemetry(state: EcosystemState): {
     hypoxiaRisk: classifyHypoxiaRisk(rawPond.dissolvedOxygen),
   };
 
+  const rawMarine = state.marineState ?? DEFAULT_MARINE_WATER_STATE;
+  const marine: MarineTelemetry = {
+    ...rawMarine,
+    hypoxiaRisk: classifyMarineHypoxiaRisk(rawMarine.dissolvedOxygenMgL),
+    coralBleachingIndex: computeCoralBleachingIndex(rawMarine, 'staghorn_coral'),
+  };
+
   return {
     botanical: {
       totalStands: validStandCount,
@@ -211,6 +241,7 @@ export function buildBotanicalAndPondTelemetry(state: EcosystemState): {
       groups,
     },
     pond,
+    marine,
   };
 }
 
@@ -231,7 +262,7 @@ export function buildWorldInsightsSnapshot(
   callouts: InsightCallout[],
   options?: { nowMs?: number; overrideHour?: number | null },
 ): WorldInsightsSnapshot {
-  const { botanical, pond } = buildBotanicalAndPondTelemetry(session.state);
+  const { botanical, pond, marine } = buildBotanicalAndPondTelemetry(session.state);
   const resolvedCycle = computeRealWorldDayCycle({
     nowMs: options?.nowMs ?? session.lastSimulatedAtMs,
     overrideHour:
@@ -255,6 +286,7 @@ export function buildWorldInsightsSnapshot(
     landCover: { ...session.state.landCover },
     botanical,
     pond,
+    marine,
     timeSeries: session.samples.map((s) => ({
       t: s.simTime,
       populations: s.populations,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 
+import { poseMarineAnimalRig } from '../marineModels';
 import type { AnimalActionState, AnimalRig } from './rigTypes';
 
 export type PoseRigOptions = {
@@ -58,6 +59,9 @@ export function poseAnimalRig(
   const id = rig.speciesId;
   const strideLocked = Boolean(options?.strideLocked);
   const idlePhase = options?.idlePhase ?? phase;
+
+  const marinePose = poseMarineAnimalRig(rig, state, phase, speedNorm, turnRate, options);
+  if (marinePose) return marinePose;
 
   if (rig.spec.habitat === 'aerial') {
     if (state === 'idle' || state === 'eat' || state === 'walk') {

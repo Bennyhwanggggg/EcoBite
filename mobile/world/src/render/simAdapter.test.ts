@@ -42,9 +42,9 @@ describe('simAdapter & Ecosystem-2 spherical terrain integration', () => {
     );
   });
 
-  it('builds a mock snapshot spanning all 14 animal species and a 32x32 TerrainGrid', () => {
+  it('builds a mock snapshot spanning all 23 animal species and a 32x32 TerrainGrid', () => {
     const snap = createMockVisualSnapshot(7);
-    expect(snap.populations).toHaveLength(14);
+    expect(snap.populations).toHaveLength(23);
     expect(snap.terrain?.width).toBe(32);
     expect(snap.terrain?.height).toBe(32);
   });

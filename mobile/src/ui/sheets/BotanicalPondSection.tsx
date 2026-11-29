@@ -63,7 +63,9 @@ export function BotanicalPondSection({ botanical, pond, flora }: Props) {
           <View style={styles.cardHeader}>
             <View style={styles.headerLeft}>
               <SproutCrestIcon size={16} color={colors.moss} />
-              <Text style={styles.sectionCaps}>BOTANICAL DIVERSITY (45 CATALOG)</Text>
+              <Text style={styles.sectionCaps}>
+                BOTANICAL DIVERSITY ({botanical.catalogSpeciesTotal} CATALOG)
+              </Text>
             </View>
             <View style={styles.vigorPill}>
               <Text style={styles.vigorPillText}>

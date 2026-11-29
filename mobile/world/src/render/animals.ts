@@ -274,7 +274,7 @@ export function createAnimalSystem(options?: {
     walkAction.setEffectiveWeight(0);
 
     const speciesIdx = RENDER_ANIMAL_SPECIES.indexOf(species);
-    const start = terrain.findHabitatPoint(rig.spec.habitat, idx, speciesIdx);
+    const start = terrain.findHabitatPoint(rig.spec.habitat, idx, speciesIdx, species);
     group.add(rig.root);
 
     const agent: AnimalAgent = {
@@ -350,7 +350,7 @@ export function createAnimalSystem(options?: {
     const ang = agent.heading + Math.sin(stepSeed * 2.3 + agent.phase) * 1.65;
     const candX = agent.home.x + Math.cos(ang) * roamRadius;
     const candZ = agent.home.z + Math.sin(ang) * roamRadius;
-    const valid = terrain.constrainToHabitat(candX, candZ, spec.habitat);
+    const valid = terrain.constrainToHabitat(candX, candZ, spec.habitat, agent.speciesId);
     agent.targetX = valid.x;
     agent.targetZ = valid.z;
   }
@@ -462,7 +462,7 @@ export function createAnimalSystem(options?: {
       const finalPos =
         !alive || rawState === 'dying'
           ? { x: rx, z: rz, sample: terrain.sample(rx, rz) }
-          : terrain.constrainToHabitat(rx, rz, spec.habitat);
+          : terrain.constrainToHabitat(rx, rz, spec.habitat, species);
 
       const isNewlySpawned = !agent;
       if (!agent) {
@@ -608,7 +608,12 @@ export function createAnimalSystem(options?: {
         agent.displayScaleFactor = 1;
         agent.spawnScaleBlend = 1;
         agent.root.scale.setScalar(agent.rig.spec.scale);
-        const homePt = terrain.findHabitatPoint(agent.rig.spec.habitat, slotIndex, sIdx);
+        const homePt = terrain.findHabitatPoint(
+          agent.rig.spec.habitat,
+          slotIndex,
+          sIdx,
+          species,
+        );
         agent.home.set(homePt.x, 0, homePt.z);
         agent.x = homePt.x;
         agent.z = homePt.z;
@@ -701,7 +706,7 @@ export function createAnimalSystem(options?: {
           9.0,
           dt,
         );
-        const valid = terrain.constrainToHabitat(nextX, nextZ, spec.habitat);
+        const valid = terrain.constrainToHabitat(nextX, nextZ, spec.habitat, agent.speciesId);
         agent.x = valid.x;
         agent.z = valid.z;
         if (agent.targetAltitude !== null) {
@@ -773,7 +778,7 @@ export function createAnimalSystem(options?: {
           const stepLen = Math.min(dist, agent.speed * mediumMult * tierRatio * dt);
           const candX = agent.x + (dx / dist) * stepLen;
           const candZ = agent.z + (dz / dist) * stepLen;
-          const valid = terrain.constrainToHabitat(candX, candZ, spec.habitat);
+          const valid = terrain.constrainToHabitat(candX, candZ, spec.habitat, agent.speciesId);
           agent.x = valid.x;
           agent.z = valid.z;
           agent.desiredHeading = Math.atan2(dx, dz);

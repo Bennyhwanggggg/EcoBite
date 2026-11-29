@@ -16,18 +16,27 @@ import {
 } from './animals';
 import { createTerrainField } from './terrain';
 
-const EXPECTED_14_SPECIES = [
+const EXPECTED_23_SPECIES = [
   'rabbit',
   'deer',
   'fox',
   'wolf',
   'bear',
   'fish',
+  'clownfish',
+  'sardine',
+  'moon_jellyfish',
+  'common_octopus',
+  'manta_ray',
   'dolphin',
   'shark',
+  'humpback_whale',
   'turtle',
   'crocodile',
   'frog',
+  'shore_crab',
+  'sea_turtle',
+  'sea_otter',
   'bird',
   'falcon',
   'seagull',
@@ -101,16 +110,16 @@ function hasInvalidTransform(root: THREE.Object3D): boolean {
   return invalid;
 }
 
-describe('14-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sync', () => {
-  it('registers all 14 required species IDs aligned 1:1 with sim/species.ts', () => {
-    expect(RENDER_ANIMAL_SPECIES).toHaveLength(14);
-    expect([...ANIMAL_TYPES]).toEqual([...EXPECTED_14_SPECIES]);
+describe('23-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sync', () => {
+  it('registers all 23 required species IDs aligned 1:1 with sim/species.ts', () => {
+    expect(RENDER_ANIMAL_SPECIES).toHaveLength(23);
+    expect([...ANIMAL_TYPES]).toEqual([...EXPECTED_23_SPECIES]);
     expect([...ANIMAL_TYPES]).toEqual([...ANIMAL_SPECIES]);
   });
 
-  it('builds higher-detail sculpted flat-shaded low-poly rigs for all 14 species with proper anatomy and scale hierarchy', () => {
+  it('builds higher-detail sculpted flat-shaded low-poly rigs for all 23 species with proper anatomy and scale hierarchy', () => {
     const pool = new ModelResourcePool();
-    for (const species of EXPECTED_14_SPECIES) {
+    for (const species of EXPECTED_23_SPECIES) {
       const rig = buildAnimalRig(species, pool, 1);
       expect(rig.root).toBeInstanceOf(THREE.Group);
       const stats = countMeshesAndTriangles(rig.root);
@@ -191,7 +200,7 @@ describe('14-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
     const locoPhases = [0, 1.35, Math.PI * 1.65];
     const idlePhases = [0, 2.2];
 
-    for (const species of EXPECTED_14_SPECIES) {
+    for (const species of EXPECTED_23_SPECIES) {
       const rig = buildAnimalRig(species, pool, 2);
       for (const action of actions) {
         for (const locoPhase of locoPhases) {
@@ -215,9 +224,9 @@ describe('14-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
       }
     }
 
-    // Verify reduceMotion holds all 14 species in a clean, deterministic stationary pose.
+    // Verify reduceMotion holds all 23 species in a clean, deterministic stationary pose.
     const counts: Record<string, number> = {};
-    for (const species of EXPECTED_14_SPECIES) counts[species] = 1;
+    for (const species of EXPECTED_23_SPECIES) counts[species] = 1;
     const system = createAnimalSystem({ seed: 2026 });
     system.syncCounts(counts);
     system.update(0.25, false);
@@ -230,7 +239,7 @@ describe('14-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
         pos: a.root.position.clone(),
         headY: a.rig.headPivot.rotation.y,
       }));
-    expect(snapPositions).toHaveLength(14);
+    expect(snapPositions).toHaveLength(23);
     for (const s of snapPositions) {
       expect(s.headY).toBeCloseTo(0, 6);
     }
@@ -289,7 +298,7 @@ describe('14-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
     expect(system.getVisibleCount()).toBe(session.state.entities.length);
 
     const counts = populationCounts(session);
-    for (const species of EXPECTED_14_SPECIES) {
+    for (const species of EXPECTED_23_SPECIES) {
       expect(system.getVisibleCount(species)).toBe(counts[species] ?? 0);
     }
 

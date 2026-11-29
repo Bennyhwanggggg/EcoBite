@@ -1,5 +1,12 @@
 import { DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
 import { computeMediumSpeedMultiplier } from './locomotion';
+import {
+  isAnyWaterBiome,
+  isCoastalShoreTile,
+  isFreshwaterBiome,
+  isMarineBiome,
+  isSpeciesSalinitySafeOnTile,
+} from './marineWater';
 import { type AnimalSpeciesId, type LocomotionDomain } from './species';
 import type {
   BiomeType,
@@ -9,6 +16,8 @@ import type {
   TerrainGrid,
   TerrainTile,
 } from './types';
+
+export { isFreshwaterBiome, isMarineBiome };
 
 export const TERRAIN_GRID_SIZE = 32;
 export const PATCH_SIZE = 48;
@@ -24,6 +33,10 @@ export const MAX_FRONTIER_CONVERSIONS_PER_PULSE = 2;
 type TileStaticPotential = {
   /** Base continent/basin height before dynamic water-level offset. */
   baseHeight: number;
+  /** True when tile belongs to the eastern marine shelf & pelagic ocean basin (never inland pond). */
+  marineBasin: boolean;
+  /** Reef vs kelp latitudinal affinity in [0, 1] (`> 0.5` favors coral_reef, `<= 0.5` favors kelp_forest). */
+  reefAffinity: number;
   /** Slope magnitude in [0, 1]. */
   slope: number;
   /** Volcanic fissure heat potential in [0, 1] (highest near SW caldera). */
@@ -171,7 +184,7 @@ export function getTileAt(grid: TerrainGrid, x: number, z: number): TerrainTile 
 }
 
 export function isWaterBiome(biome: BiomeType): boolean {
-  return biome === 'water_deep' || biome === 'water_shallow';
+  return isAnyWaterBiome(biome);
 }
 
 export function tileWaterDepth(tile: Pick<TerrainTile, 'elevation'>): number {
@@ -199,10 +212,30 @@ export function isSafeForDomain(
   }
 }
 
-export function canAerialPerchOn(biome: BiomeType, speciesId: AnimalSpeciesId): boolean {
-  if (biome === 'lava' || biome === 'water_deep') return false;
+export function isSafeForSpecies(
+  speciesId: AnimalSpeciesId,
+  domain: LocomotionDomain,
+  tile: TerrainTile,
+  terrain?: TerrainGrid,
+): boolean {
+  return isSpeciesSalinitySafeOnTile(speciesId, domain, tile, terrain);
+}
+
+export function canAerialPerchOn(
+  biome: BiomeType,
+  speciesId: AnimalSpeciesId,
+  tile?: TerrainTile,
+  terrain?: TerrainGrid,
+): boolean {
+  if (biome === 'lava' || biome === 'water_deep' || biome === 'open_ocean') return false;
   if (speciesId === 'seagull') {
-    return biome === 'shore' || biome === 'water_shallow' || biome === 'grass';
+    if (biome === 'coastal_shelf' || biome === 'coral_reef' || biome === 'kelp_forest') {
+      return true;
+    }
+    if (biome === 'shore') {
+      return !tile || !terrain || isCoastalShoreTile(terrain, tile);
+    }
+    return false;
   }
   return !isWaterBiome(biome);
 }
@@ -236,14 +269,16 @@ function getStaticPotentials(
   if (cached) return cached;
 
   const rawHeights = new Float64Array(width * height);
+  const marineFlags = new Uint8Array(width * height);
   const potentials: TileStaticPotential[] = new Array(width * height);
 
   // Randomize landmark offsets subtly from seed while keeping distinct multi-biome zones.
-  const phaseA = (hash2D(seed, 11, 29) - 0.5) * 3.0;
-  const phaseB = (hash2D(seed, 47, 83) - 0.5) * 3.0;
+  const phaseA = (hash2D(seed, 11, 29) - 0.5) * 2.4;
+  const phaseB = (hash2D(seed, 47, 83) - 0.5) * 2.4;
 
   for (let gy = 0; gy < height; gy += 1) {
     for (let gx = 0; gx < width; gx += 1) {
+      const idx = gy * width + gx;
       const { x, z } = gridToWorld(gx, gy, width, height, patchSize);
       const nx = x / (patchSize * 0.5); // [-1, 1]
       const nz = z / (patchSize * 0.5); // [-1, 1]
@@ -251,33 +286,60 @@ function getStaticPotentials(
       const continentNoise = fbm2D(seed + 101, (nx + 1) * 2.1, (nz + 1) * 2.1, 3);
       const detailNoise = fbm2D(seed + 313, (nx + 1) * 4.4, (nz + 1) * 4.4, 2);
 
-      // Eastern / SE lake & sea basin + winding river/cove inlet.
+      // East-central inland freshwater lake & wetland pond (physically separated from sea).
       const lakeDist = Math.hypot(
-        (x - (9.5 + phaseA * 0.8)) / 10.8,
-        (z - (-3.5 + phaseB * 0.8)) / 9.8,
+        (x - (3.8 + phaseA * 0.35)) / 4.8,
+        (z - (-3.8 + phaseB * 0.45)) / 5.4,
       );
-      const coveDist = Math.hypot(
-        (x - (3.0 + phaseA * 0.5)) / 5.5,
-        (z - (4.5 - phaseB * 0.4)) / 4.8,
+      const pondDist = Math.hypot(
+        (x - (2.4 + phaseA * 0.25)) / 3.4,
+        (z - (0.6 - phaseB * 0.3)) / 3.4,
       );
-      const basinDepth =
-        Math.max(0, 1.18 - lakeDist) * 1.65 +
-        Math.max(0, 0.95 - coveDist) * 0.85;
+      const freshwaterDepth =
+        Math.max(0, 1.16 - lakeDist) * 1.62 +
+        Math.max(0, 0.92 - pondDist) * 0.58;
+
+      // Coastal divide ridge at x ~ 8.6..11.2 preventing freshwater/marine mixing,
+      // followed by the eastern sea shelf & pelagic open ocean (x > coastX).
+      const coastX =
+        11.8 +
+        Math.sin(nz * 2.5 + phaseA * 0.35) * 1.15 +
+        (detailNoise - 0.5) * 0.9;
+      const divideLift = Math.exp(-Math.pow((x - (coastX - 2.3)) / 1.5, 2)) * 0.56;
+      const seaOffset = x - coastX;
+      const isSeaSide = seaOffset > -0.5;
+      const seaBathymetry =
+        seaOffset > 0
+          ? 0.24 +
+            seaOffset * 0.175 +
+            Math.max(0, seaOffset - 5.8) * 0.15 +
+            (continentNoise - 0.5) * 0.22
+          : 0;
 
       // Northern / NW mountain range with snow peaks.
       const ridgeAxis =
-        Math.hypot((x - (-4.5 + phaseB * 0.7)) / 12.5, (z - -15.5) / 5.2);
+        Math.hypot((x - (-5.5 + phaseB * 0.6)) / 11.8, (z - -15.5) / 5.2);
       const ridgeNoise = 0.65 + 0.7 * fbm2D(seed + 577, (nx + 1) * 3.6, (nz + 1) * 3.6, 3);
-      const mountainLift = Math.max(0, 1.18 - ridgeAxis) * 2.95 * ridgeNoise;
+      const mountainLift = isSeaSide ? 0 : Math.max(0, 1.18 - ridgeAxis) * 2.95 * ridgeNoise;
 
-      const baseHeight =
-        0.42 +
-        (continentNoise - 0.45) * 0.95 +
-        (detailNoise - 0.5) * 0.28 +
-        mountainLift -
-        basinDepth;
+      let baseHeight: number;
+      if (seaOffset > 0) {
+        baseHeight = -seaBathymetry;
+        marineFlags[idx] = 1;
+      } else {
+        baseHeight =
+          0.44 +
+          (continentNoise - 0.45) * 0.9 +
+          (detailNoise - 0.5) * 0.26 +
+          mountainLift +
+          divideLift -
+          freshwaterDepth;
+        if (seaOffset > -1.4 && baseHeight < 0.08) {
+          baseHeight = 0.08 + (0 - seaOffset) * 0.08;
+        }
+      }
 
-      rawHeights[gy * width + gx] = baseHeight;
+      rawHeights[idx] = baseHeight;
     }
   }
 
@@ -298,7 +360,10 @@ function getStaticPotentials(
       // SW volcanic caldera vent (far from water basin so lava expands across land).
       const lavaDist = Math.hypot((x - -13.5) / 9.5, (z - 12.5) / 8.5);
       const fissureNoise = fbm2D(seed + 907, (nx + 1) * 3.2, (nz + 1) * 3.2, 3);
-      const volcanic = clamp01((1.22 - lavaDist) * 0.78 + (fissureNoise - 0.5) * 0.34);
+      const volcanic =
+        marineFlags[idx] === 1
+          ? 0
+          : clamp01((1.22 - lavaDist) * 0.78 + (fissureNoise - 0.5) * 0.34);
 
       // Western / central forest belt + meadow clearings + dry dirt transitions.
       const forestNoise = fbm2D(seed + 1201, (nx + 1) * 2.6, (nz + 1) * 2.6, 3);
@@ -306,14 +371,19 @@ function getStaticPotentials(
       const forestAffinity = clamp01(forestNoise * 0.72 + westBias * 0.42 - volcanic * 0.45);
 
       const flowerNoise = fbm2D(seed + 1553, (nx + 1) * 3.4, (nz + 1) * 3.4, 2);
-      const centralMeadowBias = clamp01(0.65 - Math.hypot(nx + 0.05, nz - 0.05) * 0.55);
-      const flowerAffinity = clamp01(flowerNoise * 0.68 + centralMeadowBias * 0.45 - volcanic * 0.5);
+      const centralMeadowBias = clamp01(0.68 - Math.hypot(nx + 0.02, nz - 0.18) * 0.55);
+      const flowerAffinity = clamp01(flowerNoise * 0.68 + centralMeadowBias * 0.48 - volcanic * 0.5);
 
       const dirtNoise = fbm2D(seed + 1907, (nx + 1) * 3.0, (nz + 1) * 3.0, 2);
       const dirtAffinity = clamp01(dirtNoise * 0.58 + volcanic * 0.52 + (1 - westBias) * 0.18);
 
+      const reefNoise = fbm2D(seed + 2311, (nx + 1) * 3.1, (nz + 1) * 3.1, 2);
+      const reefAffinity = clamp01(0.52 + nz * 0.62 + (reefNoise - 0.5) * 0.32);
+
       potentials[idx] = {
         baseHeight: rawHeights[idx]!,
+        marineBasin: marineFlags[idx] === 1,
+        reefAffinity,
         slope,
         volcanic,
         forestAffinity,
@@ -357,6 +427,27 @@ function evaluateTileBiomeDrive(
       };
     }
     return { targetBiome: 'lava', pressure: 0 };
+  }
+
+  if (pot.marineBasin && effectiveElevation < 0.0) {
+    if (effectiveElevation < -1.25) {
+      return {
+        targetBiome: 'open_ocean',
+        pressure: prevBiome === 'open_ocean' ? 0 : 0.18 + (-1.25 - effectiveElevation) * 0.9,
+      };
+    }
+    const biogenicVigor = 0.58 + attrs.recovery * 0.28 - attrs.pollution * 0.32;
+    if (effectiveElevation < -0.46 && biogenicVigor > 0.26) {
+      const marineHabitat: BiomeType = pot.reefAffinity > 0.5 ? 'coral_reef' : 'kelp_forest';
+      return {
+        targetBiome: marineHabitat,
+        pressure: prevBiome === marineHabitat ? 0 : 0.14 + biogenicVigor * 0.35,
+      };
+    }
+    return {
+      targetBiome: 'coastal_shelf',
+      pressure: prevBiome === 'coastal_shelf' ? 0 : 0.15 + Math.min(0.4, -effectiveElevation),
+    };
   }
 
   if (effectiveElevation < -0.52) {
@@ -476,7 +567,16 @@ function resolveSuccessionStepBiome(
     targetBiome === 'water_deep' &&
     prevBiome !== 'water_shallow'
   ) {
-    return isWaterBiome(prevBiome) ? 'water_deep' : 'water_shallow';
+    return isFreshwaterBiome(prevBiome) ? 'water_deep' : 'water_shallow';
+  }
+  if (prevBiome === 'open_ocean' && !isMarineBiome(targetBiome)) {
+    return 'coastal_shelf';
+  }
+  if (
+    (targetBiome === 'coral_reef' || targetBiome === 'kelp_forest') &&
+    !isMarineBiome(prevBiome)
+  ) {
+    return 'coastal_shelf';
   }
   if (
     prevBiome === 'dirt' &&
@@ -504,6 +604,14 @@ export function targetTileBiomass(biome: BiomeType, attrs: AttributeVector): num
       return clamp01(0.76 * (0.8 + attrs.recovery * 0.25 - attrs.pollution * 0.35));
     case 'water_deep':
       return clamp01(0.54 * (0.8 + attrs.recovery * 0.2 - attrs.pollution * 0.3));
+    case 'kelp_forest':
+      return clamp01(0.86 * (0.82 + attrs.recovery * 0.28 - attrs.pollution * 0.36));
+    case 'coral_reef':
+      return clamp01(0.78 * (0.82 + attrs.recovery * 0.28 - attrs.pollution * 0.4));
+    case 'coastal_shelf':
+      return clamp01(0.72 * (0.8 + attrs.recovery * 0.24 - attrs.pollution * 0.32));
+    case 'open_ocean':
+      return clamp01(0.48 * (0.8 + attrs.recovery * 0.18 - attrs.pollution * 0.26));
     case 'shore':
       return clamp01(0.32 * healthBoost);
     case 'mountain':
@@ -857,6 +965,10 @@ export function computeLandCoverFromTerrain(grid: TerrainGrid): LandCover {
         break;
       case 'water_deep':
       case 'water_shallow':
+      case 'coastal_shelf':
+      case 'coral_reef':
+      case 'kelp_forest':
+      case 'open_ocean':
         waterCount += 1;
         break;
       case 'lava':

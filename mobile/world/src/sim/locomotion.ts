@@ -1256,6 +1256,8 @@ export function isAquaticOrMarineWaterBiome(biome: string): boolean {
   return (
     biome === 'water_deep' ||
     biome === 'water_shallow' ||
+    biome === 'coastal_shelf' ||
+    biome === 'open_ocean' ||
     biome === 'ocean_coastal' ||
     biome === 'coral_reef' ||
     biome === 'kelp_forest' ||
@@ -1361,7 +1363,12 @@ export function computeMediumSpeedMultiplier(
 
   if (profile.id === 'shore_crab') {
     if (biome === 'coastal_shore' || biome === 'shore') return 1.0 * slopeFactor;
-    if (biome === 'ocean_coastal' || biome === 'coral_reef' || biome === 'kelp_forest') {
+    if (
+      biome === 'ocean_coastal' ||
+      biome === 'coastal_shelf' ||
+      biome === 'coral_reef' ||
+      biome === 'kelp_forest'
+    ) {
       return 0.78;
     }
     if (inWater) return 0.45;
@@ -1383,15 +1390,21 @@ export function computeMediumSpeedMultiplier(
   ) {
     if (!inWater) return 0.08;
     if (profile.id === 'clownfish') {
-      return biome === 'coral_reef' ? 1.05 : biome === 'ocean_coastal' ? 0.92 : 0.75;
+      return biome === 'coral_reef'
+        ? 1.05
+        : biome === 'ocean_coastal' || biome === 'coastal_shelf'
+          ? 0.92
+          : 0.75;
     }
     if (profile.id === 'humpback_whale') {
-      return biome === 'ocean_deep' ? 1.0 : 0.9;
+      return biome === 'ocean_deep' || biome === 'open_ocean' ? 1.0 : 0.9;
     }
     if (profile.id === 'manta_ray' && biome === 'kelp_forest') {
       return 0.9;
     }
-    if (biome === 'water_deep' || biome === 'ocean_deep') return 1.03;
+    if (biome === 'water_deep' || biome === 'ocean_deep' || biome === 'open_ocean') {
+      return 1.03;
+    }
     return 1.0;
   }
 

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   FLORA_CATALOG,
   FLORA_SPECIES_IDS,
+  isCoralSpecies,
   type FloraSeason,
   type FloraSpeciesId,
 } from '../flora';
@@ -23,7 +24,13 @@ const FLOATING_AQUATIC_SPECIES = new Set<FloraSpeciesId>([
   'common_duckweed',
 ]);
 
-const SUBMERGED_AQUATIC_SPECIES = new Set<FloraSpeciesId>(['rigid_hornwort']);
+const SUBMERGED_AQUATIC_SPECIES = new Set<FloraSpeciesId>([
+  'rigid_hornwort',
+  'staghorn_coral',
+  'brain_coral',
+  'giant_kelp',
+  'eelgrass',
+]);
 
 const EMERGENT_WETLAND_SPECIES = new Set<FloraSpeciesId>([
   'common_reed',
@@ -72,6 +79,8 @@ type TrackedStand = {
   displayFlowering: number;
   targetFruiting: number;
   displayFruiting: number;
+  targetBleaching: number;
+  displayBleaching: number;
   elevation: number;
   foliageVisible: boolean;
   blossomVisible: boolean;
@@ -316,9 +325,10 @@ export function createFloraSystem(options?: {
           sample = terrain.sample(rx, rz);
         }
       }
-      const maxBase = terrain.waterLevel - scaledHeight - 0.08;
+      const maxBase = terrain.waterLevel - scaledHeight - 0.06;
       const bedBase = sample.height + 0.04;
-      const elevation = Math.min(maxBase, Math.max(bedBase, terrain.waterLevel - 0.95));
+      const depthFloor = stand.speciesId === 'giant_kelp' ? 2.6 : 1.35;
+      const elevation = Math.min(maxBase, Math.max(bedBase, terrain.waterLevel - depthFloor));
       return { rx, rz, elevation, valid: elevation < terrain.waterLevel - 0.08 };
     }
 
@@ -415,8 +425,8 @@ export function createFloraSystem(options?: {
         yawQuat.setFromAxisAngle(upAxis, stand.yaw);
         baseQuat.copy(alignQuat).multiply(yawQuat);
 
-        if (!reduceMotion && !isFloating) {
-          const swayAmp = SUBMERGED_AQUATIC_SPECIES.has(speciesId) ? 0.038 : 0.016;
+        if (!reduceMotion && !isFloating && !isCoralSpecies(speciesId)) {
+          const swayAmp = SUBMERGED_AQUATIC_SPECIES.has(speciesId) ? 0.042 : 0.016;
           const sway = Math.sin(elapsedTime * 1.4 + stand.swayPhase) * swayAmp;
           tiltQuat.setFromAxisAngle(
             scratchOffset.set(1, 0, 0),
@@ -434,18 +444,27 @@ export function createFloraSystem(options?: {
         stand.foliageVisible = Boolean(bucket.foliageMesh && !winterBare);
         if (bucket.foliageMesh && !winterBare) {
           subQuat.copy(baseQuat);
-          if (stress > 0.02 && !isFloating) {
+          if (stress > 0.02 && !isFloating && !isCoralSpecies(speciesId)) {
             tiltQuat.setFromEuler(
               new THREE.Euler(stress * 0.14, 0, -stress * 0.18),
             );
             subQuat.multiply(tiltQuat);
           }
-          const yScale = growthScale * winterCompact * (1 - (isFloating ? 0 : stress * 0.18));
+          const yScale =
+            growthScale *
+            winterCompact *
+            (1 - (isFloating || isCoralSpecies(speciesId) ? 0 : stress * 0.18));
           scratchScale.set(growthScale, yScale, growthScale);
           scratchMat.compose(scratchPos, subQuat, scratchScale);
           bucket.foliageMesh.setMatrixAt(foliageIdx, scratchMat);
 
-          computeFloraFoliageTint(spec, currentSeason, stand.displayHealth, scratchColor);
+          computeFloraFoliageTint(
+            spec,
+            currentSeason,
+            stand.displayHealth,
+            scratchColor,
+            stand.displayBleaching,
+          );
           stand.foliageColorHex = scratchColor.getHex();
           bucket.foliageMesh.setColorAt(foliageIdx, scratchColor);
           foliageIdx += 1;
@@ -546,6 +565,7 @@ export function createFloraSystem(options?: {
       const clampedHealth = THREE.MathUtils.clamp(s.health, 0, 1);
       const clampedFlowering = THREE.MathUtils.clamp(s.flowering, 0, 1);
       const clampedFruiting = THREE.MathUtils.clamp(s.fruiting, 0, 1);
+      const clampedBleaching = THREE.MathUtils.clamp(s.bleaching ?? 0, 0, 1);
 
       let tracked = activeStands.get(s.id);
       if (!tracked || tracked.speciesId !== s.speciesId) {
@@ -572,6 +592,8 @@ export function createFloraSystem(options?: {
           displayFlowering: immediate ? clampedFlowering : 0,
           targetFruiting: clampedFruiting,
           displayFruiting: immediate ? clampedFruiting : 0,
+          targetBleaching: clampedBleaching,
+          displayBleaching: clampedBleaching,
           elevation: 0,
           foliageVisible: true,
           blossomVisible: false,
@@ -589,12 +611,14 @@ export function createFloraSystem(options?: {
         tracked.targetHealth = clampedHealth;
         tracked.targetFlowering = clampedFlowering;
         tracked.targetFruiting = clampedFruiting;
+        tracked.targetBleaching = clampedBleaching;
         if (immediate) {
           tracked.spawnBlend = 1;
           tracked.displayGrowth = tracked.targetGrowth;
           tracked.displayHealth = tracked.targetHealth;
           tracked.displayFlowering = tracked.targetFlowering;
           tracked.displayFruiting = tracked.targetFruiting;
+          tracked.displayBleaching = tracked.targetBleaching;
         }
       }
     }
@@ -645,13 +669,15 @@ export function createFloraSystem(options?: {
           stand.displayGrowth !== stand.targetGrowth ||
           stand.displayHealth !== stand.targetHealth ||
           stand.displayFlowering !== stand.targetFlowering ||
-          stand.displayFruiting !== stand.targetFruiting
+          stand.displayFruiting !== stand.targetFruiting ||
+          stand.displayBleaching !== stand.targetBleaching
         ) {
           stand.spawnBlend = 1;
           stand.displayGrowth = stand.targetGrowth;
           stand.displayHealth = stand.targetHealth;
           stand.displayFlowering = stand.targetFlowering;
           stand.displayFruiting = stand.targetFruiting;
+          stand.displayBleaching = stand.targetBleaching;
           anyDamped = true;
         }
         continue;
@@ -662,6 +688,7 @@ export function createFloraSystem(options?: {
       const prevH = stand.displayHealth;
       const prevFl = stand.displayFlowering;
       const prevFr = stand.displayFruiting;
+      const prevBl = stand.displayBleaching;
 
       const targetBlend = stand.senescing ? 0 : 1;
       stand.spawnBlend = THREE.MathUtils.damp(prevBlend, targetBlend, 3.2, dt);
@@ -669,6 +696,7 @@ export function createFloraSystem(options?: {
       stand.displayHealth = THREE.MathUtils.damp(prevH, stand.targetHealth, 3.6, dt);
       stand.displayFlowering = THREE.MathUtils.damp(prevFl, stand.targetFlowering, 4.8, dt);
       stand.displayFruiting = THREE.MathUtils.damp(prevFr, stand.targetFruiting, 4.8, dt);
+      stand.displayBleaching = THREE.MathUtils.damp(prevBl, stand.targetBleaching, 2.8, dt);
 
       if (stand.senescing && stand.spawnBlend <= 0.03) {
         activeStands.delete(id);
@@ -681,7 +709,8 @@ export function createFloraSystem(options?: {
         Math.abs(stand.displayGrowth - prevG) > 1e-4 ||
         Math.abs(stand.displayHealth - prevH) > 1e-4 ||
         Math.abs(stand.displayFlowering - prevFl) > 1e-4 ||
-        Math.abs(stand.displayFruiting - prevFr) > 1e-4
+        Math.abs(stand.displayFruiting - prevFr) > 1e-4 ||
+        Math.abs(stand.displayBleaching - prevBl) > 1e-4
       ) {
         anyDamped = true;
       }

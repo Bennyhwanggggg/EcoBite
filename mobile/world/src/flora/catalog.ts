@@ -1,3 +1,4 @@
+import { MARINE_FLORA_CATALOG } from './marineFlora';
 import {
   FLORA_SPECIES_IDS,
   type FloraSpeciesId,
@@ -2123,6 +2124,7 @@ export const FLORA_CATALOG: Record<FloraSpeciesId, FloraVisualSpec> = {
     growthFormNotes:
       'Hemispherical rounded mound of frosted silver-grey foliage holding bright yellow daisies high above on slender stalks.',
   },
+  ...MARINE_FLORA_CATALOG,
 };
 
 export function getFloraSpec(speciesId: FloraSpeciesId): FloraVisualSpec {

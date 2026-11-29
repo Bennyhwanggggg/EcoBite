@@ -30,8 +30,8 @@ function measureWorldSize(obj: THREE.Object3D): THREE.Vector3 {
 }
 
 describe('EcoBite botanical catalog & procedural 3D flora models', () => {
-  it('covers all 11 habitat categories and every canonical FloraSpeciesId 1:1', () => {
-    expect(FLORA_CATEGORIES).toHaveLength(11);
+  it('covers all 12 habitat categories and every canonical FloraSpeciesId 1:1', () => {
+    expect(FLORA_CATEGORIES).toHaveLength(12);
 
     const expectedByCategory: Record<(typeof FLORA_CATEGORIES)[number], FloraSpeciesId[]> = {
       temperate_tree: [
@@ -82,6 +82,7 @@ describe('EcoBite botanical catalog & procedural 3D flora models', () => {
       australian_pack: ['sydney_red_gum', 'old_man_banksia', 'flannel_flower'],
       tropical_pack: ['kapok', 'hanging_lobster_claw', 'bromeliad'],
       desert_pack: ['saguaro', 'foothill_palo_verde', 'brittlebush'],
+      marine_flora: ['staghorn_coral', 'brain_coral', 'giant_kelp', 'eelgrass'],
     };
 
     for (const category of FLORA_CATEGORIES) {

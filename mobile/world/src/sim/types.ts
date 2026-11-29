@@ -18,6 +18,7 @@ export const FLORA_GROUPS = [
   'australian_pack',
   'tropical_pack',
   'desert_pack',
+  'marine_flora',
 ] as const;
 
 export type FloraGroupId = (typeof FLORA_GROUPS)[number];
@@ -97,6 +98,15 @@ export const DESERT_PACK_SPECIES = [
   'brittlebush',
 ] as const;
 
+export const MARINE_FLORA_SPECIES = [
+  'staghorn_coral',
+  'brain_coral',
+  'giant_kelp',
+  'eelgrass',
+] as const;
+
+export type MarineFloraSpeciesId = (typeof MARINE_FLORA_SPECIES)[number];
+
 export const FLORA_SPECIES_IDS = [
   ...TEMPERATE_TREE_SPECIES,
   ...ASIAN_TREE_SPECIES,
@@ -109,6 +119,7 @@ export const FLORA_SPECIES_IDS = [
   ...AUSTRALIAN_PACK_SPECIES,
   ...TROPICAL_PACK_SPECIES,
   ...DESERT_PACK_SPECIES,
+  ...MARINE_FLORA_SPECIES,
 ] as const;
 
 export type FloraSpeciesId = (typeof FLORA_SPECIES_IDS)[number];
@@ -129,6 +140,7 @@ export const REGIONAL_PACKS = [
   'australian',
   'tropical',
   'desert',
+  'marine',
 ] as const;
 
 export type RegionalPackId = (typeof REGIONAL_PACKS)[number];
@@ -143,6 +155,7 @@ export const FLORA_LAYERS = [
   'emergent_wetland',
   'floating_aquatic',
   'submerged_aquatic',
+  'marine_foundation',
 ] as const;
 
 export type FloraLayer = (typeof FLORA_LAYERS)[number];
@@ -245,6 +258,27 @@ export type PondWaterState = {
   underwaterLight: number;
 };
 
+export type MarineWaterState = {
+  /** Sea-surface temperature in °C (healthy ~20.6 °C; >26 °C initiates coral bleaching & kelp stress). */
+  temperatureC: number;
+  /** Seawater pH (~7.55–8.26; healthy ~8.12; <7.95 indicates ocean acidification). */
+  pH: number;
+  /** Marine dissolved oxygen in mg/L (healthy ~7.6 mg/L; <4.2 moderate hypoxia, <2.6 dead zone). */
+  dissolvedOxygenMgL: number;
+  /** Practical salinity in PSU (healthy ~34.8 PSU vs ~0–0.5 PSU in inland freshwater ponds). */
+  salinityPsu: number;
+  /** Agricultural nitrogen/phosphorus runoff load in [0, 1]. */
+  nitrateLoad: number;
+  /** Suspended sediment & algal cloudiness in [0, 1] attenuating underwater PAR. */
+  turbidity: number;
+  /** Marine plastic, ghost-gear & chemical debris load in [0, 1]. */
+  plasticLoad: number;
+  /** Aragonite carbonate saturation state Ω_arag (~0.8–4.2; healthy ~3.45; <2.5 slows calcification). */
+  carbonateSaturation: number;
+  /** Shipping, sonar & harvest acoustic/fishing disturbance in [0, 1]. */
+  acousticDisturbance: number;
+};
+
 export type FloraStand = {
   id: string;
   speciesId: FloraSpeciesId;
@@ -263,6 +297,8 @@ export type FloraStand = {
   flowering: number;
   /** Current fruit / berry / seed / acorn load in [0, 1]. */
   fruiting: number;
+  /** Progressive coral bleaching index in [0, 1] for reef corals (`0` = vibrant, `1` = chalk-white). */
+  bleaching?: number;
   /** Stand age in sim-seconds. */
   age: number;
 };
@@ -281,12 +317,17 @@ export type SerializedFloraStand = {
   health: number;
   flowering: number;
   fruiting: number;
+  bleaching?: number;
   age?: number;
 };
 
 export const BIOME_TYPES = [
   'water_deep',
   'water_shallow',
+  'coastal_shelf',
+  'coral_reef',
+  'kelp_forest',
+  'open_ocean',
   'shore',
   'grass',
   'flower_meadow',
@@ -470,6 +511,7 @@ export type EcosystemState = {
   terrain: TerrainGrid;
   floraStands: FloraStand[];
   pondState: PondWaterState;
+  marineState: MarineWaterState;
   tileMicroclimates: TileMicroclimate[];
   populations: PopulationStock[];
   landCover: LandCover;
@@ -514,6 +556,7 @@ export type SerializedEcosystemState = {
   terrain?: SerializedTerrainGrid;
   floraStands?: SerializedFloraStand[];
   pondState?: PondWaterState;
+  marineState?: Partial<MarineWaterState>;
   populations: PopulationStock[];
   landCover: LandCover;
   effectiveAttributes?: AttributeVector;

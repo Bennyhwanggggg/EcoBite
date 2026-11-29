@@ -68,7 +68,8 @@ export type BotanicalBucketId =
   | 'meadow_flowers'
   | 'grass_fern_moss'
   | 'wetland_aquatic'
-  | 'regional_biomes';
+  | 'regional_biomes'
+  | 'marine_habitats';
 
 export type BotanicalGroupSummary = {
   id: BotanicalBucketId;
@@ -97,6 +98,20 @@ export type PondTelemetry = {
   hypoxiaRisk?: HypoxiaRiskLevel;
 };
 
+export type MarineTelemetry = {
+  temperatureC: number;
+  pH: number;
+  dissolvedOxygenMgL: number;
+  salinityPsu: number;
+  nitrateLoad: number;
+  turbidity: number;
+  plasticLoad: number;
+  carbonateSaturation: number;
+  acousticDisturbance: number;
+  hypoxiaRisk?: HypoxiaRiskLevel;
+  coralBleachingIndex?: number;
+};
+
 export type DayCyclePhaseId =
   | 'night'
   | 'dawn'
@@ -121,6 +136,7 @@ export type InsightsSnapshot = {
   landCover: LandCover;
   botanical?: BotanicalTelemetry;
   pond?: PondTelemetry;
+  marine?: MarineTelemetry;
   timeSeries: TimeSeriesSample[];
   callouts: InsightCallout[];
 };
@@ -134,6 +150,7 @@ export type GameSessionState = {
   terrain?: unknown;
   floraStands?: unknown[];
   pondState?: PondTelemetry | unknown;
+  marineState?: MarineTelemetry | unknown;
   effectiveAttributes?: AttributeVector;
   pendingImpulse?: Partial<Record<keyof AttributeVector, number>>;
   nextEntitySeq?: number;

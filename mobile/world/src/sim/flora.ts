@@ -1,4 +1,17 @@
 import { DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
+import {
+  evaluateMarineFloraPerformance,
+  isCoralSpecies,
+  isMarineFloraSpecies,
+} from '../flora/marineFlora';
+import {
+  computeCoralBleachingIndex,
+  computeMarineWaterEquilibrium,
+  DEFAULT_MARINE_WATER_STATE,
+  isFreshwaterBiome,
+  isMarineBiome,
+  stepMarineWaterState,
+} from './marineWater';
 import type { AnimalSpeciesId } from './species';
 import {
   isWaterBiome,
@@ -16,6 +29,7 @@ import {
   FLORA_SPECIES_IDS,
   FLOWER_SPECIES,
   GRASS_BAMBOO_SPECIES,
+  MARINE_FLORA_SPECIES,
   REGIONAL_PACKS,
   SHRUB_SPECIES,
   TEMPERATE_TREE_SPECIES,
@@ -28,6 +42,7 @@ import {
   type FloraSpeciesId,
   type FloraSpeciesSpec,
   type FloraStand,
+  type MarineWaterState,
   type PondWaterState,
   type PopulationStock,
   type RegionalPackId,
@@ -59,6 +74,7 @@ export {
   FLOWER_SPECIES,
   GRASS_BAMBOO_SPECIES,
   isFloraSpeciesId,
+  MARINE_FLORA_SPECIES,
   REGIONAL_PACKS,
   SHRUB_SPECIES,
   TEMPERATE_TREE_SPECIES,
@@ -71,6 +87,7 @@ export {
   type FloraSpeciesId,
   type FloraSpeciesSpec,
   type FloraStand,
+  type MarineWaterState,
   type PondWaterState,
   type RegionalPackId,
   type SeasonName,
@@ -140,11 +157,14 @@ export function classifyPatchRegionalZone(
   tile: TerrainTile,
   patchSize = 48,
 ): RegionalPackId {
+  if (isMarineBiome(tile.biome)) {
+    return 'marine';
+  }
   const nx = tile.x / (patchSize * 0.5);
   const nz = tile.z / (patchSize * 0.5);
 
   if (
-    nx > 0.34 &&
+    nx > 0.08 &&
     nz > 0.25 &&
     tile.elevation >= -0.05 &&
     tile.elevation < 0.72 &&
@@ -765,6 +785,7 @@ export function createFloraStand(opts: {
   health?: number;
   flowering?: number;
   fruiting?: number;
+  bleaching?: number;
   age?: number;
   offsetX?: number;
   offsetZ?: number;
@@ -774,7 +795,7 @@ export function createFloraStand(opts: {
   const x = opts.tile.x + (opts.offsetX ?? 0);
   const z = opts.tile.z + (opts.offsetZ ?? 0);
   const y =
-    spec.layer === 'submerged_aquatic'
+    spec.layer === 'submerged_aquatic' || spec.layer === 'marine_foundation'
       ? Math.min(-0.12, opts.tile.elevation * 0.5)
       : spec.layer === 'floating_aquatic'
         ? 0
@@ -795,6 +816,9 @@ export function createFloraStand(opts: {
     health: clamp01(opts.health ?? 0.92),
     flowering: clamp01(opts.flowering ?? 0.25),
     fruiting: clamp01(opts.fruiting ?? 0.2),
+    ...(opts.bleaching !== undefined || isCoralSpecies(opts.speciesId)
+      ? { bleaching: clamp01(opts.bleaching ?? 0) }
+      : {}),
     age: Math.max(0, opts.age ?? 18),
   };
 }
@@ -804,6 +828,19 @@ function pickTileCandidateSpecies(
   climate: TileMicroclimate,
 ): FloraSpeciesId[] {
   if (tile.biome === 'lava' || tile.biome === 'snow_peak') return [];
+
+  if (tile.biome === 'coral_reef') {
+    return ['staghorn_coral', 'brain_coral'];
+  }
+  if (tile.biome === 'kelp_forest') {
+    return ['giant_kelp', 'eelgrass'];
+  }
+  if (tile.biome === 'coastal_shelf') {
+    return ['eelgrass', 'staghorn_coral', 'giant_kelp'];
+  }
+  if (tile.biome === 'open_ocean') {
+    return ['giant_kelp'];
+  }
 
   if (climate.wetlandZone === 'deep_water') {
     return ['rigid_hornwort', 'common_duckweed'];
@@ -889,7 +926,7 @@ export function computePondMetricsFromStands(
   let waterTileCount = 0;
   let shallowCount = 0;
   for (const tile of terrain.tiles) {
-    if (isWaterBiome(tile.biome)) {
+    if (isFreshwaterBiome(tile.biome)) {
       waterTileCount += 1;
       if (tile.biome === 'water_shallow') shallowCount += 1;
     }
@@ -1047,6 +1084,7 @@ export function createInitialFloraState(
 ): {
   floraStands: FloraStand[];
   pondState: PondWaterState;
+  marineState: MarineWaterState;
   tileMicroclimates: TileMicroclimate[];
   nextFloraSeq: number;
 } {
@@ -1066,13 +1104,19 @@ export function createInitialFloraState(
       tile.biome === 'forest' ||
       tile.biome === 'flower_meadow' ||
       tile.biome === 'water_shallow' ||
+      tile.biome === 'coral_reef' ||
+      tile.biome === 'kelp_forest' ||
       climate.wetlandZone === 'saturated_soil'
         ? 0.72
-        : tile.biome === 'grass' || climate.wetlandZone === 'damp_bank'
+        : tile.biome === 'grass' ||
+            tile.biome === 'coastal_shelf' ||
+            climate.wetlandZone === 'damp_bank'
           ? 0.55
           : tile.biome === 'water_deep'
             ? 0.38
-            : 0.32;
+            : tile.biome === 'open_ocean'
+              ? 0.14
+              : 0.32;
 
     if (nextFloraRng(rng) > densityChance) continue;
 
@@ -1138,10 +1182,17 @@ export function createInitialFloraState(
     ...DEFAULT_POND_WATER_STATE,
     ...metrics,
   };
+  const marineState = computeMarineWaterEquilibrium(attrs, stands, terrain);
+  for (const s of stands) {
+    if (isCoralSpecies(s.speciesId)) {
+      s.bleaching = computeCoralBleachingIndex(marineState, s.speciesId);
+    }
+  }
 
   return {
     floraStands: stands,
     pondState,
+    marineState,
     tileMicroclimates,
     nextFloraSeq: seq,
   };
@@ -1177,20 +1228,25 @@ export function stepFloraState(opts: {
   terrain: TerrainGrid;
   floraStands: readonly FloraStand[];
   pondState: PondWaterState;
+  marineState?: MarineWaterState;
   attrs: AttributeVector;
   simTime: number;
   dt: number;
   fishCount: number;
+  seaOtterCount?: number;
   nextFloraSeq: number;
   rng: { value: number };
   seasonPhaseOverride?: number;
 }): {
   floraStands: FloraStand[];
   pondState: PondWaterState;
+  marineState: MarineWaterState;
   tileMicroclimates: TileMicroclimate[];
   nextFloraSeq: number;
 } {
   const { terrain, attrs, simTime, dt, fishCount, rng } = opts;
+  const prevMarine = opts.marineState ?? DEFAULT_MARINE_WATER_STATE;
+  const seaOtterCount = opts.seaOtterCount ?? 2;
   const { width, height, tiles } = terrain;
   const seasonPhase =
     opts.seasonPhaseOverride ?? seasonPhaseFromSimTime(simTime);
@@ -1237,7 +1293,7 @@ export function stepFloraState(opts: {
   let pondWarmthSum = 0;
   let pondTileCount = 0;
   for (let i = 0; i < tiles.length; i += 1) {
-    if (isWaterBiome(tiles[i]!.biome)) {
+    if (isFreshwaterBiome(tiles[i]!.biome)) {
       pondWarmthSum += tileMicroclimates[i]!.summerHeat;
       pondTileCount += 1;
     }
@@ -1245,6 +1301,7 @@ export function stepFloraState(opts: {
   const avgPondWarmth = pondTileCount > 0 ? pondWarmthSum / pondTileCount : 0.5;
 
   const phenologyBlend = 1 - Math.exp(-0.45 * dt);
+  const bleachBlend = 1 - Math.exp(-0.18 * dt);
 
   for (const prev of opts.floraStands) {
     if (
@@ -1271,11 +1328,36 @@ export function stepFloraState(opts: {
     let healthDeltaPerSec: number;
     let floweringTarget = 0;
     let fruitingTarget = 0;
+    let bleachingTarget = prev.bleaching ?? 0;
 
     if (tile.biome === 'snow_peak') {
       // Gradual alpine freeze senescence rather than instant frame-0 removal.
       growthDeltaPerSec = -0.055;
       healthDeltaPerSec = -0.22;
+    } else if (isMarineFloraSpecies(prev.speciesId)) {
+      if (!isMarineBiome(tile.biome)) {
+        growthDeltaPerSec = -0.08;
+        healthDeltaPerSec = -0.35;
+      } else {
+        const mPerf = evaluateMarineFloraPerformance(
+          prev.speciesId,
+          tile,
+          prevMarine,
+          prev.growth,
+          seaOtterCount,
+        );
+        growthDeltaPerSec = mPerf.growthDeltaPerSec;
+        healthDeltaPerSec = mPerf.healthDeltaPerSec;
+        bleachingTarget = mPerf.bleachingTarget;
+        floweringTarget = isCoralSpecies(prev.speciesId)
+          ? clamp01(1 - bleachingTarget)
+          : 0.25;
+        fruitingTarget = prev.speciesId === 'giant_kelp' ? 0.65 : 0.3;
+      }
+    } else if (isMarineBiome(tile.biome)) {
+      // Osmotic salinity stress prevents freshwater/upland plants from colonizing seawater.
+      growthDeltaPerSec = -0.08;
+      healthDeltaPerSec = -0.38;
     } else {
       const perf = evaluateFloraPerformance(spec, climate, prev.growth, {
         pondState: opts.pondState,
@@ -1321,7 +1403,7 @@ export function stepFloraState(opts: {
     }
 
     const y =
-      spec.layer === 'submerged_aquatic'
+      spec.layer === 'submerged_aquatic' || spec.layer === 'marine_foundation'
         ? Math.min(-0.12, tile.elevation * 0.5)
         : spec.layer === 'floating_aquatic'
           ? 0
@@ -1338,6 +1420,14 @@ export function stepFloraState(opts: {
       fruiting: clamp01(
         prev.fruiting + (fruitingTarget - prev.fruiting) * phenologyBlend,
       ),
+      ...(isCoralSpecies(prev.speciesId)
+        ? {
+            bleaching: clamp01(
+              (prev.bleaching ?? 0) +
+                (bleachingTarget - (prev.bleaching ?? 0)) * bleachBlend,
+            ),
+          }
+        : {}),
       age: prev.age + dt,
     });
   }
@@ -1375,13 +1465,21 @@ export function stepFloraState(opts: {
         const chosen =
           candidates[Math.floor(nextFloraRng(rng) * candidates.length)]!;
         const sproutGrowth = 0.12 + nextFloraRng(rng) * 0.08;
-        const check = evaluateFloraPerformance(
-          FLORA_SPECIES_SPECS[chosen],
-          climate,
-          sproutGrowth,
-          { pondState: opts.pondState, seasonPhase, pollution: attrs.pollution },
-        );
-        if (check.growthDeltaPerSec > 0 && check.healthDeltaPerSec >= -0.01) {
+        const canColonize = isMarineFloraSpecies(chosen)
+          ? isMarineBiome(probeTile.biome) &&
+            evaluateMarineFloraPerformance(chosen, probeTile, prevMarine, sproutGrowth, seaOtterCount)
+              .growthDeltaPerSec > 0
+          : !isMarineBiome(probeTile.biome) &&
+            (() => {
+              const check = evaluateFloraPerformance(
+                FLORA_SPECIES_SPECS[chosen],
+                climate,
+                sproutGrowth,
+                { pondState: opts.pondState, seasonPhase, pollution: attrs.pollution },
+              );
+              return check.growthDeltaPerSec > 0 && check.healthDeltaPerSec >= -0.01;
+            })();
+        if (canColonize) {
           nextStands.push(
             createFloraStand({
               id: `flora-${nextSeq}`,
@@ -1446,10 +1544,18 @@ export function stepFloraState(opts: {
     fishCount,
     avgPondWarmth,
   );
+  const marineState = stepMarineWaterState(
+    prevMarine,
+    attrs,
+    dt,
+    nextStands,
+    terrain,
+  );
 
   return {
     floraStands: nextStands,
     pondState,
+    marineState,
     tileMicroclimates,
     nextFloraSeq: nextSeq,
   };
@@ -1512,7 +1618,7 @@ function standUtilityForAnimal(
     return { utility: r.flowers * bloomLoad * 0.75 + coverBonus, toxic: 0 };
   }
 
-  if (animalId === 'fish' || animalId === 'seagull') {
+  if (animalId === 'fish') {
     if (
       spec.id === 'common_duckweed' ||
       spec.id === 'rigid_hornwort' ||
@@ -1527,6 +1633,27 @@ function standUtilityForAnimal(
         toxic: 0,
       };
     }
+    return { utility: 0, toxic: 0 };
+  }
+
+  if (
+    animalId === 'sea_turtle' ||
+    animalId === 'sardine' ||
+    animalId === 'clownfish' ||
+    animalId === 'shore_crab' ||
+    animalId === 'moon_jellyfish' ||
+    animalId === 'manta_ray' ||
+    animalId === 'seagull'
+  ) {
+    if (isMarineFloraSpecies(spec.id)) {
+      const coralPref = animalId === 'clownfish' && isCoralSpecies(spec.id) ? 0.65 : 0;
+      const grassPref = animalId === 'sea_turtle' && spec.id === 'eelgrass' ? 0.55 : 0;
+      return {
+        utility: (r.foliage * 0.9 + coralPref + grassPref) * vigor,
+        toxic: 0,
+      };
+    }
+    return { utility: 0, toxic: 0 };
   }
 
   return { utility: !r.toxicFoliage ? r.foliage * vigor * 0.4 : 0, toxic: 0 };

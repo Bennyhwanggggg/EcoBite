@@ -23,8 +23,8 @@ function findTileWhere(
   return found;
 }
 
-describe('3D world 45-species flora & pond rendering integration', () => {
-  it('compiles and caches faceted prototypes for all 45 canonical FloraSpeciesIds', () => {
+describe('3D world 49-species flora & pond rendering integration', () => {
+  it('compiles and caches faceted prototypes for all 49 canonical FloraSpeciesIds', () => {
     clearFloraPrototypeCache();
     expect(getFloraPrototypeCacheSize()).toBe(0);
 
@@ -35,12 +35,12 @@ describe('3D world 45-species flora & pond rendering integration', () => {
       expect(proto.structureGeo !== null || proto.foliageGeo !== null).toBe(true);
     }
 
-    expect(getFloraPrototypeCacheSize()).toBe(45);
+    expect(getFloraPrototypeCacheSize()).toBe(49);
     // Second pass hits cache 100%
     for (const speciesId of FLORA_SPECIES_IDS) {
       expect(getFloraPrototype(speciesId).speciesId).toBe(speciesId);
     }
-    expect(getFloraPrototypeCacheSize()).toBe(45);
+    expect(getFloraPrototypeCacheSize()).toBe(49);
   });
 
   it('places terrestrial, emergent, floating, and submerged species accurately along sphere radial normals', () => {

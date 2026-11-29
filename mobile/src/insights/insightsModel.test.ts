@@ -81,9 +81,9 @@ const full14Snapshot: InsightsSnapshot = {
   callouts: [{ id: 'w-1', at: 40, text: 'Canopy rebounded.' }],
 };
 
-describe('Insights 14-species count fidelity', () => {
-  it('defines all 14 canonical wildlife species across the 4 habitat domains', () => {
-    expect(WILDLIFE_ROSTER).toHaveLength(14);
+describe('Insights 23-species count fidelity', () => {
+  it('defines all 23 canonical wildlife species across the 4 habitat domains', () => {
+    expect(WILDLIFE_ROSTER).toHaveLength(23);
     expect(WILDLIFE_ROSTER.filter((s) => s.domain === 'land').map((s) => s.id)).toEqual([
       'rabbit',
       'deer',
@@ -93,12 +93,18 @@ describe('Insights 14-species count fidelity', () => {
     ]);
     expect(WILDLIFE_ROSTER.filter((s) => s.domain === 'water').map((s) => s.id)).toEqual([
       'fish',
+      'clownfish',
+      'sardine',
+      'moon_jellyfish',
+      'common_octopus',
+      'manta_ray',
       'dolphin',
       'shark',
+      'humpback_whale',
     ]);
     expect(
       WILDLIFE_ROSTER.filter((s) => s.domain === 'amphibious').map((s) => s.id),
-    ).toEqual(['turtle', 'crocodile', 'frog']);
+    ).toEqual(['turtle', 'crocodile', 'frog', 'shore_crab', 'sea_turtle', 'sea_otter']);
     expect(WILDLIFE_ROSTER.filter((s) => s.domain === 'sky').map((s) => s.id)).toEqual([
       'bird',
       'falcon',
@@ -131,11 +137,20 @@ describe('Insights 14-species count fidelity', () => {
       wolf: 4,
       bear: 2,
       fish: 21,
+      clownfish: 0,
+      sardine: 0,
+      moon_jellyfish: 0,
+      common_octopus: 0,
+      manta_ray: 0,
       dolphin: 3,
       shark: 1,
+      humpback_whale: 0,
       turtle: 6,
       crocodile: 2,
       frog: 9,
+      shore_crab: 0,
+      sea_turtle: 0,
+      sea_otter: 0,
       bird: 12,
       falcon: 3,
       seagull: 7,
@@ -275,12 +290,12 @@ describe('Insights 14-species count fidelity', () => {
     const pctSum = vm.terrain.reduce((sum, t) => sum + t.fraction, 0);
     expect(pctSum).toBeCloseTo(1, 3);
 
-    // Botanical & pond telemetry flows end-to-end with 45-species catalog breakdown.
+    // Botanical & pond telemetry flows end-to-end with 49-species catalog breakdown.
     expect(vm.botanical.reported).toBe(true);
-    expect(vm.botanical.catalogSpeciesTotal).toBe(45);
+    expect(vm.botanical.catalogSpeciesTotal).toBe(49);
     expect(vm.botanical.totalStands).toBe(session.state.floraStands.length);
     expect(vm.botanical.activeSpeciesCount).toBeGreaterThan(10);
-    expect(vm.botanical.groups).toHaveLength(6);
+    expect(vm.botanical.groups).toHaveLength(7);
     expect(vm.pond.reported).toBe(true);
     expect(vm.pond.dissolvedOxygenPercent).toBeGreaterThan(0);
 

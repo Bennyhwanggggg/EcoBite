@@ -26,7 +26,7 @@ describe('populationCounts → insights bridge', () => {
     expect(snapshot.populations).toEqual(rows);
     expect(snapshot.simTime).toBe(session.simTime);
     expect(snapshot.landCover).toEqual(session.state.landCover);
-    expect(snapshot.botanical?.catalogSpeciesTotal).toBe(45);
+    expect(snapshot.botanical?.catalogSpeciesTotal).toBe(49);
     expect(snapshot.botanical?.totalStands).toBe(session.state.floraStands.length);
     expect(snapshot.botanical?.activeSpeciesCount).toBeGreaterThan(10);
     const groupStandSum = (snapshot.botanical?.groups ?? []).reduce(
