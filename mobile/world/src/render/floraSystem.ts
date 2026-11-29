@@ -62,6 +62,8 @@ type TrackedStand = {
   yaw: number;
   jitterScale: number;
   swayPhase: number;
+  spawnBlend: number;
+  senescing: boolean;
   targetGrowth: number;
   displayGrowth: number;
   targetHealth: number;
@@ -164,6 +166,8 @@ export function createFloraSystem(options?: {
   const activeStands = new Map<string, TrackedStand>();
   let currentSeason: FloraSeason = 'spring';
   let needsMatrixUpload = false;
+  let hasSyncedOnce = false;
+  let lastElapsedTime = 0;
 
   const upAxis = new THREE.Vector3(0, 1, 0);
   const scratchPos = new THREE.Vector3();
@@ -258,7 +262,10 @@ export function createFloraSystem(options?: {
       stand.gridY < simGrid.height
     ) {
       const tile = simGrid.tiles[stand.gridY * simGrid.width + stand.gridX];
-      if (tile && (tile.biome === 'lava' || tile.biome === 'snow_peak')) {
+      if (tile && tile.biome === 'lava') {
+        return { rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
+      }
+      if (tile && tile.biome === 'snow_peak' && !stand.senescing) {
         return { rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
       }
     }
@@ -267,7 +274,11 @@ export function createFloraSystem(options?: {
     let rz = stand.rz;
     let sample = terrain.sample(rx, rz);
 
-    if (sample.biome === 'lava' || sample.lavaIntensity >= 0.32 || sample.biome === 'snow_peak') {
+    if (
+      sample.biome === 'lava' ||
+      sample.lavaIntensity >= 0.32 ||
+      (sample.biome === 'snow_peak' && !stand.senescing)
+    ) {
       return { rx, rz, elevation: 0, valid: false };
     }
 
@@ -327,7 +338,10 @@ export function createFloraSystem(options?: {
     const grouped = new Map<FloraSpeciesId, TrackedStand[]>();
 
     for (const [id, stand] of [...activeStands.entries()]) {
-      const growthScale = (0.22 + 0.78 * stand.displayGrowth) * stand.jitterScale;
+      const growthScale =
+        (0.22 + 0.78 * stand.displayGrowth) *
+        stand.jitterScale *
+        stand.spawnBlend;
       const resolved = resolveStandCoordsAndElevation(
         stand,
         growthScale,
@@ -385,8 +399,14 @@ export function createFloraSystem(options?: {
 
       for (let i = 0; i < list.length; i += 1) {
         const stand = list[i]!;
-        const growthScale = (0.22 + 0.78 * stand.displayGrowth) * stand.jitterScale;
-        const stress = 1 - stand.displayHealth;
+        const growthScale =
+          (0.22 + 0.78 * stand.displayGrowth) *
+          stand.jitterScale *
+          stand.spawnBlend;
+        const stress = Math.min(
+          1,
+          1 - stand.displayHealth + (stand.senescing ? (1 - stand.spawnBlend) * 0.45 : 0),
+        );
 
         terrain.spherePoint(stand.rx, stand.rz, stand.elevation, scratchPos);
         terrain.sphereNormal(stand.rx, stand.rz, scratchNormal);
@@ -508,7 +528,9 @@ export function createFloraSystem(options?: {
     if (syncOpts?.season) {
       currentSeason = syncOpts.season;
     }
-    const immediate = syncOpts?.immediate ?? false;
+    const immediate = (syncOpts?.immediate ?? false) || !hasSyncedOnce;
+    hasSyncedOnce = true;
+
     const seenIds = new Set<string>();
     const limit = Math.min(stands.length, maxStands);
 
@@ -520,6 +542,10 @@ export function createFloraSystem(options?: {
       seenIds.add(s.id);
       const rx = s.x * RENDER_HORIZONTAL_SCALE;
       const rz = s.z * RENDER_HORIZONTAL_SCALE;
+      const clampedGrowth = THREE.MathUtils.clamp(s.growth, 0, 1);
+      const clampedHealth = THREE.MathUtils.clamp(s.health, 0, 1);
+      const clampedFlowering = THREE.MathUtils.clamp(s.flowering, 0, 1);
+      const clampedFruiting = THREE.MathUtils.clamp(s.fruiting, 0, 1);
 
       let tracked = activeStands.get(s.id);
       if (!tracked || tracked.speciesId !== s.speciesId) {
@@ -536,14 +562,16 @@ export function createFloraSystem(options?: {
           yaw: normA * Math.PI * 2,
           jitterScale: 0.92 + normB * 0.16,
           swayPhase: normA * Math.PI * 4,
-          targetGrowth: THREE.MathUtils.clamp(s.growth, 0, 1),
-          displayGrowth: THREE.MathUtils.clamp(s.growth, 0, 1),
-          targetHealth: THREE.MathUtils.clamp(s.health, 0, 1),
-          displayHealth: THREE.MathUtils.clamp(s.health, 0, 1),
-          targetFlowering: THREE.MathUtils.clamp(s.flowering, 0, 1),
-          displayFlowering: THREE.MathUtils.clamp(s.flowering, 0, 1),
-          targetFruiting: THREE.MathUtils.clamp(s.fruiting, 0, 1),
-          displayFruiting: THREE.MathUtils.clamp(s.fruiting, 0, 1),
+          spawnBlend: immediate ? 1 : 0.05,
+          senescing: false,
+          targetGrowth: clampedGrowth,
+          displayGrowth: immediate ? clampedGrowth : Math.min(clampedGrowth, 0.06),
+          targetHealth: clampedHealth,
+          displayHealth: clampedHealth,
+          targetFlowering: clampedFlowering,
+          displayFlowering: immediate ? clampedFlowering : 0,
+          targetFruiting: clampedFruiting,
+          displayFruiting: immediate ? clampedFruiting : 0,
           elevation: 0,
           foliageVisible: true,
           blossomVisible: false,
@@ -556,11 +584,13 @@ export function createFloraSystem(options?: {
         tracked.gridY = s.gridY;
         tracked.rx = rx;
         tracked.rz = rz;
-        tracked.targetGrowth = THREE.MathUtils.clamp(s.growth, 0, 1);
-        tracked.targetHealth = THREE.MathUtils.clamp(s.health, 0, 1);
-        tracked.targetFlowering = THREE.MathUtils.clamp(s.flowering, 0, 1);
-        tracked.targetFruiting = THREE.MathUtils.clamp(s.fruiting, 0, 1);
+        tracked.senescing = false;
+        tracked.targetGrowth = clampedGrowth;
+        tracked.targetHealth = clampedHealth;
+        tracked.targetFlowering = clampedFlowering;
+        tracked.targetFruiting = clampedFruiting;
         if (immediate) {
+          tracked.spawnBlend = 1;
           tracked.displayGrowth = tracked.targetGrowth;
           tracked.displayHealth = tracked.targetHealth;
           tracked.displayFlowering = tracked.targetFlowering;
@@ -569,27 +599,55 @@ export function createFloraSystem(options?: {
       }
     }
 
-    for (const id of [...activeStands.keys()]) {
-      if (!seenIds.has(id)) {
+    const simGrid = terrain.getSimGrid();
+    for (const [id, tracked] of [...activeStands.entries()]) {
+      if (seenIds.has(id)) continue;
+
+      const tile =
+        tracked.gridX >= 0 &&
+        tracked.gridX < simGrid.width &&
+        tracked.gridY >= 0 &&
+        tracked.gridY < simGrid.height
+          ? simGrid.tiles[tracked.gridY * simGrid.width + tracked.gridX]
+          : undefined;
+      const onLava = Boolean(tile && tile.biome === 'lava');
+
+      if (immediate || onLava) {
         activeStands.delete(id);
+      } else {
+        // Senesce smoothly: droop, discolor, and shrink before removal.
+        tracked.senescing = true;
+        tracked.targetHealth = 0;
+        tracked.targetGrowth = 0;
+        tracked.targetFlowering = 0;
+        tracked.targetFruiting = 0;
       }
     }
 
-    uploadInstances(0, immediate);
+    uploadInstances(lastElapsedTime, Boolean(syncOpts?.immediate));
   };
 
   let animAccum = 0;
 
   const update: FloraRenderSystem['update'] = (dt, elapsedTime, reduceMotion) => {
+    lastElapsedTime = elapsedTime;
     let anyDamped = false;
-    for (const stand of activeStands.values()) {
+
+    for (const [id, stand] of [...activeStands.entries()]) {
       if (reduceMotion) {
+        if (stand.senescing) {
+          activeStands.delete(id);
+          anyDamped = true;
+          continue;
+        }
         if (
+          stand.spawnBlend !== 1 ||
           stand.displayGrowth !== stand.targetGrowth ||
           stand.displayHealth !== stand.targetHealth ||
           stand.displayFlowering !== stand.targetFlowering ||
           stand.displayFruiting !== stand.targetFruiting
         ) {
+          stand.spawnBlend = 1;
           stand.displayGrowth = stand.targetGrowth;
           stand.displayHealth = stand.targetHealth;
           stand.displayFlowering = stand.targetFlowering;
@@ -599,17 +657,27 @@ export function createFloraSystem(options?: {
         continue;
       }
 
+      const prevBlend = stand.spawnBlend;
       const prevG = stand.displayGrowth;
       const prevH = stand.displayHealth;
       const prevFl = stand.displayFlowering;
       const prevFr = stand.displayFruiting;
 
-      stand.displayGrowth = THREE.MathUtils.damp(prevG, stand.targetGrowth, 5, dt);
-      stand.displayHealth = THREE.MathUtils.damp(prevH, stand.targetHealth, 5, dt);
-      stand.displayFlowering = THREE.MathUtils.damp(prevFl, stand.targetFlowering, 6, dt);
-      stand.displayFruiting = THREE.MathUtils.damp(prevFr, stand.targetFruiting, 6, dt);
+      const targetBlend = stand.senescing ? 0 : 1;
+      stand.spawnBlend = THREE.MathUtils.damp(prevBlend, targetBlend, 3.2, dt);
+      stand.displayGrowth = THREE.MathUtils.damp(prevG, stand.targetGrowth, 3.8, dt);
+      stand.displayHealth = THREE.MathUtils.damp(prevH, stand.targetHealth, 3.6, dt);
+      stand.displayFlowering = THREE.MathUtils.damp(prevFl, stand.targetFlowering, 4.8, dt);
+      stand.displayFruiting = THREE.MathUtils.damp(prevFr, stand.targetFruiting, 4.8, dt);
+
+      if (stand.senescing && stand.spawnBlend <= 0.03) {
+        activeStands.delete(id);
+        anyDamped = true;
+        continue;
+      }
 
       if (
+        Math.abs(stand.spawnBlend - prevBlend) > 1e-4 ||
         Math.abs(stand.displayGrowth - prevG) > 1e-4 ||
         Math.abs(stand.displayHealth - prevH) > 1e-4 ||
         Math.abs(stand.displayFlowering - prevFl) > 1e-4 ||
@@ -653,7 +721,10 @@ export function createFloraSystem(options?: {
   const getStandPlacement = (id: string): StandPlacementSnapshot | undefined => {
     const stand = activeStands.get(id);
     if (!stand) return undefined;
-    const growthScale = (0.22 + 0.78 * stand.displayGrowth) * stand.jitterScale;
+    const growthScale =
+      (0.22 + 0.78 * stand.displayGrowth) *
+      stand.jitterScale *
+      stand.spawnBlend;
     const spec = FLORA_CATALOG[stand.speciesId];
     const worldPos = terrain.spherePoint(stand.rx, stand.rz, stand.elevation);
     const radialNormal = terrain.sphereNormal(stand.rx, stand.rz);

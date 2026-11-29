@@ -110,6 +110,19 @@ function ridgedDetail(x: number, z: number, seed: number): number {
   return n1 * n1 * 0.68 + n2 * n2 * 0.32;
 }
 
+const BIOME_DIGEST_WEIGHT: Record<BiomeType, number> = {
+  water_deep: -3.7,
+  water_shallow: -1.9,
+  shore: 0.7,
+  grass: 1.3,
+  flower_meadow: 2.9,
+  forest: 4.7,
+  dirt: 6.1,
+  mountain: 8.3,
+  snow_peak: 10.9,
+  lava: 17.3,
+};
+
 export function createTerrainField(
   seed = 20261128,
   initialGrid?: TerrainGrid,
@@ -121,13 +134,13 @@ export function createTerrainField(
 
   function computeGridDigest(g: TerrainGrid): number {
     let acc = g.tiles.length;
-    for (let i = 0; i < g.tiles.length; i += 2) {
+    for (let i = 0; i < g.tiles.length; i += 1) {
       const t = g.tiles[i]!;
       acc +=
         t.elevation * 13.7 +
         t.grassBiomass * 7.3 +
         t.treeDensity * 5.1 +
-        (t.biome === 'lava' ? 4.3 : t.biome === 'water_deep' ? -1.7 : 0);
+        BIOME_DIGEST_WEIGHT[t.biome] * (1 + (i % 7) * 0.13);
     }
     return acc;
   }
@@ -299,7 +312,7 @@ export function createTerrainField(
     setSimGrid: (nextGrid: TerrainGrid): boolean => {
       simGrid = nextGrid;
       const digest = computeGridDigest(nextGrid);
-      const changed = Math.abs(digest - lastGridDigest) > 0.025;
+      const changed = Math.abs(digest - lastGridDigest) > 1e-4;
       if (changed) {
         lastGridDigest = digest;
         rebuildHabitatPools();

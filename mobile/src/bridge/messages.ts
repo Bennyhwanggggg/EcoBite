@@ -116,6 +116,8 @@ export type GameSessionState = {
   terrain?: unknown;
   floraStands?: unknown[];
   pondState?: PondTelemetry | unknown;
+  effectiveAttributes?: AttributeVector;
+  pendingImpulse?: Partial<Record<keyof AttributeVector, number>>;
   nextEntitySeq?: number;
   nextFloraSeq?: number;
   rngState?: number;
@@ -127,6 +129,7 @@ export type GameSessionSnapshot = {
   worldSeed: number;
   simTime: number;
   attributes: AttributeVector;
+  effectiveAttributes?: AttributeVector;
   state: GameSessionState;
   samples?: SimSample[];
   version: 1;
@@ -138,13 +141,20 @@ export type BiomeFocusId = 'forest' | 'lake' | 'mountains' | 'volcano';
 
 export type CameraAction = 'reset' | 'zoomIn' | 'zoomOut' | 'focusBiome';
 
+export type AttributeInputSource = 'diet' | 'food' | 'health';
+
 export type ShellToWorldMessage =
   | { type: 'shell:ready' }
   | { type: 'shell:mode'; mode: WorldMode }
   | { type: 'shell:load'; session: GameSessionSnapshot | null }
   | { type: 'shell:pause' }
   | { type: 'shell:resume' }
-  | { type: 'shell:setAttributes'; attributes: AttributeVector }
+  | {
+      type: 'shell:setAttributes';
+      attributes: AttributeVector;
+      source?: AttributeInputSource;
+      immediate?: boolean;
+    }
   | { type: 'shell:requestAutosave' }
   | { type: 'shell:reduceMotion'; reduceMotion: boolean }
   | { type: 'shell:camera'; action: CameraAction; biome?: BiomeFocusId }

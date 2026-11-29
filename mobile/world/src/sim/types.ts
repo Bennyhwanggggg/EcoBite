@@ -319,6 +319,18 @@ export type TerrainTile = {
   treeDensity: number;
 };
 
+/** Signed transient ecological impulse per attribute channel in [-1, 1]. */
+export type EcologicalImpulse = Record<keyof AttributeVector, number>;
+
+export type AttributeApplyOptions = {
+  /** When true (e.g. Homescreen preview showcase init), snap effectiveAttributes immediately. */
+  immediate?: boolean;
+  /** Optional input source tag for telemetry / impulse weighting. */
+  source?: 'diet' | 'food' | 'health';
+  /** Weight in [0, 1] when blending meal or health impulses into the ecological reservoir. */
+  impulseWeight?: number;
+};
+
 export type TerrainGrid = {
   width: number;
   height: number;
@@ -327,6 +339,8 @@ export type TerrainGrid = {
   sphereRadius: number;
   /** Row-major flat grid (`tiles[gy * width + gx]`). */
   tiles: TerrainTile[];
+  /** Accumulated sim-seconds toward the next bounded frontier biome succession pulse. */
+  successionAccum?: number;
 };
 
 /** Compact wire format for TerrainGrid inside single-slot autosave. */
@@ -339,6 +353,7 @@ export type SerializedTerrainGrid = {
   elevations: number[];
   grassBiomass: number[];
   treeDensity: number[];
+  successionAccum?: number;
 };
 
 export const ANIMAL_STATES = [
@@ -450,6 +465,10 @@ export type EcosystemState = {
   tileMicroclimates: TileMicroclimate[];
   populations: PopulationStock[];
   landCover: LandCover;
+  /** Smoothed active biosphere drivers (eases gradually toward `session.attributes + pendingImpulse`). */
+  effectiveAttributes?: AttributeVector;
+  /** Transient ecological impulse reservoir from logged meals & health events. */
+  pendingImpulse?: EcologicalImpulse;
   nextEntitySeq: number;
   nextFloraSeq: number;
   rngState: number;
@@ -466,7 +485,10 @@ export type SimSample = {
 export type GameSession = {
   worldSeed: number;
   simTime: number;
+  /** Target player-selected attribute vector (diet / meal / health goal). */
   attributes: AttributeVector;
+  /** Active smoothed biosphere drivers governing terrain, flora, pond, and wildlife. */
+  effectiveAttributes: AttributeVector;
   state: EcosystemState;
   /** Accumulator for fixed-timestep (not required in autosave; restored as 0). */
   timeAccumulator: number;
@@ -482,6 +504,8 @@ export type SerializedEcosystemState = {
   pondState?: PondWaterState;
   populations: PopulationStock[];
   landCover: LandCover;
+  effectiveAttributes?: AttributeVector;
+  pendingImpulse?: Partial<EcologicalImpulse>;
   nextEntitySeq?: number;
   nextFloraSeq?: number;
   rngState?: number;
@@ -493,6 +517,7 @@ export type SerializedGameSession = {
   worldSeed: number;
   simTime: number;
   attributes: AttributeVector;
+  effectiveAttributes?: AttributeVector;
   state: SerializedEcosystemState;
   samples?: SimSample[];
   version: 1;

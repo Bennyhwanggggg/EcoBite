@@ -9,6 +9,9 @@ import { createWorld } from './render/createWorld';
 import { gameSessionToVisualSnapshot } from './render/simAdapter';
 import type { BiomeFocusTarget } from './render/terrain';
 import {
+  applyDiet,
+  applyFood,
+  applyHealth,
   createSession,
   deserializeSession,
   populationCounts,
@@ -20,10 +23,26 @@ import {
 } from './sim';
 import { setHudText } from './ui/overlay';
 
+const PREVIEW_SHOWCASE_ATTRIBUTES: AttributeVector = {
+  landIntensity: 0.18,
+  waterDemand: 0.28,
+  trophicPressure: 0.2,
+  pollution: 0.06,
+  recovery: 0.82,
+  energy: 0.72,
+};
+
 declare global {
   interface Window {
     ReactNativeWebView?: { postMessage: (message: string) => void };
     __ecobiteHandlesCamera?: boolean;
+    __ecobiteDebug?: {
+      getSession: () => GameSession;
+      applyDiet: (attrs: AttributeVector) => void;
+      applyFood: (attrs: Partial<AttributeVector>) => void;
+      applyHealth: (attrs: Partial<AttributeVector>) => void;
+      advanceSeconds: (seconds: number) => void;
+    };
   }
 }
 
@@ -60,30 +79,24 @@ function start(): void {
   }
 
   const world = createWorld(root, { initialMode });
-  let session: GameSession = createSession();
-  if (initialMode === 'preview') {
-    session = setAttributes(session, {
-      landIntensity: 0.18,
-      waterDemand: 0.28,
-      trophicPressure: 0.2,
-      pollution: 0.06,
-      recovery: 0.82,
-      energy: 0.72,
-    });
-  }
-  world.applySnapshot(gameSessionToVisualSnapshot(session));
+  let loadedFromSavedSession = false;
+  let session: GameSession =
+    initialMode === 'preview'
+      ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
+      : createSession();
+  world.applySnapshot(gameSessionToVisualSnapshot(session, { immediate: true }));
 
   let lastSave = 0;
   let lastInsights = 0;
   let lastVisualBucket = -1;
-  let prevAttrs: AttributeVector | null = null;
+  let prevAttrs: AttributeVector | null = { ...session.attributes };
   /** When true, sim tick + interval autosave/insights stop (PRD: pause when backgrounded). */
   let simPaused = false;
   let lastHandledRaw: unknown = null;
   const callouts: InsightCallout[] = [];
 
-  const syncVisual = () => {
-    world.applySnapshot(gameSessionToVisualSnapshot(session));
+  const syncVisual = (opts?: { immediate?: boolean }) => {
+    world.applySnapshot(gameSessionToVisualSnapshot(session, opts));
     lastVisualBucket = Math.floor(session.simTime * 10);
   };
 
@@ -195,6 +208,8 @@ function start(): void {
       type: string;
       session?: SerializedGameSession | null;
       attributes?: AttributeVector;
+      source?: 'diet' | 'food' | 'health';
+      immediate?: boolean;
       reduceMotion?: boolean;
       enabled?: boolean;
       mode?: string;
@@ -203,17 +218,48 @@ function start(): void {
     };
 
     if (message.type === 'shell:load') {
-      session = deserializeSession(message.session ?? null);
+      if (message.session == null) {
+        loadedFromSavedSession = false;
+        session =
+          world.getMode() === 'preview'
+            ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
+            : createSession();
+      } else {
+        loadedFromSavedSession = true;
+        session = deserializeSession(message.session);
+      }
       prevAttrs = { ...session.attributes };
-      syncVisual();
+      syncVisual({ immediate: true });
       emitInsights();
     }
 
     if (message.type === 'shell:setAttributes' && message.attributes) {
-      session = setAttributes(session, message.attributes);
-      syncVisual();
+      const immediate =
+        Boolean(message.immediate) ||
+        (world.getMode() === 'preview' && !loadedFromSavedSession && !message.source);
+
+      if (immediate && !loadedFromSavedSession && session.simTime < 0.25) {
+        session = createSession(session.worldSeed, message.attributes);
+        prevAttrs = { ...session.attributes };
+        syncVisual({ immediate: true });
+      } else if (message.source === 'food') {
+        session = applyFood(session, message.attributes, { immediate });
+        syncVisual();
+      } else if (message.source === 'health') {
+        session = applyHealth(session, message.attributes, { immediate });
+        syncVisual();
+      } else if (message.source === 'diet') {
+        session = applyDiet(session, message.attributes, { immediate });
+        syncVisual();
+      } else {
+        session = setAttributes(session, message.attributes, { immediate });
+        syncVisual(immediate ? { immediate: true } : undefined);
+      }
+
       emitInsights();
-      emitAutosave();
+      if (world.getMode() === 'play') {
+        emitAutosave();
+      }
     }
 
     if (message.type === 'shell:requestAutosave') {
@@ -221,10 +267,11 @@ function start(): void {
     }
 
     if (message.type === 'shell:reset') {
+      loadedFromSavedSession = false;
       session = createSession(Date.now() % 1_000_000);
       callouts.length = 0;
-      prevAttrs = null;
-      syncVisual();
+      prevAttrs = { ...session.attributes };
+      syncVisual({ immediate: true });
       emitInsights();
       emitAutosave();
     }
@@ -296,6 +343,33 @@ function start(): void {
     }
   };
   loop();
+
+  window.__ecobiteDebug = {
+    getSession: () => session,
+    applyDiet: (attrs) => {
+      session = applyDiet(session, attrs);
+      syncVisual();
+      emitInsights();
+    },
+    applyFood: (attrs) => {
+      session = applyFood(session, attrs);
+      syncVisual();
+      emitInsights();
+    },
+    applyHealth: (attrs) => {
+      session = applyHealth(session, attrs);
+      syncVisual();
+      emitInsights();
+    },
+    advanceSeconds: (seconds: number) => {
+      const steps = Math.max(0, Math.round(seconds / (1 / 30)));
+      for (let i = 0; i < steps; i += 1) {
+        session = tick(session, 1 / 30);
+      }
+      syncVisual();
+      emitInsights();
+    },
+  };
 
   postToShell({ type: 'world:ready' });
 }

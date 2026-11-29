@@ -15,6 +15,7 @@
 import type {
   BotanicalGroupSummary,
   BotanicalTelemetry,
+  GameSessionSnapshot,
   HypoxiaRiskLevel,
   InsightCallout,
   InsightsSnapshot,
@@ -632,4 +633,27 @@ export function countLivingWildlife(populations: PopulationStock[] | undefined |
     sum += toExactCount(p.count);
   }
   return sum;
+}
+
+/**
+ * Detect pre-PR-#9 legacy v1 saves that lacked spatial `entities` and had
+ * all wildlife stocks driven to 0, so Continue World reseeds a living biosphere.
+ */
+export function isLegacyExtinctSave(
+  session: GameSessionSnapshot | null | undefined,
+): boolean {
+  if (!session) return false;
+  if (Array.isArray(session.state?.entities)) return false;
+  return countLivingWildlife(session.state?.populations) <= 0;
+}
+
+/**
+ * Only pre-hydrate cached `lastInsights` on boot when it already carries
+ * 45-species botanical & pond telemetry; older pre-PR-#15 snapshots wait for
+ * the immediate `world:insights` emitted on `shell:load`.
+ */
+export function shouldHydrateSavedInsights(
+  snapshot: InsightsSnapshot | null | undefined,
+): snapshot is InsightsSnapshot {
+  return Boolean(snapshot && snapshot.botanical != null && snapshot.pond != null);
 }

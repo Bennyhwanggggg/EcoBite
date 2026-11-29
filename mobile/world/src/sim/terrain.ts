@@ -15,6 +15,11 @@ export const PATCH_HALF_SIZE = PATCH_SIZE / 2;
 export const TILE_SIZE = PATCH_SIZE / TERRAIN_GRID_SIZE;
 export const SPHERE_RADIUS = 320;
 
+/** Interval in sim-seconds between bounded spatial frontier biome succession pulses. */
+export const BIOME_SUCCESSION_INTERVAL_SEC = 0.65;
+/** Maximum number of frontier tiles that may transition on a single succession pulse. */
+export const MAX_FRONTIER_CONVERSIONS_PER_PULSE = 2;
+
 type TileStaticPotential = {
   /** Base continent/basin height before dynamic water-level offset. */
   baseHeight: number;
@@ -344,6 +349,120 @@ function getStaticPotentials(
   return potentials;
 }
 
+function evaluateTileBiomeDrive(
+  pot: TileStaticPotential,
+  effectiveElevation: number,
+  neighborsTouchWater: boolean,
+  attrs: AttributeVector,
+  prevBiome?: BiomeType,
+): { targetBiome: BiomeType; pressure: number } {
+  // Lava expands under high pollution + landIntensity and cools along its outer margin under recovery.
+  const lavaThreshold = clamp(
+    0.79 - attrs.pollution * 0.36 - attrs.landIntensity * 0.09 + attrs.recovery * 0.08,
+    0.34,
+    0.9,
+  );
+  if (effectiveElevation > -0.15 && pot.volcanic >= lavaThreshold) {
+    const excess = pot.volcanic - lavaThreshold;
+    return {
+      targetBiome: 'lava',
+      pressure: prevBiome === 'lava' ? 0 : 0.16 + excess * 2.4,
+    };
+  }
+  if (prevBiome === 'lava') {
+    const coolingMargin = lavaThreshold - pot.volcanic;
+    const netRecovery = attrs.recovery - attrs.pollution;
+    if (netRecovery > 0.16 && coolingMargin > 0.015) {
+      return {
+        targetBiome: 'dirt',
+        pressure: 0.1 + coolingMargin * 1.4 + (netRecovery - 0.16) * 0.55,
+      };
+    }
+    return { targetBiome: 'lava', pressure: 0 };
+  }
+
+  if (effectiveElevation < -0.52) {
+    return {
+      targetBiome: 'water_deep',
+      pressure: prevBiome === 'water_deep' ? 0 : 0.18 + (-0.52 - effectiveElevation) * 1.3,
+    };
+  }
+  if (effectiveElevation < 0.0) {
+    return {
+      targetBiome: 'water_shallow',
+      pressure: prevBiome === 'water_shallow' ? 0 : 0.18 + Math.min(0.45, -effectiveElevation * 1.6),
+    };
+  }
+
+  if (effectiveElevation >= 2.35) {
+    return {
+      targetBiome: 'snow_peak',
+      pressure: prevBiome === 'snow_peak' ? 0 : 0.16 + (effectiveElevation - 2.35) * 0.9,
+    };
+  }
+  if (effectiveElevation >= 1.38) {
+    return {
+      targetBiome: 'mountain',
+      pressure: prevBiome === 'mountain' ? 0 : 0.16 + (effectiveElevation - 1.38) * 0.9,
+    };
+  }
+
+  if (effectiveElevation < 0.2 || (neighborsTouchWater && effectiveElevation < 0.38)) {
+    return {
+      targetBiome: 'shore',
+      pressure: prevBiome === 'shore' ? 0 : 0.15 + Math.max(0.02, 0.38 - effectiveElevation) * 0.9,
+    };
+  }
+
+  // Lowland competition between forest, flower_meadow, dirt, and grass (with mild resident inertia).
+  const forestScore =
+    pot.forestAffinity +
+    attrs.recovery * 0.24 -
+    attrs.landIntensity * 0.32 -
+    attrs.pollution * 0.16 +
+    (prevBiome === 'forest' ? 0.02 : 0);
+  const flowerScore =
+    pot.flowerAffinity +
+    attrs.recovery * 0.26 -
+    attrs.pollution * 0.34 -
+    attrs.landIntensity * 0.14 +
+    (prevBiome === 'flower_meadow' ? 0.02 : 0);
+  const dirtScore =
+    pot.dirtAffinity +
+    attrs.landIntensity * 0.34 +
+    attrs.pollution * 0.22 -
+    attrs.recovery * 0.22 +
+    (prevBiome === 'dirt' ? 0.02 : 0);
+
+  if (dirtScore > 0.66 && dirtScore >= forestScore && dirtScore >= flowerScore) {
+    return {
+      targetBiome: 'dirt',
+      pressure: prevBiome === 'dirt' ? 0 : 0.1 + (dirtScore - 0.66) * 1.7,
+    };
+  }
+  if (forestScore > 0.56 && forestScore >= flowerScore - 0.04) {
+    return {
+      targetBiome: 'forest',
+      pressure: prevBiome === 'forest' ? 0 : 0.1 + (forestScore - 0.56) * 1.7,
+    };
+  }
+  if (flowerScore > 0.62) {
+    return {
+      targetBiome: 'flower_meadow',
+      pressure: prevBiome === 'flower_meadow' ? 0 : 0.1 + (flowerScore - 0.62) * 1.7,
+    };
+  }
+
+  const grassLead = Math.max(
+    0.04,
+    0.62 - Math.max(forestScore, flowerScore, dirtScore - 0.04),
+  );
+  return {
+    targetBiome: 'grass',
+    pressure: prevBiome === 'grass' ? 0 : 0.08 + grassLead * 1.2,
+  };
+}
+
 function classifyTileBiome(
   pot: TileStaticPotential,
   effectiveElevation: number,
@@ -351,47 +470,43 @@ function classifyTileBiome(
   attrs: AttributeVector,
   prevBiome?: BiomeType,
 ): BiomeType {
-  // Lava expands under high pollution + landIntensity and cools only under restorative conditions.
-  const lavaThreshold = clamp(
-    0.79 - attrs.pollution * 0.36 - attrs.landIntensity * 0.09 + attrs.recovery * 0.08,
-    0.34,
-    0.9,
-  );
-  if (effectiveElevation > -0.15 && pot.volcanic >= lavaThreshold) {
-    return 'lava';
-  }
-  if (prevBiome === 'lava' && attrs.recovery - attrs.pollution <= 0.35) {
-    return 'lava';
-  }
+  return evaluateTileBiomeDrive(
+    pot,
+    effectiveElevation,
+    neighborsTouchWater,
+    attrs,
+    prevBiome,
+  ).targetBiome;
+}
 
-  if (effectiveElevation < -0.52) return 'water_deep';
-  if (effectiveElevation < 0.0) return 'water_shallow';
+/**
+ * Step intermediate pioneer stages rather than jumping straight across ecological extremes
+ * (e.g. cooled lava -> dirt -> grass -> forest/flower_meadow; deep water <-> shallow <-> shore).
+ */
+function resolveSuccessionStepBiome(
+  prevBiome: BiomeType,
+  targetBiome: BiomeType,
+): BiomeType {
+  if (prevBiome === targetBiome) return prevBiome;
+  if (targetBiome === 'lava') return 'lava';
+  if (prevBiome === 'lava') return 'dirt';
 
-  if (effectiveElevation >= 2.35) return 'snow_peak';
-  if (effectiveElevation >= 1.38) return 'mountain';
-
-  if (effectiveElevation < 0.2 || (neighborsTouchWater && effectiveElevation < 0.38)) {
-    return 'shore';
+  if (prevBiome === 'water_deep' && targetBiome !== 'water_shallow') {
+    return 'water_shallow';
   }
-
-  // Lowland competition between forest, flower_meadow, dirt, and grass.
-  const forestScore =
-    pot.forestAffinity + attrs.recovery * 0.24 - attrs.landIntensity * 0.32 - attrs.pollution * 0.16;
-  const flowerScore =
-    pot.flowerAffinity + attrs.recovery * 0.26 - attrs.pollution * 0.34 - attrs.landIntensity * 0.14;
-  const dirtScore =
-    pot.dirtAffinity + attrs.landIntensity * 0.34 + attrs.pollution * 0.22 - attrs.recovery * 0.22;
-
-  if (dirtScore > 0.66 && dirtScore >= forestScore && dirtScore >= flowerScore) {
-    return 'dirt';
+  if (
+    targetBiome === 'water_deep' &&
+    prevBiome !== 'water_shallow'
+  ) {
+    return isWaterBiome(prevBiome) ? 'water_deep' : 'water_shallow';
   }
-  if (forestScore > 0.56 && forestScore >= flowerScore - 0.04) {
-    return 'forest';
+  if (
+    prevBiome === 'dirt' &&
+    (targetBiome === 'forest' || targetBiome === 'flower_meadow')
+  ) {
+    return 'grass';
   }
-  if (flowerScore > 0.62) {
-    return 'flower_meadow';
-  }
-  return 'grass';
+  return targetBiome;
 }
 
 export function targetTileBiomass(biome: BiomeType, attrs: AttributeVector): number {
@@ -506,12 +621,15 @@ export function createTerrainGrid(
     tileSize,
     sphereRadius: SPHERE_RADIUS,
     tiles,
+    successionAccum: 0,
   };
 }
 
 /**
- * Evolve tile biomes, elevation, grassBiomass regrowth, and treeDensity over `dt`.
- * Preserves local grazing depletion while regrowing toward attribute-governed capacity.
+ * Evolve tile biomes progressively along neighboring frontiers, plus smooth elevation,
+ * grassBiomass regrowth, and treeDensity over `dt`.
+ * Never bulk-flips multiple 32x32 biome tiles at once: conversions step 1–2 frontier
+ * tiles per succession interval (`BIOME_SUCCESSION_INTERVAL_SEC`).
  */
 export function stepTerrainGrid(
   grid: TerrainGrid,
@@ -527,17 +645,152 @@ export function stepTerrainGrid(
     (attrs.pollution - 0.25) * 0.1 -
     (attrs.recovery - 0.5) * 0.1;
 
-  const elevBlend = 1 - Math.exp(-0.22 * dt);
-  const treeBlend = 1 - Math.exp(-0.18 * dt);
+  const elevBlend = 1 - Math.exp(-0.11 * dt);
+  const treeBlend = 1 - Math.exp(-0.14 * dt);
   const regrowthRate =
     (0.032 + attrs.recovery * 0.045 + attrs.energy * 0.01) *
     Math.max(0.15, 1 - attrs.pollution * 0.65);
 
   const nextElevations = new Float64Array(width * height);
+  const prevBiomeCounts = new Map<BiomeType, number>();
   for (let i = 0; i < grid.tiles.length; i += 1) {
-    const prevElev = grid.tiles[i]!.elevation;
+    const tile = grid.tiles[i]!;
+    prevBiomeCounts.set(tile.biome, (prevBiomeCounts.get(tile.biome) ?? 0) + 1);
+    const prevElev = tile.elevation;
     const targetElev = potentials[i]!.baseHeight + targetWaterShift;
     nextElevations[i] = prevElev + (targetElev - prevElev) * elevBlend;
+  }
+
+  let successionAccum = (grid.successionAccum ?? 0) + Math.max(0, dt);
+  const triggerPulse = successionAccum >= BIOME_SUCCESSION_INTERVAL_SEC;
+  if (triggerPulse) {
+    successionAccum %= BIOME_SUCCESSION_INTERVAL_SEC;
+  }
+
+  type FrontierCandidate = {
+    idx: number;
+    prevBiome: BiomeType;
+    nextBiome: BiomeType;
+    priority: number;
+  };
+  const candidates: FrontierCandidate[] = [];
+
+  if (triggerPulse) {
+    for (let gy = 0; gy < height; gy += 1) {
+      for (let gx = 0; gx < width; gx += 1) {
+        const idx = gy * width + gx;
+        const prev = grid.tiles[idx]!;
+        const pot = potentials[idx]!;
+        const elev = nextElevations[idx]!;
+
+        let touchesWater = false;
+        let sameNextNeighbors = 0;
+        let nonLavaNeighbors = 0;
+        let lavaNeighbors = 0;
+        let degradedNeighbors = 0;
+        let waterOrShoreNeighbors = 0;
+
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = gx + dx;
+            const ny = gy + dy;
+            if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+            const nIdx = ny * width + nx;
+            if (nextElevations[nIdx]! < 0) {
+              touchesWater = true;
+            }
+            const nb = grid.tiles[nIdx]!.biome;
+            if (nb === 'lava') lavaNeighbors += 1;
+            else nonLavaNeighbors += 1;
+            if (nb === 'dirt' || nb === 'lava' || nb === 'shore') {
+              degradedNeighbors += 1;
+            }
+            if (isWaterBiome(nb) || nb === 'shore') {
+              waterOrShoreNeighbors += 1;
+            }
+          }
+        }
+
+        const drive = evaluateTileBiomeDrive(
+          pot,
+          elev,
+          touchesWater,
+          attrs,
+          prev.biome,
+        );
+        if (drive.targetBiome === prev.biome || drive.pressure < 0.045) {
+          continue;
+        }
+
+        const nextBiome = resolveSuccessionStepBiome(prev.biome, drive.targetBiome);
+        if (nextBiome === prev.biome) continue;
+
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = gx + dx;
+            const ny = gy + dy;
+            if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+            if (grid.tiles[ny * width + nx]!.biome === nextBiome) {
+              sameNextNeighbors += 1;
+            }
+          }
+        }
+
+        const existingTargetCount = prevBiomeCounts.get(nextBiome) ?? 0;
+        let frontierEligible = false;
+
+        if (nextBiome === 'lava') {
+          frontierEligible =
+            lavaNeighbors > 0 || (existingTargetCount === 0 && pot.volcanic >= 0.76);
+        } else if (prev.biome === 'lava') {
+          frontierEligible = nonLavaNeighbors > 0;
+        } else if (isWaterBiome(nextBiome) || nextBiome === 'shore' || isWaterBiome(prev.biome)) {
+          frontierEligible =
+            sameNextNeighbors > 0 || waterOrShoreNeighbors > 0 || existingTargetCount === 0;
+        } else if (nextBiome === 'dirt') {
+          frontierEligible =
+            sameNextNeighbors > 0 || degradedNeighbors > 0 || existingTargetCount === 0;
+        } else {
+          frontierEligible = sameNextNeighbors > 0 || existingTargetCount === 0;
+        }
+
+        if (!frontierEligible) continue;
+
+        const cohesionBonus = sameNextNeighbors * 0.032;
+        candidates.push({
+          idx,
+          prevBiome: prev.biome,
+          nextBiome,
+          priority: drive.pressure + cohesionBonus,
+        });
+      }
+    }
+  }
+
+  const chosenBiomes = new Map<number, BiomeType>();
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.priority - a.priority || a.idx - b.idx);
+    const first = candidates[0]!;
+    chosenBiomes.set(first.idx, first.nextBiome);
+
+    if (
+      candidates.length >= 2 &&
+      MAX_FRONTIER_CONVERSIONS_PER_PULSE >= 2 &&
+      first.priority >= 0.11
+    ) {
+      const distinct = candidates.find(
+        (c, i) =>
+          i > 0 &&
+          c.priority >= 0.08 &&
+          (c.nextBiome !== first.nextBiome || c.prevBiome !== first.prevBiome),
+      );
+      const second = distinct ?? (candidates[1]!.priority >= 0.14 ? candidates[1] : undefined);
+      if (second) {
+        chosenBiomes.set(second.idx, second.nextBiome);
+      }
+    }
   }
 
   const nextTiles: TerrainTile[] = new Array(grid.tiles.length);
@@ -548,31 +801,19 @@ export function stepTerrainGrid(
       const pot = potentials[idx]!;
       const elev = nextElevations[idx]!;
 
-      let touchesWater = false;
-      for (let dy = -1; dy <= 1 && !touchesWater; dy += 1) {
-        for (let dx = -1; dx <= 1; dx += 1) {
-          if (dx === 0 && dy === 0) continue;
-          const nx = gx + dx;
-          const ny = gy + dy;
-          if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-            if (nextElevations[ny * width + nx]! < 0) {
-              touchesWater = true;
-              break;
-            }
-          }
-        }
-      }
-
-      const biome = classifyTileBiome(pot, elev, touchesWater, attrs, prev.biome);
+      const biome = chosenBiomes.get(idx) ?? prev.biome;
       const maxBio = targetTileBiomass(biome, attrs);
       const targetTree = targetTileTreeDensity(biome, pot, attrs);
 
       let grassBiomass = prev.grassBiomass;
       let treeDensity = prev.treeDensity;
 
-      if (biome === 'lava' || biome === 'snow_peak') {
+      if (biome === 'lava') {
         grassBiomass = 0;
         treeDensity = 0;
+      } else if (biome === 'snow_peak') {
+        grassBiomass = Math.max(0, grassBiomass - 0.12 * dt);
+        treeDensity = Math.max(0, treeDensity - 0.12 * dt);
       } else {
         if (grassBiomass < maxBio) {
           grassBiomass = Math.min(
@@ -581,7 +822,7 @@ export function stepTerrainGrid(
           );
         } else {
           // Gentle decay when pollution/landIntensity lowers tile carrying capacity.
-          grassBiomass = Math.max(maxBio, grassBiomass - 0.08 * dt);
+          grassBiomass = Math.max(maxBio, grassBiomass - 0.055 * dt);
         }
         treeDensity = clamp01(treeDensity + (targetTree - treeDensity) * treeBlend);
       }
@@ -603,6 +844,7 @@ export function stepTerrainGrid(
   return {
     ...grid,
     tiles: nextTiles,
+    successionAccum,
   };
 }
 

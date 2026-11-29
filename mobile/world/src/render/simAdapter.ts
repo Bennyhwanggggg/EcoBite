@@ -4,6 +4,7 @@
  * `session.state.terrain`) directly into the 3D sphere terrain & 14-species renderer.
  */
 
+import type { AttributeVector } from '../attributes/types';
 import { populationCounts } from '../sim/engine';
 import {
   createInitialFloraState,
@@ -48,7 +49,10 @@ export type WorldVisualSnapshot = {
   terrain?: TerrainGrid;
   floraStands?: FloraStand[];
   pondState?: PondWaterState;
+  effectiveAttributes?: AttributeVector;
   season?: SeasonName;
+  /** When true (initial boot / load / reset), snap visual buffers instead of lerping from prior state. */
+  immediate?: boolean;
 };
 
 export type SimSnapshotSource = {
@@ -106,24 +110,31 @@ export function landCoverToFractions(cover: LandCover): LandCoverFractions {
  * Map a real GameSession (or compatible partial) into a visual snapshot.
  * Preserves live `state.entities` and `state.terrain` when present.
  */
-export function sessionToVisualSnapshot(session: {
-  simTime: number;
-  worldSeed: number;
-  state?: {
-    populations?: { speciesId: string; count: number }[];
-    landCover?: Partial<LandCover>;
-    entities?: AnimalEntity[];
-    terrain?: TerrainGrid;
-    floraStands?: FloraStand[];
-    pondState?: PondWaterState;
-  };
-  attributes?: {
-    landIntensity?: number;
-    waterDemand?: number;
-    pollution?: number;
-    recovery?: number;
-  };
-}): WorldVisualSnapshot {
+export function sessionToVisualSnapshot(
+  session: {
+    simTime: number;
+    worldSeed: number;
+    effectiveAttributes?: AttributeVector;
+    state?: {
+      populations?: { speciesId: string; count: number }[];
+      landCover?: Partial<LandCover>;
+      entities?: AnimalEntity[];
+      terrain?: TerrainGrid;
+      floraStands?: FloraStand[];
+      pondState?: PondWaterState;
+      effectiveAttributes?: AttributeVector;
+    };
+    attributes?: {
+      landIntensity?: number;
+      waterDemand?: number;
+      trophicPressure?: number;
+      pollution?: number;
+      recovery?: number;
+      energy?: number;
+    };
+  },
+  options?: { immediate?: boolean },
+): WorldVisualSnapshot {
   const populations =
     session.state?.populations?.map((p) => ({
       speciesId: p.speciesId,
@@ -167,12 +178,18 @@ export function sessionToVisualSnapshot(session: {
     terrain: session.state?.terrain,
     floraStands: session.state?.floraStands,
     pondState: session.state?.pondState,
+    effectiveAttributes:
+      session.effectiveAttributes ?? session.state?.effectiveAttributes,
     season: seasonNameFromPhase(seasonPhaseFromSimTime(session.simTime)),
+    immediate: options?.immediate,
   };
 }
 
 /** Convenience: typed GameSession → visual snapshot via populationCounts + live entities, flora & terrain. */
-export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSnapshot {
+export function gameSessionToVisualSnapshot(
+  session: GameSession,
+  options?: { immediate?: boolean },
+): WorldVisualSnapshot {
   const counts = populationCounts(session);
   return {
     simTime: session.simTime,
@@ -186,7 +203,12 @@ export function gameSessionToVisualSnapshot(session: GameSession): WorldVisualSn
     terrain: session.state.terrain,
     floraStands: session.state.floraStands,
     pondState: session.state.pondState,
+    effectiveAttributes:
+      session.effectiveAttributes ??
+      session.state.effectiveAttributes ??
+      session.attributes,
     season: seasonNameFromPhase(seasonPhaseFromSimTime(session.simTime)),
+    immediate: options?.immediate,
   };
 }
 

@@ -1,10 +1,17 @@
-import { clampAttributeVector, DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
+import {
+  clampAttributeVector,
+  DEFAULT_ATTRIBUTES,
+  type AttributeVector,
+} from '../attributes/types';
 import {
   buildPopulationStocks,
   computeEntityScale,
   createAnimalEntity,
   createSession,
   deriveAnimState,
+  sanitizeEcologicalImpulse,
+  spawnInitialEntities,
+  spawnSpeciesCohortOnTerrain,
 } from './engine';
 import {
   computePondMetricsFromStands,
@@ -16,12 +23,10 @@ import {
 } from './flora';
 import { DEFAULT_LAND_COVER } from './landCover';
 import {
-  ALL_SPECIES,
   ANIMAL_SPECIES,
   isAnimalSpecies,
   SPECIES_DEFS,
   type AnimalSpeciesId,
-  type SpeciesId,
 } from './species';
 import {
   computeLandCoverFromTerrain,
@@ -83,6 +88,7 @@ function serializeTerrain(grid: TerrainGrid): SerializedTerrainGrid {
     elevations: grid.tiles.map((t) => t.elevation),
     grassBiomass: grid.tiles.map((t) => t.grassBiomass),
     treeDensity: grid.tiles.map((t) => t.treeDensity),
+    successionAccum: grid.successionAccum ?? 0,
   };
 }
 
@@ -150,6 +156,9 @@ function deserializeTerrain(
     tileSize: base.tileSize,
     sphereRadius: isFiniteNumber(s.sphereRadius) ? s.sphereRadius : SPHERE_RADIUS,
     tiles,
+    successionAccum: isFiniteNumber(s.successionAccum)
+      ? Math.max(0, s.successionAccum)
+      : 0,
   };
 }
 
@@ -236,14 +245,24 @@ function sanitizeEntities(
     return out;
   }
 
-  // Legacy autosave migration: synthesize live entities matching saved population counts.
+  const hasHabitableTiles = terrain.tiles.some(
+    (t) => t.biome !== 'lava' && t.biome !== 'snow_peak',
+  );
+  const rng = { value: (seed ^ 0x51a7_ec02) >>> 0 };
+
+  // Legacy v1 autosave migration: synthesize live entities matching saved population counts,
+  // backfilling missing Ecosystem-2 species and reseeding extincted pre-PR-#9 v1 worlds.
   if (Array.isArray(rawPopulations)) {
     const entities: AnimalEntity[] = [];
+    const seenAnimalSpecies = new Set<AnimalSpeciesId>();
     let seq = 1;
+
     for (const entry of rawPopulations) {
       if (!entry || typeof entry !== 'object') continue;
       const p = entry as Partial<PopulationStock>;
       if (typeof p.speciesId !== 'string' || !isAnimalSpecies(p.speciesId)) continue;
+      seenAnimalSpecies.add(p.speciesId);
+
       const desired = isFiniteNumber(p.count) ? Math.min(30, Math.max(0, Math.round(p.count))) : 0;
       const def = SPECIES_DEFS[p.speciesId];
       const safeTiles = terrain.tiles.filter((t) => isSafeForDomain(def.domain, t.biome));
@@ -265,10 +284,30 @@ function sanitizeEntities(
         seq += 1;
       }
     }
+
+    if (entities.length === 0 && hasHabitableTiles) {
+      return spawnInitialEntities(terrain, rng).entities;
+    }
+
+    if (entities.length > 0 && hasHabitableTiles) {
+      for (const speciesId of ANIMAL_SPECIES) {
+        if (seenAnimalSpecies.has(speciesId)) continue;
+        const spawned = spawnSpeciesCohortOnTerrain(
+          terrain,
+          speciesId,
+          SPECIES_DEFS[speciesId].initialCount,
+          seq,
+          rng,
+        );
+        entities.push(...spawned.entities);
+        seq = spawned.nextEntitySeq;
+      }
+    }
+
     return entities;
   }
 
-  return createSession(seed).state.entities;
+  return hasHabitableTiles ? spawnInitialEntities(terrain, rng).entities : [];
 }
 
 function sanitizeSamples(raw: unknown): SimSample[] {
@@ -303,18 +342,27 @@ function sanitizeFloraStands(
   seed: number,
   attrs: AttributeVector,
 ): { stands: FloraStand[]; fromSave: boolean } {
+  const hasViableTiles = terrain.tiles.some(
+    (t) => t.biome !== 'lava' && t.biome !== 'snow_peak',
+  );
+
   if (!Array.isArray(raw)) {
     return {
-      stands: createInitialFloraState(terrain, seed, attrs).floraStands,
+      stands: hasViableTiles
+        ? createInitialFloraState(terrain, seed, attrs).floraStands
+        : [],
       fromSave: false,
     };
   }
+
   const out: FloraStand[] = [];
   for (let i = 0; i < raw.length; i += 1) {
     const item = raw[i];
     if (!item || typeof item !== 'object') continue;
     const s = item as Partial<SerializedFloraStand>;
     if (typeof s.speciesId !== 'string' || !isFloraSpeciesId(s.speciesId)) continue;
+    if (isFiniteNumber(s.health) && s.health <= 0.01) continue;
+
     const gx = isFiniteNumber(s.gridX)
       ? Math.min(terrain.width - 1, Math.max(0, Math.floor(s.gridX)))
       : 0;
@@ -322,6 +370,8 @@ function sanitizeFloraStands(
       ? Math.min(terrain.height - 1, Math.max(0, Math.floor(s.gridY)))
       : 0;
     const tile = terrain.tiles[gy * terrain.width + gx]!;
+    if (tile.biome === 'lava' || tile.biome === 'snow_peak') continue;
+
     const offsetX = isFiniteNumber(s.x) ? s.x - tile.x : 0;
     const offsetZ = isFiniteNumber(s.z) ? s.z - tile.z : 0;
     out.push(
@@ -340,6 +390,14 @@ function sanitizeFloraStands(
       }),
     );
   }
+
+  if (out.length === 0 && hasViableTiles) {
+    return {
+      stands: createInitialFloraState(terrain, seed, attrs).floraStands,
+      fromSave: false,
+    };
+  }
+
   return { stands: out, fromSave: true };
 }
 
@@ -348,12 +406,22 @@ function sanitizePondState(
   terrain: TerrainGrid,
   stands: readonly FloraStand[],
   attrs: AttributeVector,
+  fromSave = true,
 ): PondWaterState {
   const derived = computePondMetricsFromStands(terrain, stands, attrs);
-  if (!raw || typeof raw !== 'object') {
+  if (!fromSave || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ...DEFAULT_POND_WATER_STATE, ...derived };
   }
   const p = raw as Partial<PondWaterState>;
+  const isZeroed =
+    p.dissolvedOxygen === 0 &&
+    p.floatingCover === 0 &&
+    p.underwaterLight === 0 &&
+    stands.length > 0;
+  if (isZeroed) {
+    return { ...DEFAULT_POND_WATER_STATE, ...derived };
+  }
+
   return {
     dissolvedOxygen: isFiniteNumber(p.dissolvedOxygen)
       ? Math.min(1, Math.max(0, p.dissolvedOxygen))
@@ -373,7 +441,7 @@ function sanitizePondState(
   };
 }
 
-/** Serialize full session (including entities, flora stands, pond state & terrain) for single-slot autosave. */
+/** Serialize full session (including entities, flora stands, pond state, reservoir & terrain) for single-slot autosave. */
 export function serializeSession(session: GameSession): SerializedGameSession {
   const floraStands = session.state.floraStands ?? [];
   const populations = buildPopulationStocks(
@@ -382,11 +450,18 @@ export function serializeSession(session: GameSession): SerializedGameSession {
     floraStands,
   );
   const landCover = computeLandCoverFromTerrain(session.state.terrain);
+  const effectiveAttributes = clampAttributeVector({
+    ...(session.effectiveAttributes ??
+      session.state.effectiveAttributes ??
+      session.attributes),
+  });
+  const pendingImpulse = sanitizeEcologicalImpulse(session.state.pendingImpulse);
 
   return {
     worldSeed: session.worldSeed,
     simTime: session.simTime,
     attributes: clampAttributeVector({ ...session.attributes }),
+    effectiveAttributes,
     state: {
       entities: session.state.entities.map((e) => ({
         ...e,
@@ -398,6 +473,8 @@ export function serializeSession(session: GameSession): SerializedGameSession {
       pondState: { ...(session.state.pondState ?? DEFAULT_POND_WATER_STATE) },
       populations,
       landCover,
+      effectiveAttributes: { ...effectiveAttributes },
+      pendingImpulse,
       nextEntitySeq: session.state.nextEntitySeq,
       nextFloraSeq: session.state.nextFloraSeq ?? floraStands.length + 1,
       rngState: session.state.rngState,
@@ -439,50 +516,48 @@ export function deserializeSession(raw: unknown): GameSession {
     ...(blob.attributes && typeof blob.attributes === 'object' ? blob.attributes : {}),
   });
 
-  const terrain = deserializeTerrain(blob.state?.terrain, seed, attributes);
+  // Initialize smoothed active drivers to the saved session's attributes (not DEFAULT_ATTRIBUTES)
+  // when loading pre-gradual saves, preventing unintended post-load morphs on Continue World.
+  const rawEffective =
+    blob.effectiveAttributes && typeof blob.effectiveAttributes === 'object'
+      ? blob.effectiveAttributes
+      : blob.state?.effectiveAttributes &&
+          typeof blob.state.effectiveAttributes === 'object'
+        ? blob.state.effectiveAttributes
+        : null;
+  const effectiveAttributes = rawEffective
+    ? clampAttributeVector({ ...attributes, ...rawEffective })
+    : { ...attributes };
+  const pendingImpulse = sanitizeEcologicalImpulse(blob.state?.pendingImpulse);
+
+  const terrain = deserializeTerrain(blob.state?.terrain, seed, effectiveAttributes);
   const entities = sanitizeEntities(
     blob.state?.entities,
     terrain,
     blob.state?.populations,
     seed,
   );
-  const { stands: floraStands } = sanitizeFloraStands(
+  const { stands: floraStands, fromSave: floraFromSave } = sanitizeFloraStands(
     blob.state?.floraStands,
     terrain,
     seed,
-    attributes,
+    effectiveAttributes,
   );
   const pondState = sanitizePondState(
     blob.state?.pondState,
     terrain,
     floraStands,
-    attributes,
+    effectiveAttributes,
+    floraFromSave,
   );
   const tileMicroclimates = computeTileMicroclimates(
     terrain,
-    attributes,
+    effectiveAttributes,
     simTime,
     floraStands,
   );
   const landCover = computeLandCoverFromTerrain(terrain);
   const populations = buildPopulationStocks(entities, terrain, floraStands);
-
-  // Preserve flora overrides only if explicitly provided on legacy saves without terrain.
-  if (!blob.state?.terrain && Array.isArray(blob.state?.populations)) {
-    for (const rawStock of blob.state.populations) {
-      if (!rawStock || typeof rawStock !== 'object') continue;
-      const sid = (rawStock as Partial<PopulationStock>).speciesId;
-      if (
-        typeof sid === 'string' &&
-        ALL_SPECIES.includes(sid as SpeciesId) &&
-        !isAnimalSpecies(sid) &&
-        isFiniteNumber((rawStock as Partial<PopulationStock>).count)
-      ) {
-        const target = populations.find((p) => p.speciesId === sid);
-        if (target) target.count = Math.max(0, Math.round(rawStock.count));
-      }
-    }
-  }
 
   const state: EcosystemState = {
     entities,
@@ -492,6 +567,8 @@ export function deserializeSession(raw: unknown): GameSession {
     tileMicroclimates,
     populations,
     landCover,
+    effectiveAttributes: { ...effectiveAttributes },
+    pendingImpulse,
     nextEntitySeq: isFiniteNumber(blob.state?.nextEntitySeq)
       ? Math.max(entities.length + 1, Math.floor(blob.state!.nextEntitySeq!))
       : entities.length + 1,
@@ -508,6 +585,7 @@ export function deserializeSession(raw: unknown): GameSession {
     worldSeed: seed,
     simTime,
     attributes,
+    effectiveAttributes,
     state,
     timeAccumulator: 0,
     samples: sanitizeSamples(blob.samples),
