@@ -1,5 +1,6 @@
 import { DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
-import { SPECIES_DEFS, type AnimalSpeciesId, type LocomotionDomain } from './species';
+import { computeMediumSpeedMultiplier } from './locomotion';
+import { type AnimalSpeciesId, type LocomotionDomain } from './species';
 import type {
   BiomeType,
   LandCover,
@@ -217,34 +218,11 @@ export function terrainSpeedMultiplier(
   tile: TerrainTile,
   isFlying = false,
 ): number {
-  const domain = SPECIES_DEFS[speciesId].domain;
-  if (domain === 'aerial') {
-    return isFlying ? 1.0 : 0.55;
-  }
-  if (domain === 'aquatic') {
-    if (tile.biome === 'water_deep') return 1.05;
-    if (tile.biome === 'water_shallow') return 0.95;
-    return 0.2;
-  }
-  if (domain === 'amphibious') {
-    const inWater = isWaterBiome(tile.biome);
-    if (speciesId === 'crocodile') {
-      return inWater ? 1.32 : 0.68 / (1 + tile.slope * 1.8);
-    }
-    if (speciesId === 'turtle') {
-      return inWater ? 1.35 : 0.55 / (1 + tile.slope * 2.0);
-    }
-    // frog
-    if (tile.biome === 'water_shallow' || tile.biome === 'shore') return 1.15;
-    if (tile.biome === 'water_deep') return 0.92;
-    return 0.88 / (1 + tile.slope * 1.8);
-  }
-
-  // terrestrial
-  if (isWaterBiome(tile.biome)) return 0.3;
-  const slopeFactor = 1 / (1 + tile.slope * 2.5);
-  const canopyDrag = tile.biome === 'forest' ? 0.9 : 1.0;
-  return slopeFactor * canopyDrag;
+  return computeMediumSpeedMultiplier(speciesId, {
+    biome: tile.biome,
+    slope: tile.slope,
+    airborne: isFlying,
+  });
 }
 
 function getStaticPotentials(

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+import {
+  metersPerSecToRenderSpeed,
+  SPECIES_LOCOMOTION_PROFILES,
+} from '../sim/locomotion';
 import type { HabitatCategory } from './terrain';
 
 export const RENDER_ANIMAL_SPECIES = [
@@ -53,7 +57,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'rabbit',
     habitat: 'terrestrial',
     scale: 1.08,
-    cruiseSpeed: 1.85,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.rabbit.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: 0,
   },
@@ -61,7 +65,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'deer',
     habitat: 'terrestrial',
     scale: 1.92,
-    cruiseSpeed: 2.1,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.deer.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: 0,
   },
@@ -69,7 +73,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'fox',
     habitat: 'terrestrial',
     scale: 1.36,
-    cruiseSpeed: 2.35,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.fox.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: 0,
   },
@@ -77,7 +81,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'wolf',
     habitat: 'terrestrial',
     scale: 1.66,
-    cruiseSpeed: 2.55,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.wolf.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: 0,
   },
@@ -85,7 +89,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'bear',
     habitat: 'terrestrial',
     scale: 2.22,
-    cruiseSpeed: 1.75,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.bear.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: 0,
   },
@@ -93,7 +97,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'fish',
     habitat: 'aquatic',
     scale: 1.02,
-    cruiseSpeed: 2.05,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.fish.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: -0.22,
   },
@@ -101,7 +105,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'dolphin',
     habitat: 'aquatic',
     scale: 1.85,
-    cruiseSpeed: 3.1,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.dolphin.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: -0.18,
   },
@@ -109,7 +113,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'shark',
     habitat: 'aquatic',
     scale: 2.18,
-    cruiseSpeed: 2.65,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.shark.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: -0.2,
   },
@@ -117,7 +121,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'turtle',
     habitat: 'amphibious',
     scale: 1.26,
-    cruiseSpeed: 0.85,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.turtle.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: -0.12,
   },
@@ -125,7 +129,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'crocodile',
     habitat: 'amphibious',
     scale: 1.98,
-    cruiseSpeed: 1.55,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.crocodile.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: -0.1,
   },
@@ -133,7 +137,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'frog',
     habitat: 'amphibious',
     scale: 0.92,
-    cruiseSpeed: 1.45,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.frog.speedsMps.cruise),
     flightAltitude: 0,
     swimDepth: -0.08,
   },
@@ -141,7 +145,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'bird',
     habitat: 'aerial',
     scale: 1.08,
-    cruiseSpeed: 3.3,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.bird.speedsMps.cruise),
     flightAltitude: 4.5,
     swimDepth: 0,
   },
@@ -149,7 +153,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'falcon',
     habitat: 'aerial',
     scale: 1.52,
-    cruiseSpeed: 4.5,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.falcon.speedsMps.cruise),
     flightAltitude: 8.6,
     swimDepth: 0,
   },
@@ -157,7 +161,7 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
     id: 'seagull',
     habitat: 'aerial',
     scale: 1.28,
-    cruiseSpeed: 3.6,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES.seagull.speedsMps.cruise),
     flightAltitude: 5.6,
     swimDepth: 0,
   },
@@ -1532,6 +1536,15 @@ export function buildRigAnimationClips(rig: AnimalRig): {
   return { idle, move };
 }
 
+export type PoseRigOptions = {
+  /** When true, `phase` is already a stride-locked `[0, 2π)` locomotion cycle angle. */
+  strideLocked?: boolean;
+  /** Separate calm `[0, 2π)` idle/breathing phase so limbs never vibrate when speed changes. */
+  idlePhase?: number;
+  /** Pre-integrated body-mass roll bank angle (radians). */
+  bankRad?: number;
+};
+
 /**
  * Articulated procedural animation step driven by entity action state, phase, speed, and turn rate.
  */
@@ -1542,6 +1555,7 @@ export function poseAnimalRig(
   speedNorm: number,
   turnRate = 0,
   dyingProgress = 0,
+  options?: PoseRigOptions,
 ): { verticalOffset: number } {
   // Reset baseline pose cleanly before applying state channels.
   rig.bodyPivot.position.set(0, rig.baseBodyY, 0);
@@ -1578,6 +1592,8 @@ export function poseAnimalRig(
 
   let verticalOffset = 0;
   const id = rig.speciesId;
+  const strideLocked = Boolean(options?.strideLocked);
+  const idlePhase = options?.idlePhase ?? phase;
 
   // --- Aerial locomotion (`fly` / `hunt` airborne vs perched `idle` / `eat` / `walk`) ---
   if (rig.spec.habitat === 'aerial') {
@@ -1588,12 +1604,14 @@ export function poseAnimalRig(
       if (rig.wingR) rig.wingR.rotation.set(0.18, -0.35, -0.42);
       if (rig.wingOuterR) rig.wingOuterR.rotation.set(0, -0.25, -0.55);
       if (state === 'eat') {
-        const peck = Math.max(0, Math.sin(phase * 6.0));
+        const peck = Math.max(0, Math.sin(idlePhase * 5.0));
         rig.bodyPivot.rotation.x = 0.28 + peck * 0.22;
         rig.headPivot.rotation.x = rig.baseHeadRotX + 0.38 + peck * 0.25;
       } else {
-        rig.headPivot.rotation.y = Math.sin(phase * 1.4) * 0.3;
-        verticalOffset = state === 'walk' ? Math.max(0, Math.sin(phase * 4.5)) * 0.12 : 0;
+        rig.headPivot.rotation.y = Math.sin(idlePhase * 1.4) * 0.3;
+        const hopW = strideLocked ? phase : phase * 4.5;
+        const moveAmp = strideLocked ? THREE.MathUtils.clamp(speedNorm * 4, 0, 1) : 1;
+        verticalOffset = state === 'walk' ? Math.max(0, Math.sin(hopW)) * 0.12 * moveAmp : 0;
       }
       return { verticalOffset };
     }
@@ -1601,11 +1619,11 @@ export function poseAnimalRig(
     const isGliding =
       (id === 'falcon' || id === 'seagull') &&
       state === 'fly' &&
-      Math.sin(phase * 0.35) > 0.25;
+      Math.sin(idlePhase * 0.55) > 0.22;
 
     const flapFreq = id === 'bird' ? 3.2 : id === 'seagull' ? 2.1 : 2.5;
     const flapAmp = state === 'hunt' ? 0.38 : isGliding ? 0.08 : 0.68;
-    const w = phase * flapFreq;
+    const w = strideLocked ? phase : phase * flapFreq;
     const innerFlap = Math.sin(w) * flapAmp;
     const outerFlap = Math.sin(w - 0.55) * flapAmp * 0.85;
 
@@ -1615,14 +1633,17 @@ export function poseAnimalRig(
     if (rig.wingOuterR) rig.wingOuterR.rotation.z = outerFlap;
 
     // Aerodynamic banking roll on turns + dive pitch when hunting!
-    const bankRoll = THREE.MathUtils.clamp(-turnRate * 0.55, -0.58, 0.58);
+    const bankRoll =
+      typeof options?.bankRad === 'number'
+        ? options.bankRad
+        : THREE.MathUtils.clamp(-turnRate * 0.55, -0.58, 0.58);
     rig.bodyPivot.rotation.z = bankRoll;
     if (state === 'hunt') {
-      rig.bodyPivot.rotation.x = 0.42 + Math.sin(phase * 4) * 0.12;
+      rig.bodyPivot.rotation.x = 0.42 + Math.sin(w) * 0.1;
       rig.headPivot.rotation.x = rig.baseHeadRotX + 0.25;
       verticalOffset = -1.2;
     } else {
-      verticalOffset = Math.sin(w) * -0.08 + Math.sin(phase * 0.7) * 0.18;
+      verticalOffset = Math.sin(w) * -0.08 + Math.sin(idlePhase * 0.9) * 0.16;
     }
     if (rig.tailPivot) {
       rig.tailPivot.rotation.x = Math.sin(w - 0.8) * 0.08;
@@ -1634,7 +1655,7 @@ export function poseAnimalRig(
   // --- Aquatic locomotion (`swim`, `hunt`, `eat`, `idle`) ---
   if (rig.spec.habitat === 'aquatic') {
     const swimSpeed = Math.max(0.45, speedNorm);
-    const w = phase * (2.4 + swimSpeed * 1.4);
+    const w = strideLocked ? phase : phase * (2.4 + swimSpeed * 1.4);
 
     if (id === 'dolphin') {
       // Cetacean vertical dorso-ventral undulation + periodic breach arc!
@@ -1645,14 +1666,14 @@ export function poseAnimalRig(
       if (rig.finL) rig.finL.rotation.z = Math.sin(w) * 0.16;
       if (rig.finR) rig.finR.rotation.z = -Math.sin(w) * 0.16;
 
-      const breachWave = Math.sin(phase * 0.48);
-      if (breachWave > 0.62 && state !== 'idle') {
-        const b = (breachWave - 0.62) / 0.38;
+      const breachWave = Math.sin(idlePhase * 0.65);
+      if (breachWave > 0.68 && state !== 'idle' && speedNorm > 0.4) {
+        const b = (breachWave - 0.68) / 0.32;
         const arc = Math.sin(b * Math.PI);
-        verticalOffset = arc * 0.95;
-        rig.bodyPivot.rotation.x = -Math.cos(b * Math.PI) * 0.52;
+        verticalOffset = arc * 0.92;
+        rig.bodyPivot.rotation.x = -Math.cos(b * Math.PI) * 0.5;
       } else {
-        verticalOffset = Math.sin(phase * 1.4) * 0.06;
+        verticalOffset = Math.sin(idlePhase * 1.4) * 0.05;
       }
     } else {
       // Fish & Shark: lateral S-curve body + peduncle + caudal fin sweep!
@@ -1661,21 +1682,24 @@ export function poseAnimalRig(
       rig.headPivot.rotation.y = -Math.sin(w) * amp * 0.35;
       if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(w - 0.95) * amp * 1.65;
       if (rig.tailTipPivot) rig.tailTipPivot.rotation.y = Math.sin(w - 1.75) * amp * 2.1;
-      if (rig.finL) rig.finL.rotation.x = Math.sin(w * 1.2) * 0.18;
-      if (rig.finR) rig.finR.rotation.x = -Math.sin(w * 1.2) * 0.18;
+      if (rig.finL) rig.finL.rotation.x = Math.sin(w) * 0.18;
+      if (rig.finR) rig.finR.rotation.x = -Math.sin(w) * 0.18;
 
       if ((state === 'hunt' || state === 'eat') && rig.jawPivot) {
-        rig.jawPivot.rotation.x = Math.max(0, Math.sin(phase * 5.5)) * 0.48;
+        rig.jawPivot.rotation.x = Math.max(0, Math.sin(idlePhase * 5.0)) * 0.48;
       }
-      verticalOffset = Math.sin(phase * 1.7) * 0.04;
+      verticalOffset = Math.sin(idlePhase * 1.5) * 0.04;
     }
-    rig.bodyPivot.rotation.z = THREE.MathUtils.clamp(-turnRate * 0.35, -0.35, 0.35);
+    rig.bodyPivot.rotation.z =
+      typeof options?.bankRad === 'number'
+        ? options.bankRad
+        : THREE.MathUtils.clamp(-turnRate * 0.35, -0.35, 0.35);
     return { verticalOffset };
   }
 
   // --- Amphibious swimming when `state === 'swim'` ---
   if (rig.spec.habitat === 'amphibious' && state === 'swim') {
-    const w = phase * 2.8;
+    const w = strideLocked ? phase : phase * 2.8;
     if (id === 'crocodile') {
       rig.bodyPivot.rotation.y = Math.sin(w) * 0.14;
       if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(w - 0.9) * 0.38;
@@ -1699,27 +1723,27 @@ export function poseAnimalRig(
       if (rig.legFL) rig.legFL.rotation.x = -kick * 0.55;
       if (rig.legFR) rig.legFR.rotation.x = -kick * 0.55;
     }
-    return { verticalOffset: Math.sin(phase * 2) * 0.025 };
+    return { verticalOffset: Math.sin(idlePhase * 1.8) * 0.025 };
   }
 
   // --- Terrestrial & Amphibious Land States (`idle`, `eat`, `hunt`, `walk`, `run`) ---
   if (state === 'idle') {
-    rig.headPivot.rotation.y = Math.sin(phase * 0.85) * 0.22;
-    rig.headPivot.rotation.x = rig.baseHeadRotX + Math.sin(phase * 1.3) * 0.06;
-    if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(phase * 1.6) * 0.16;
+    rig.headPivot.rotation.y = Math.sin(idlePhase * 0.9) * 0.22;
+    rig.headPivot.rotation.x = rig.baseHeadRotX + Math.sin(idlePhase * 1.4) * 0.06;
+    if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(idlePhase * 1.6) * 0.16;
     if (id === 'rabbit' && rig.earL && rig.earR) {
-      rig.earL.rotation.x = -0.18 + Math.sin(phase * 2.7) * 0.1;
-      rig.earR.rotation.x = -0.18 + Math.cos(phase * 2.3) * 0.1;
+      rig.earL.rotation.x = -0.18 + Math.sin(idlePhase * 2.5) * 0.1;
+      rig.earR.rotation.x = -0.18 + Math.cos(idlePhase * 2.1) * 0.1;
     }
     if (id === 'frog' && rig.jawPivot) {
-      const sac = 1 + Math.max(0, Math.sin(phase * 3.1)) * 0.35;
+      const sac = 1 + Math.max(0, Math.sin(idlePhase * 2.8)) * 0.35;
       rig.jawPivot.scale.setScalar(sac);
     }
     return { verticalOffset: 0 };
   }
 
-  if (state === 'eat' || state === 'hunt') {
-    const nibble = Math.sin(phase * 5.2);
+  if (state === 'eat' || (state === 'hunt' && speedNorm < 0.12)) {
+    const nibble = Math.sin(idlePhase * 4.8);
     if (rig.neckPivot) {
       rig.neckPivot.rotation.x = rig.baseNeckRotX + 0.72 + nibble * 0.08;
       rig.headPivot.rotation.x = rig.baseHeadRotX + 0.28 + nibble * 0.12;
@@ -1731,28 +1755,29 @@ export function poseAnimalRig(
       rig.jawPivot.rotation.x = Math.max(0, nibble) * (id === 'crocodile' ? 0.58 : 0.38);
     }
     if (rig.tailPivot) {
-      rig.tailPivot.rotation.y = Math.sin(phase * 3.4) * 0.22;
+      rig.tailPivot.rotation.y = Math.sin(idlePhase * 3.0) * 0.22;
     }
     return { verticalOffset: 0 };
   }
 
-  // `walk` or `run` on land!
-  const isRun = state === 'run';
+  // `walk`, `run`, or active `hunt` chase on land!
+  const isRun = state === 'run' || state === 'hunt';
   const gaitFreq = isRun ? 4.2 : 2.6;
-  const w = phase * gaitFreq;
+  const w = strideLocked ? phase : phase * gaitFreq;
+  const moveAmp = strideLocked ? THREE.MathUtils.clamp(speedNorm * 5.0, 0, 1) : 1;
 
   if (id === 'rabbit' || id === 'frog') {
     // Bunny-hop / Frog-leap parabolic bound!
-    const hop = Math.max(0, Math.sin(w));
+    const hop = Math.max(0, Math.sin(w)) * moveAmp;
     const hopHeight = (id === 'frog' ? 0.26 : 0.2) * (isRun ? 1.35 : 1);
     verticalOffset = hop * hopHeight;
-    rig.bodyPivot.rotation.x = -Math.cos(w) * 0.24;
-    if (rig.legFL) rig.legFL.rotation.x = -Math.sin(w + 0.4) * 0.65;
-    if (rig.legFR) rig.legFR.rotation.x = -Math.sin(w + 0.4) * 0.65;
-    if (rig.legBL) rig.legBL.rotation.x = Math.sin(w) * 0.85;
-    if (rig.legBR) rig.legBR.rotation.x = Math.sin(w) * 0.85;
+    rig.bodyPivot.rotation.x = -Math.cos(w) * 0.22 * moveAmp;
+    if (rig.legFL) rig.legFL.rotation.x = -Math.sin(w + 0.4) * 0.65 * moveAmp;
+    if (rig.legFR) rig.legFR.rotation.x = -Math.sin(w + 0.4) * 0.65 * moveAmp;
+    if (rig.legBL) rig.legBL.rotation.x = Math.sin(w) * 0.85 * moveAmp;
+    if (rig.legBR) rig.legBR.rotation.x = Math.sin(w) * 0.85 * moveAmp;
     if (id === 'rabbit' && rig.earL && rig.earR) {
-      const earBack = -0.28 - (isRun ? 0.25 : 0.08) - hop * 0.15;
+      const earBack = -0.22 - (isRun ? 0.25 : 0.08) * moveAmp - hop * 0.15;
       rig.earL.rotation.x = earBack;
       rig.earR.rotation.x = earBack;
     }
@@ -1761,18 +1786,18 @@ export function poseAnimalRig(
 
   if (isRun) {
     // Bounding quadruped gallop: fore-pair & hind-pair phase offset + spine flex!
-    const stride = 0.68;
+    const stride = 0.68 * moveAmp;
     if (rig.legFL) rig.legFL.rotation.x = Math.sin(w) * stride;
     if (rig.legFR) rig.legFR.rotation.x = Math.sin(w + 0.35) * stride;
     if (rig.legBL) rig.legBL.rotation.x = Math.sin(w + Math.PI) * stride;
     if (rig.legBR) rig.legBR.rotation.x = Math.sin(w + Math.PI + 0.35) * stride;
-    rig.bodyPivot.rotation.x = Math.cos(w) * 0.12;
-    rig.bodyPivot.position.y = rig.baseBodyY + Math.abs(Math.sin(w)) * 0.07;
-    if (rig.neckPivot) rig.neckPivot.rotation.x = rig.baseNeckRotX + 0.18 + Math.sin(w) * 0.08;
-    if (rig.tailPivot) rig.tailPivot.rotation.x = -0.35 + Math.sin(w) * 0.18;
+    rig.bodyPivot.rotation.x = Math.cos(w) * 0.12 * moveAmp;
+    rig.bodyPivot.position.y = rig.baseBodyY + Math.abs(Math.sin(w)) * 0.07 * moveAmp;
+    if (rig.neckPivot) rig.neckPivot.rotation.x = rig.baseNeckRotX + (0.18 + Math.sin(w) * 0.08) * moveAmp;
+    if (rig.tailPivot) rig.tailPivot.rotation.x = (-0.35 + Math.sin(w) * 0.18) * moveAmp;
   } else {
     // Diagonal 4-beat quadruped stride (`FL+BR` opposite `FR+BL`).
-    const stride = id === 'turtle' ? 0.34 : id === 'bear' ? 0.44 : 0.52;
+    const stride = (id === 'turtle' ? 0.34 : id === 'bear' ? 0.44 : 0.52) * moveAmp;
     const sA = Math.sin(w) * stride;
     const sB = Math.sin(w + Math.PI) * stride;
     if (rig.legFL) rig.legFL.rotation.x = sA;
@@ -1780,11 +1805,13 @@ export function poseAnimalRig(
     if (rig.legFR) rig.legFR.rotation.x = sB;
     if (rig.legBL) rig.legBL.rotation.x = sB;
 
-    rig.bodyPivot.position.y = rig.baseBodyY + Math.abs(Math.cos(w)) * 0.035;
-    rig.bodyPivot.rotation.z = Math.sin(w) * (id === 'bear' ? 0.07 : 0.035);
-    rig.headPivot.rotation.x = rig.baseHeadRotX + Math.sin(w * 2) * 0.05;
-    if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(w) * 0.24;
-    if (rig.tailTipPivot) rig.tailTipPivot.rotation.y = Math.sin(w - 0.6) * 0.28;
+    rig.bodyPivot.position.y = rig.baseBodyY + Math.abs(Math.cos(w)) * 0.035 * moveAmp;
+    rig.bodyPivot.rotation.z =
+      Math.sin(w) * (id === 'bear' ? 0.07 : 0.035) * moveAmp +
+      (options?.bankRad ?? 0) * 0.5;
+    rig.headPivot.rotation.x = rig.baseHeadRotX + Math.sin(w * 2) * 0.05 * moveAmp;
+    if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(w) * 0.24 * moveAmp;
+    if (rig.tailTipPivot) rig.tailTipPivot.rotation.y = Math.sin(w - 0.6) * 0.28 * moveAmp;
   }
 
   return { verticalOffset };

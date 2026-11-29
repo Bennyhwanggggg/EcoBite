@@ -17,6 +17,19 @@ import {
   stepFloraState,
 } from './flora';
 import {
+  computeTargetSpeedMps,
+  stepHeadingAndBank,
+  stepSprintStamina,
+  wrapAngleSigned,
+  wrapPhaseTwoPi,
+} from './locomotion';
+import {
+  computeRealWorldDayCycle,
+  computeSpeciesDielActivityMultiplier,
+  REALTIME_ECOLOGICAL_INERTIA_TAU_SEC,
+  REALTIME_IMPULSE_DECAY_TAU_SEC,
+} from './realTimeClock';
+import {
   ALL_SPECIES,
   ANIMAL_SPECIES,
   PREDATORS_BY_PREY,
@@ -38,7 +51,6 @@ import {
   makePatchPosition,
   PATCH_HALF_SIZE,
   stepTerrainGrid,
-  terrainSpeedMultiplier,
   worldToGrid,
 } from './terrain';
 import type {
@@ -66,10 +78,10 @@ export const FIXED_DT = 0.05;
 export const LAVA_DAMAGE_PER_SEC = 1.05;
 
 /** Time constant (seconds) over which target diet/meal/health shifts ease into active biosphere drivers. */
-export const ECOLOGICAL_INERTIA_TAU_SEC = 14;
+export const ECOLOGICAL_INERTIA_TAU_SEC = REALTIME_ECOLOGICAL_INERTIA_TAU_SEC;
 
 /** Time constant (seconds) over which transient meal/health impulses relax toward sustained diet baseline. */
-export const IMPULSE_DECAY_TAU_SEC = 36;
+export const IMPULSE_DECAY_TAU_SEC = REALTIME_IMPULSE_DECAY_TAU_SEC;
 
 const MAX_SAMPLES = 120;
 const SAMPLE_INTERVAL = 1;
@@ -168,11 +180,20 @@ export function deriveAnimState(
   if (state === 'eat') return 'eat';
   if (domain === 'aerial' && state === 'fly') return 'fly';
   if (domain === 'aquatic' || (domain === 'amphibious' && inWater)) {
-    return speedMag > 0.08 || state === 'swim' ? 'swim' : 'idle';
+    return speedMag > 0.003 || state === 'swim' ? 'swim' : 'idle';
   }
-  if (state === 'flee' || state === 'hunt') return 'run';
-  if (speedMag > 0.15) return 'walk';
+  if ((state === 'flee' || state === 'hunt') && speedMag > 0.01) return 'run';
+  if (speedMag > 0.004) return 'walk';
   return 'idle';
+}
+
+function hashEntityPhaseSeed(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) / 4294967296) * Math.PI * 2;
 }
 
 function computeVerticalY(
@@ -235,10 +256,21 @@ export function createAnimalEntity(opts: CreateAnimalOptions): AnimalEntity {
   const speed = def.speed * clamp(opts.speedScale ?? 1, 0.82, 1.2);
   const sensoryRadius =
     def.sensoryRadius * clamp(opts.sensoryScale ?? 1, 0.85, 1.2);
-  const vx = Math.sin(heading) * speed * 0.5;
-  const vz = Math.cos(heading) * speed * 0.5;
-  const y = computeVerticalY(def.domain, opts.speciesId, tile, defaultState, 0, age);
   const inWater = isWaterBiome(tile.biome);
+  const airborne = def.domain === 'aerial' && defaultState === 'fly';
+  const phaseSeed = hashEntityPhaseSeed(opts.id);
+  const initialTarget = computeTargetSpeedMps(opts.speciesId, {
+    behaviorState: defaultState,
+    biome: tile.biome,
+    slope: tile.slope,
+    airborne,
+    stamina: opts.energy ?? 0.85,
+    simTime: 0,
+    entityPhaseSeed: phaseSeed,
+  });
+  const vx = Math.sin(heading) * initialTarget.simSpeed;
+  const vz = Math.cos(heading) * initialTarget.simSpeed;
+  const y = computeVerticalY(def.domain, opts.speciesId, tile, defaultState, 0, age);
 
   return {
     id: opts.id,
@@ -264,6 +296,10 @@ export function createAnimalEntity(opts: CreateAnimalOptions): AnimalEntity {
     targetEntityId: null,
     mateCooldownTimer: opts.mateCooldownTimer ?? 2,
     actionTimer: 0,
+    turnRate: 0,
+    bankRad: 0,
+    sprintExhausted: false,
+    phaseSeed,
   };
 }
 
@@ -972,6 +1008,14 @@ export function step(session: GameSession): GameSession {
   const attrs = reservoir.effectiveAttributes;
   const simTime = session.simTime + dt;
   const rng = { value: session.state.rngState >>> 0 };
+  const dayCycle = computeRealWorldDayCycle(
+    typeof session.localHour === 'number' && Number.isFinite(session.localHour)
+      ? { overrideHour: session.localHour }
+      : typeof session.lastSimulatedAtMs === 'number' &&
+          Number.isFinite(session.lastSimulatedAtMs)
+        ? { nowMs: session.lastSimulatedAtMs }
+        : { overrideHour: 12.5 },
+  );
 
   const terrain = stepTerrainGrid(session.state.terrain, session.worldSeed, attrs, dt);
   const landCover = computeLandCoverFromTerrain(terrain);
@@ -1037,9 +1081,9 @@ export function step(session: GameSession): GameSession {
     let thirst = prev.thirst;
     if (def.domain === 'terrestrial') {
       if (currentTile.biome === 'shore') {
-        thirst = Math.max(0, thirst - 0.35 * dt);
+        thirst = Math.max(0, thirst - 0.38 * dt);
       } else {
-        thirst = clamp01(thirst + 0.006 * (1 + attrs.waterDemand * 0.4) * dt);
+        thirst = clamp01(thirst + 0.0028 * (1 + attrs.waterDemand * 0.4) * dt);
       }
     } else {
       thirst = 0;
@@ -1218,6 +1262,10 @@ export function step(session: GameSession): GameSession {
             if (bite.toxicityPenalty > 0) {
               health = Math.max(0, health - bite.toxicityPenalty);
             }
+            if (def.domain === 'terrestrial') {
+              // Succulent foliage & dew partially hydrate browsers.
+              thirst = Math.max(0, thirst - bite.nutritionGain * 0.35);
+            }
             energy = Math.min(1, energy + 0.15 * dt);
             desiredSpeedScale = 0.08;
           } else {
@@ -1387,20 +1435,94 @@ export function step(session: GameSession): GameSession {
     const dirX = steerMag > 1e-5 ? steerX / steerMag : normGoalX;
     const dirZ = steerMag > 1e-5 ? steerZ / steerMag : normGoalZ;
 
-    const isFlying = def.domain === 'aerial' && (state === 'fly' || state === 'hunt' || state === 'flee' || state === 'mate');
-    const mediumMult = terrainSpeedMultiplier(prev.speciesId, currentTile, isFlying);
-    const effectiveSpeed =
-      desiredSpeedScale <= 0.09 && !hazard.nearLava
-        ? 0
-        : prev.speed * Math.min(1.35, Math.max(desiredSpeedScale, Math.min(1.1, steerMag))) * mediumMult;
+    const currentlySafe = isSafeForDomain(def.domain, currentTile.biome);
+    const inWaterNow = isWaterBiome(currentTile.biome);
+    const isFlying =
+      def.domain === 'aerial' &&
+      (state === 'fly' || state === 'hunt' || state === 'flee' || state === 'mate');
+    const phaseSeed =
+      typeof prev.phaseSeed === 'number' && Number.isFinite(prev.phaseSeed)
+        ? prev.phaseSeed
+        : hashEntityPhaseSeed(prev.id);
+    const dielMult = computeSpeciesDielActivityMultiplier(prev.speciesId, dayCycle);
 
-    let vx = dirX * effectiveSpeed;
-    let vz = dirZ * effectiveSpeed;
+    // Stamina-bounded anaerobic bursts (`flee` / `hunt` / emergency hazard escape).
+    const wantsBurst =
+      state === 'flee' || state === 'hunt' || hazard.nearLava || !currentlySafe;
+    const staminaStep = stepSprintStamina(
+      prev.speciesId,
+      energy,
+      Boolean(prev.sprintExhausted),
+      wantsBurst,
+      health,
+      dt,
+    );
+    energy = staminaStep.stamina;
+
+    // Purposeful food/water transit (`hunger >= 0.42` or `seekingShore`) uses steady cruise
+    // without dawdling pauses, whereas calm browsing uses slow `forage` creep & pauses.
+    const speedBehaviorState =
+      state === 'forage' && (hunger >= 0.42 || seekingShore) ? 'mate' : state;
+    const entityScale = computeEntityScale(age, def.maturityAge);
+    const indivSpeedScale = clamp(
+      prev.speed / Math.max(0.01, def.speed),
+      0.82,
+      1.2,
+    );
+    const targetSpeed = computeTargetSpeedMps(prev.speciesId, {
+      behaviorState: speedBehaviorState,
+      biome: currentTile.biome,
+      slope: currentTile.slope,
+      airborne: isFlying,
+      stamina: energy,
+      exhausted: staminaStep.exhausted,
+      simTime,
+      entityPhaseSeed: phaseSeed,
+      locoPhase: wrapPhaseTwoPi(simTime * 4.2 + phaseSeed),
+      nearHazard: hazard.nearLava || !currentlySafe,
+      individualSpeedScale: indivSpeedScale,
+      juvenileScale: entityScale,
+      dielActivityMultiplier: dielMult,
+    });
+
+    const desiredHeading = Math.atan2(dirX, dirZ);
+    const turnKinematics =
+      hazard.nearLava || !currentlySafe
+        ? {
+            // Immediate thermal-reflex pivot away from molten lava!
+            heading: desiredHeading,
+            turnRate: wrapAngleSigned(desiredHeading - prev.heading) / Math.max(dt, 0.02),
+            bankRad: 0,
+          }
+        : stepHeadingAndBank(prev.speciesId, {
+            currentHeading: prev.heading,
+            desiredHeading,
+            prevTurnRate: prev.turnRate ?? 0,
+            prevBankRad: prev.bankRad ?? 0,
+            speedMps: targetSpeed.speedMps,
+            inWater: inWaterNow,
+            airborne: isFlying,
+            dt,
+          });
+
+    // Modulate forward speed smoothly by heading alignment so sharp turns slow naturally.
+    const yawErr = Math.abs(wrapAngleSigned(desiredHeading - turnKinematics.heading));
+    const turnAlignment =
+      state === 'hunt' || state === 'flee'
+        ? Math.max(0.55, 0.55 + 0.45 * Math.cos(yawErr))
+        : Math.max(0.2, 0.55 + 0.45 * Math.cos(yawErr));
+
+    const effectiveSpeed =
+      desiredSpeedScale <= 0.09 && !hazard.nearLava && currentlySafe
+        ? 0
+        : targetSpeed.simSpeed * turnAlignment;
+
+    let vx = Math.sin(turnKinematics.heading) * effectiveSpeed;
+    let vz = Math.cos(turnKinematics.heading) * effectiveSpeed;
     let nextX = clamp(prev.position.x + vx * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
     let nextZ = clamp(prev.position.z + vz * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
 
     // Enforce strict domain & lava boundary when stepping from a safe tile.
-    const currentlySafe = isSafeForDomain(def.domain, currentTile.biome);
     let destTile = getTileAt(terrain, nextX, nextZ);
     if (currentlySafe && !isSafeForDomain(def.domain, destTile.biome)) {
       // Try sliding along X only or Z only before reflecting away from the forbidden boundary.
@@ -1430,11 +1552,9 @@ export function step(session: GameSession): GameSession {
 
     const actualSpeed = Math.hypot(vx, vz);
     const heading =
-      actualSpeed > 0.02
+      actualSpeed > 0.002
         ? Math.atan2(vx, vz)
-        : hazard.nearLava
-          ? Math.atan2(dirX, dirZ)
-          : prev.heading;
+        : turnKinematics.heading;
     const idHash = prev.id.charCodeAt(prev.id.length - 1) || 0;
     const nextY = computeVerticalY(
       def.domain,
@@ -1466,7 +1586,7 @@ export function step(session: GameSession): GameSession {
       reproductiveUrge,
       age,
       health,
-      scale: computeEntityScale(age, def.maturityAge),
+      scale: entityScale,
       juvenile,
       sensoryRadius: prev.sensoryRadius,
       speed: prev.speed,
@@ -1474,6 +1594,10 @@ export function step(session: GameSession): GameSession {
       targetEntityId,
       mateCooldownTimer: finalCooldown,
       actionTimer,
+      turnRate: turnKinematics.turnRate,
+      bankRad: turnKinematics.bankRad,
+      sprintExhausted: staminaStep.exhausted,
+      phaseSeed,
     });
   }
 

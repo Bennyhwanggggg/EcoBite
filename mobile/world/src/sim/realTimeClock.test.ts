@@ -15,6 +15,8 @@ import {
   PREVIEW_SHOWCASE_LOCAL_HOUR,
   RealTimeSimClock,
 } from './realTimeClock';
+import { deserializeSession, serializeSession } from './serialize';
+import { SPECIES_DEFS } from './species';
 import { getTileAt, isSafeForDomain } from './terrain';
 
 describe('real-world local time-of-day cycle & stylized moonlit night', () => {
@@ -218,5 +220,26 @@ describe('RealTimeSimClock 1:1 wall-clock pacing & offline elapsed-time catch-up
         expect(res.session.samples.length).toBeGreaterThanOrEqual(2);
       }
     }
+  });
+
+  it('persists lastSimulatedAtMs in autosave and migrates legacy entity speeds on deserialize', () => {
+    const stampedNowMs = 1_764_380_123_456;
+    const base = createSession(20261129);
+    const blob = serializeSession(base, { nowMs: stampedNowMs });
+    expect(blob.lastSimulatedAtMs).toBe(stampedNowMs);
+
+    // Inject an uncalibrated pre-ERS-25 entity speed (e.g. turtle speed = 1.35 sim units/s)
+    const turtleIdx = blob.state.entities!.findIndex((e) => e.speciesId === 'turtle');
+    expect(turtleIdx).toBeGreaterThanOrEqual(0);
+    blob.state.entities![turtleIdx] = {
+      ...blob.state.entities![turtleIdx]!,
+      speed: 1.35,
+    };
+
+    const restored = deserializeSession(blob);
+    expect(restored.lastSimulatedAtMs).toBe(stampedNowMs);
+    const restoredTurtle = restored.state.entities[turtleIdx]!;
+    expect(restoredTurtle.speed).toBeLessThanOrEqual(SPECIES_DEFS.turtle.speed * 1.26);
+    expect(restoredTurtle.speed).toBeGreaterThanOrEqual(SPECIES_DEFS.turtle.speed * 0.74);
   });
 });

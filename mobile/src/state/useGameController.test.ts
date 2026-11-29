@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildInsightsViewModel,
   isLegacyExtinctSave,
+  reconcileWorldInsightsSnapshot,
   shouldHydrateSavedInsights,
 } from '../insights/insightsModel';
 
@@ -119,5 +121,31 @@ describe('useGameController legacy save & insights guards (M3)', () => {
         callouts: [],
       }),
     ).toBe(true);
+  });
+
+  it('preserves real-world dayCycle and lastSimulatedAtMs across Insights reconciliation & HUD view-model', () => {
+    const reconciled = reconcileWorldInsightsSnapshot([], {
+      simTime: 180,
+      lastSimulatedAtMs: 1_764_381_000_000,
+      dayCycle: {
+        localHour: 22.5,
+        formattedClock: '10:30 PM',
+        phase: 'night',
+        phaseLabel: 'Moonlit Night',
+        isNight: true,
+      },
+      populations: [{ speciesId: 'wolf', count: 3 }],
+      landCover: sampleLand,
+      timeSeries: [],
+      callouts: [],
+    });
+
+    expect(reconciled.lastSimulatedAtMs).toBe(1_764_381_000_000);
+    expect(reconciled.dayCycle?.phase).toBe('night');
+
+    const vm = buildInsightsViewModel(reconciled);
+    expect(vm.dayCycle?.formattedClock).toBe('10:30 PM');
+    expect(vm.dayCycle?.phaseLabel).toBe('Moonlit Night');
+    expect(vm.dayCycle?.isNight).toBe(true);
   });
 });

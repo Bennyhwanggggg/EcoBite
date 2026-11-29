@@ -12,6 +12,11 @@ import { Palette, WORLD } from './palette';
 import type { SimSnapshotConsumer, WorldVisualSnapshot } from './simAdapter';
 import { createMockVisualSnapshot } from './simAdapter';
 import {
+  computeRealWorldDayCycle,
+  type DayCyclePhaseId,
+  type DayCycleState,
+} from '../sim/realTimeClock';
+import {
   createTerrainField,
   type BiomeFocusTarget,
   type TerrainField,
@@ -29,29 +34,38 @@ export type AtmosphereVisualState = {
   fogFar: number;
   fogHex: number;
   sunHex: number;
+  phase: DayCyclePhaseId;
+  phaseLabel: string;
+  formattedClock: string;
+  localHour: number;
+  solarElevationDeg: number;
 };
 
 export type AtmosphereTargets = {
   sunIntensity: number;
   hemiIntensity: number;
+  rimIntensity: number;
   fogNear: number;
   fogFar: number;
   fogColor: THREE.Color;
   bgColor: THREE.Color;
+  skyTopColor: THREE.Color;
   sunColor: THREE.Color;
+  hemiSkyColor: THREE.Color;
   hemiGroundColor: THREE.Color;
+  rimColor: THREE.Color;
+  sunPosition: THREE.Vector3;
+  dayCycle: DayCycleState;
 };
 
-const COL_FOG_THRIVING = new THREE.Color(Palette.skyFog);
-const COL_FOG_STRESSED = new THREE.Color(0xc8beae);
-const COL_BG_THRIVING = new THREE.Color(Palette.skyHorizon);
-const COL_BG_STRESSED = new THREE.Color(0xcfc5b6);
-const COL_SUN_THRIVING = new THREE.Color(0xfff4e2);
-const COL_SUN_STRESSED = new THREE.Color(0xf5dfc4);
-const COL_GROUND_THRIVING = new THREE.Color(0x5c4a38);
-const COL_GROUND_STRESSED = new THREE.Color(0x56463b);
-
-export function computeAtmosphereTargets(snapshot: WorldVisualSnapshot): AtmosphereTargets {
+export function computeAtmosphereTargets(
+  snapshot: WorldVisualSnapshot,
+  options?: {
+    previewShowcase?: boolean;
+    nowMs?: number;
+    overrideHour?: number | null;
+  },
+): AtmosphereTargets {
   const pollution = snapshot.effectiveAttributes?.pollution ?? snapshot.landCover.lava * 2;
   const recovery =
     snapshot.effectiveAttributes?.recovery ??
@@ -65,15 +79,43 @@ export function computeAtmosphereTargets(snapshot: WorldVisualSnapshot): Atmosph
     1,
   );
 
+  const resolvedOverrideHour =
+    typeof options?.overrideHour === 'number' && Number.isFinite(options.overrideHour)
+      ? options.overrideHour
+      : typeof snapshot.localHour === 'number' && Number.isFinite(snapshot.localHour)
+        ? snapshot.localHour
+        : options?.nowMs === undefined && !options?.previewShowcase
+          ? 12.5
+          : null;
+
+  const dayCycle = computeRealWorldDayCycle({
+    nowMs: options?.nowMs,
+    overrideHour: resolvedOverrideHour,
+    previewShowcase: options?.previewShowcase,
+    stressMix,
+  });
+
+  const { lighting } = dayCycle;
+
   return {
-    sunIntensity: THREE.MathUtils.lerp(1.32, 1.06, stressMix),
-    hemiIntensity: THREE.MathUtils.lerp(1.08, 0.9, stressMix),
-    fogNear: THREE.MathUtils.lerp(88, 72, stressMix),
-    fogFar: THREE.MathUtils.lerp(232, 192, stressMix),
-    fogColor: COL_FOG_THRIVING.clone().lerp(COL_FOG_STRESSED, stressMix),
-    bgColor: COL_BG_THRIVING.clone().lerp(COL_BG_STRESSED, stressMix),
-    sunColor: COL_SUN_THRIVING.clone().lerp(COL_SUN_STRESSED, stressMix),
-    hemiGroundColor: COL_GROUND_THRIVING.clone().lerp(COL_GROUND_STRESSED, stressMix),
+    sunIntensity: lighting.keyIntensity,
+    hemiIntensity: lighting.hemiIntensity,
+    rimIntensity: lighting.rimIntensity,
+    fogNear: 88 * lighting.fogNearScale,
+    fogFar: 232 * lighting.fogFarScale,
+    fogColor: new THREE.Color(lighting.fogHex),
+    bgColor: new THREE.Color(lighting.skyHorizonHex),
+    skyTopColor: new THREE.Color(lighting.skyTopHex),
+    sunColor: new THREE.Color(lighting.keyHex),
+    hemiSkyColor: new THREE.Color(lighting.hemiSkyHex),
+    hemiGroundColor: new THREE.Color(lighting.hemiGroundHex),
+    rimColor: new THREE.Color(lighting.rimHex),
+    sunPosition: new THREE.Vector3(
+      lighting.keyPosition[0],
+      lighting.keyPosition[1],
+      lighting.keyPosition[2],
+    ),
+    dayCycle,
   };
 }
 
@@ -87,6 +129,8 @@ export type WorldHandle = SimSnapshotConsumer & {
   animals: AnimalSystem;
   terrain: TerrainField;
   getAtmosphereState: () => AtmosphereVisualState;
+  getDayCycleState: () => DayCycleState;
+  setLocalHourOverride: (hour: number | null) => void;
   dispose: () => void;
   setPaused: (paused: boolean) => void;
   setReduceMotion: (value: boolean) => void;
@@ -97,24 +141,33 @@ export type WorldHandle = SimSnapshotConsumer & {
   greyboxLabel: string;
 };
 
-function createSkyDome(radius: number): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(radius, 32, 20);
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-  const top = new THREE.Color(Palette.skyTop);
-  const horizon = new THREE.Color(Palette.skyHorizon);
+function updateSkyDomeGradient(
+  skyDome: THREE.Mesh,
+  radius: number,
+  topColor: THREE.Color,
+  horizonColor: THREE.Color,
+): void {
+  const pos = skyDome.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const colorAttr = skyDome.geometry.getAttribute('color') as THREE.BufferAttribute;
+  const colors = colorAttr.array as Float32Array;
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i += 1) {
     const zNorm = THREE.MathUtils.clamp((pos.getZ(i) / radius - 0.65) / 0.35, 0, 1);
     const yMix = THREE.MathUtils.clamp((pos.getY(i) / radius + 0.3) * 0.85, 0, 1);
     const t = THREE.MathUtils.clamp(zNorm * 0.55 + yMix * 0.45, 0, 1);
-    tmp.copy(horizon).lerp(top, t);
+    tmp.copy(horizonColor).lerp(topColor, t);
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
     colors[i * 3 + 2] = tmp.b;
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  colorAttr.needsUpdate = true;
+}
+
+function createSkyDome(radius: number): THREE.Mesh {
+  const geo = new THREE.SphereGeometry(radius, 32, 20);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3));
 
   const mat = new THREE.MeshBasicMaterial({
     vertexColors: true,
@@ -124,6 +177,12 @@ function createSkyDome(radius: number): THREE.Mesh {
   });
   const sky = new THREE.Mesh(geo, mat);
   sky.name = 'skyDome';
+  updateSkyDomeGradient(
+    sky,
+    radius,
+    new THREE.Color(Palette.skyTop),
+    new THREE.Color(Palette.skyHorizon),
+  );
   return sky;
 }
 
@@ -221,21 +280,51 @@ export function createWorld(
   let reduceMotion = false;
   let frame = 0;
   let hasAppliedAtmosphereOnce = false;
+  let localHourOverride: number | null = null;
+  let lastClockRefreshSec = 0;
   const clock = new THREE.Clock();
   let lastSnapshot = createMockVisualSnapshot(seed);
-  let targetAtmosphere = computeAtmosphereTargets(lastSnapshot);
+  let targetAtmosphere = computeAtmosphereTargets(lastSnapshot, {
+    previewShowcase: mode === 'preview',
+    nowMs: Date.now(),
+    overrideHour: localHourOverride,
+  });
   const sceneBg = scene.background as THREE.Color;
   const sceneFog = scene.fog as THREE.Fog;
+  const currentSkyTop = targetAtmosphere.skyTopColor.clone();
+  const lastPaintedSkyTop = new THREE.Color(-1, -1, -1);
+  const lastPaintedSkyHorizon = new THREE.Color(-1, -1, -1);
+
+  const refreshSkyDomeIfNeeded = () => {
+    const diff =
+      Math.abs(currentSkyTop.r - lastPaintedSkyTop.r) +
+      Math.abs(currentSkyTop.g - lastPaintedSkyTop.g) +
+      Math.abs(currentSkyTop.b - lastPaintedSkyTop.b) +
+      Math.abs(sceneBg.r - lastPaintedSkyHorizon.r) +
+      Math.abs(sceneBg.g - lastPaintedSkyHorizon.g) +
+      Math.abs(sceneBg.b - lastPaintedSkyHorizon.b);
+    if (diff > 0.004) {
+      updateSkyDomeGradient(skyDome, 620, currentSkyTop, sceneBg);
+      lastPaintedSkyTop.copy(currentSkyTop);
+      lastPaintedSkyHorizon.copy(sceneBg);
+    }
+  };
 
   const snapAtmosphereToTarget = () => {
     sun.intensity = targetAtmosphere.sunIntensity;
     hemi.intensity = targetAtmosphere.hemiIntensity;
+    rim.intensity = targetAtmosphere.rimIntensity;
     sun.color.copy(targetAtmosphere.sunColor);
+    sun.position.copy(targetAtmosphere.sunPosition);
+    hemi.color.copy(targetAtmosphere.hemiSkyColor);
     hemi.groundColor.copy(targetAtmosphere.hemiGroundColor);
+    rim.color.copy(targetAtmosphere.rimColor);
     sceneFog.near = targetAtmosphere.fogNear;
     sceneFog.far = targetAtmosphere.fogFar;
     sceneFog.color.copy(targetAtmosphere.fogColor);
     sceneBg.copy(targetAtmosphere.bgColor);
+    currentSkyTop.copy(targetAtmosphere.skyTopColor);
+    refreshSkyDomeIfNeeded();
   };
 
   const updateAtmosphere = (dt: number) => {
@@ -246,12 +335,18 @@ export function createWorld(
     const alpha = 1 - Math.exp(-dt * 1.8);
     sun.intensity += (targetAtmosphere.sunIntensity - sun.intensity) * alpha;
     hemi.intensity += (targetAtmosphere.hemiIntensity - hemi.intensity) * alpha;
+    rim.intensity += (targetAtmosphere.rimIntensity - rim.intensity) * alpha;
     sun.color.lerp(targetAtmosphere.sunColor, alpha);
+    sun.position.lerp(targetAtmosphere.sunPosition, alpha);
+    hemi.color.lerp(targetAtmosphere.hemiSkyColor, alpha);
     hemi.groundColor.lerp(targetAtmosphere.hemiGroundColor, alpha);
+    rim.color.lerp(targetAtmosphere.rimColor, alpha);
     sceneFog.near += (targetAtmosphere.fogNear - sceneFog.near) * alpha;
     sceneFog.far += (targetAtmosphere.fogFar - sceneFog.far) * alpha;
     sceneFog.color.lerp(targetAtmosphere.fogColor, alpha);
     sceneBg.lerp(targetAtmosphere.bgColor, alpha);
+    currentSkyTop.lerp(targetAtmosphere.skyTopColor, alpha);
+    refreshSkyDomeIfNeeded();
   };
 
   const getAtmosphereState = (): AtmosphereVisualState => ({
@@ -261,7 +356,26 @@ export function createWorld(
     fogFar: sceneFog.far,
     fogHex: sceneFog.color.getHex(),
     sunHex: sun.color.getHex(),
+    phase: targetAtmosphere.dayCycle.phase,
+    phaseLabel: targetAtmosphere.dayCycle.phaseLabel,
+    formattedClock: targetAtmosphere.dayCycle.formattedClock,
+    localHour: targetAtmosphere.dayCycle.localHour,
+    solarElevationDeg: targetAtmosphere.dayCycle.solarElevationDeg,
   });
+
+  const getDayCycleState = (): DayCycleState => targetAtmosphere.dayCycle;
+
+  const setLocalHourOverride = (hour: number | null) => {
+    localHourOverride = hour;
+    targetAtmosphere = computeAtmosphereTargets(lastSnapshot, {
+      previewShowcase: mode === 'preview',
+      nowMs: Date.now(),
+      overrideHour: localHourOverride,
+    });
+    if (reduceMotion) {
+      snapAtmosphereToTarget();
+    }
+  };
 
   const resize = () => {
     const w = Math.max(container.clientWidth || window.innerWidth || 390, 1);
@@ -292,7 +406,11 @@ export function createWorld(
       Boolean(snapshot.immediate) || reduceMotion || !hasAppliedAtmosphereOnce;
     hasAppliedAtmosphereOnce = true;
 
-    targetAtmosphere = computeAtmosphereTargets(snapshot);
+    targetAtmosphere = computeAtmosphereTargets(snapshot, {
+      previewShowcase: mode === 'preview' && localHourOverride === null,
+      nowMs: Date.now(),
+      overrideHour: localHourOverride,
+    });
     if (immediate) {
       snapAtmosphereToTarget();
     }
@@ -317,6 +435,14 @@ export function createWorld(
   const setMode = (nextMode: CameraMode) => {
     mode = nextMode;
     controls.setMode(nextMode, reduceMotion);
+    targetAtmosphere = computeAtmosphereTargets(lastSnapshot, {
+      previewShowcase: mode === 'preview' && localHourOverride === null,
+      nowMs: Date.now(),
+      overrideHour: localHourOverride,
+    });
+    if (reduceMotion) {
+      snapAtmosphereToTarget();
+    }
     syncAnimals(lastSnapshot);
   };
 
@@ -337,6 +463,8 @@ export function createWorld(
       return flora.getActiveSpeciesIds().length;
     },
     atmosphereState: () => getAtmosphereState(),
+    dayCycleState: () => getDayCycleState(),
+    setLocalHourOverride,
     waterState: () => biome.getWaterVisualState(),
     biomeChildren: biome.group.children.length,
     patchChildren: localRoot.children.length,
@@ -385,6 +513,14 @@ export function createWorld(
     if (paused) return;
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
+    if (t - lastClockRefreshSec >= 4) {
+      lastClockRefreshSec = t;
+      targetAtmosphere = computeAtmosphereTargets(lastSnapshot, {
+        previewShowcase: mode === 'preview' && localHourOverride === null,
+        nowMs: Date.now(),
+        overrideHour: localHourOverride,
+      });
+    }
     controls.update(dt, reduceMotion);
     updateAtmosphere(dt);
     biome.update(t, reduceMotion);
@@ -404,6 +540,8 @@ export function createWorld(
     animals,
     terrain,
     getAtmosphereState,
+    getDayCycleState,
+    setLocalHourOverride,
     greyboxLabel,
     applySnapshot,
     setMode,

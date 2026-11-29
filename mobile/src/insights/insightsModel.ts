@@ -15,6 +15,7 @@
 import type {
   BotanicalGroupSummary,
   BotanicalTelemetry,
+  DayCycleTelemetry,
   GameSessionSnapshot,
   HypoxiaRiskLevel,
   InsightCallout,
@@ -209,6 +210,7 @@ export type PondViewModel = {
 export type InsightsViewModel = {
   hasWorldData: boolean;
   simTime: number;
+  dayCycle: DayCycleTelemetry | null;
   totalWildlife: number;
   activeSpeciesCount: number;
   reportedWildlifeSpeciesCount: number;
@@ -486,6 +488,7 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
     return {
       hasWorldData: false,
       simTime: 0,
+      dayCycle: null,
       totalWildlife: 0,
       activeSpeciesCount: 0,
       reportedWildlifeSpeciesCount: 0,
@@ -589,6 +592,7 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
   return {
     hasWorldData: true,
     simTime,
+    dayCycle: snapshot.dayCycle ?? null,
     totalWildlife,
     activeSpeciesCount,
     reportedWildlifeSpeciesCount,
@@ -615,6 +619,10 @@ export function reconcileWorldInsightsSnapshot(
   const callouts = mergeCallouts(shellCallouts, worldSnapshot.callouts ?? []);
   return {
     simTime: worldSnapshot.simTime,
+    ...(typeof worldSnapshot.lastSimulatedAtMs === 'number'
+      ? { lastSimulatedAtMs: worldSnapshot.lastSimulatedAtMs }
+      : {}),
+    ...(worldSnapshot.dayCycle ? { dayCycle: worldSnapshot.dayCycle } : {}),
     populations: worldSnapshot.populations,
     landCover: worldSnapshot.landCover,
     botanical: worldSnapshot.botanical,

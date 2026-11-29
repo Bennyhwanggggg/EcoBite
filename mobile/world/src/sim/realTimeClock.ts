@@ -59,10 +59,10 @@ import type {
 } from './types';
 
 /** Real-time ecological driver smoothing time constant (seconds). */
-export const REALTIME_ECOLOGICAL_INERTIA_TAU_SEC = 24;
+export const REALTIME_ECOLOGICAL_INERTIA_TAU_SEC = 15;
 
 /** Real-time meal/health transient impulse relaxation time constant (seconds). */
-export const REALTIME_IMPULSE_DECAY_TAU_SEC = 90;
+export const REALTIME_IMPULSE_DECAY_TAU_SEC = 42;
 
 /** Maximum live RAF frame delta (seconds) before routing through offline catch-up. */
 export const MAX_LIVE_FRAME_DT_SEC = 0.25;

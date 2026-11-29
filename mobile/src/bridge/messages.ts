@@ -97,8 +97,26 @@ export type PondTelemetry = {
   hypoxiaRisk?: HypoxiaRiskLevel;
 };
 
+export type DayCyclePhaseId =
+  | 'night'
+  | 'dawn'
+  | 'morning'
+  | 'midday'
+  | 'golden_hour'
+  | 'twilight';
+
+export type DayCycleTelemetry = {
+  localHour: number;
+  formattedClock: string;
+  phase: DayCyclePhaseId;
+  phaseLabel: string;
+  isNight: boolean;
+};
+
 export type InsightsSnapshot = {
   simTime: number;
+  lastSimulatedAtMs?: number;
+  dayCycle?: DayCycleTelemetry;
   populations: PopulationStock[];
   landCover: LandCover;
   botanical?: BotanicalTelemetry;
@@ -128,6 +146,8 @@ export type GameSessionState = {
 export type GameSessionSnapshot = {
   worldSeed: number;
   simTime: number;
+  lastSimulatedAtMs?: number;
+  localHour?: number;
   attributes: AttributeVector;
   effectiveAttributes?: AttributeVector;
   state: GameSessionState;
@@ -146,7 +166,12 @@ export type AttributeInputSource = 'diet' | 'food' | 'health';
 export type ShellToWorldMessage =
   | { type: 'shell:ready' }
   | { type: 'shell:mode'; mode: WorldMode }
-  | { type: 'shell:load'; session: GameSessionSnapshot | null }
+  | {
+      type: 'shell:load';
+      session: GameSessionSnapshot | null;
+      savedAtMs?: number;
+      nowMs?: number;
+    }
   | { type: 'shell:pause' }
   | { type: 'shell:resume' }
   | {
