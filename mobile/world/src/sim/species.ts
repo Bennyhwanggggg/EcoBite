@@ -2,10 +2,16 @@ import {
   metersPerSecToSimSpeed,
   SPECIES_LOCOMOTION_PROFILES,
 } from './locomotion';
+import {
+  MARINE_AERIAL_SPECIES,
+  MARINE_AMPHIBIOUS_SPECIES,
+  MARINE_AQUATIC_SPECIES,
+  MARINE_SPECIES_DEFS,
+} from './marineSpecies';
 
 /**
- * EcoBite v2 species & trophic graph — 14 animal species across 4 locomotion
- * domains + 4 flora stock channels. Exact IDs shared with render + UI workers.
+ * EcoBite v2 species & trophic graph — 23 animal species (11 inland/freshwater
+ * + 12 coastal/marine) across 4 locomotion domains + 4 flora stock channels.
  */
 
 export const LOCOMOTION_DOMAINS = [
@@ -25,11 +31,23 @@ export const TERRESTRIAL_SPECIES = [
   'bear',
 ] as const;
 
-export const AQUATIC_SPECIES = ['fish', 'dolphin', 'shark'] as const;
+export const AQUATIC_SPECIES = [
+  'fish',
+  ...MARINE_AQUATIC_SPECIES,
+] as const;
 
-export const AMPHIBIOUS_SPECIES = ['turtle', 'crocodile', 'frog'] as const;
+export const AMPHIBIOUS_SPECIES = [
+  'turtle',
+  'crocodile',
+  'frog',
+  ...MARINE_AMPHIBIOUS_SPECIES,
+] as const;
 
-export const AERIAL_SPECIES = ['bird', 'falcon', 'seagull'] as const;
+export const AERIAL_SPECIES = [
+  'bird',
+  'falcon',
+  ...MARINE_AERIAL_SPECIES,
+] as const;
 
 export const ANIMAL_SPECIES = [
   ...TERRESTRIAL_SPECIES,
@@ -312,46 +330,6 @@ export const SPECIES_DEFS: Record<SpeciesId, SpeciesDef> = {
     diet: ['grass'],
     habitat: { forest: 0.0, water: 0.95, flower: 0.0, dirt: 0.0 },
   },
-  dolphin: {
-    id: 'dolphin',
-    role: 'predator',
-    domain: 'aquatic',
-    baseCapacity: 5,
-    initialCount: 3,
-    birthRate: 0.1,
-    deathRate: 0.035,
-    eatRate: 0.48,
-    speed: metersPerSecToSimSpeed(SPECIES_LOCOMOTION_PROFILES.dolphin.speedsMps.cruise),
-    sensoryRadius: 11.0,
-    hungerRate: 0.009,
-    maturityAge: 24,
-    maxAge: 260,
-    mateCooldown: 28,
-    eatFlora: false,
-    preySpecies: ['fish'],
-    diet: ['fish'],
-    habitat: { forest: 0.0, water: 0.95, flower: 0.0, dirt: 0.0 },
-  },
-  shark: {
-    id: 'shark',
-    role: 'predator',
-    domain: 'aquatic',
-    baseCapacity: 3,
-    initialCount: 2,
-    birthRate: 0.07,
-    deathRate: 0.03,
-    eatRate: 0.55,
-    speed: metersPerSecToSimSpeed(SPECIES_LOCOMOTION_PROFILES.shark.speedsMps.cruise),
-    sensoryRadius: 12.5,
-    hungerRate: 0.008,
-    maturityAge: 30,
-    maxAge: 310,
-    mateCooldown: 36,
-    eatFlora: false,
-    preySpecies: ['fish', 'dolphin', 'turtle'],
-    diet: ['fish', 'dolphin', 'turtle'],
-    habitat: { forest: 0.0, water: 1.0, flower: 0.0, dirt: 0.0 },
-  },
 
   // --- Amphibious (traverses both land and water; steers away from lava) ---
   turtle: {
@@ -456,26 +434,7 @@ export const SPECIES_DEFS: Record<SpeciesId, SpeciesDef> = {
     diet: ['rabbit', 'bird', 'frog'],
     habitat: { forest: 0.3, water: 0.05, flower: 0.25, dirt: 0.2, mountain: 0.45 },
   },
-  seagull: {
-    id: 'seagull',
-    role: 'generalist',
-    domain: 'aerial',
-    baseCapacity: 8,
-    initialCount: 5,
-    birthRate: 0.15,
-    deathRate: 0.04,
-    eatRate: 0.42,
-    speed: metersPerSecToSimSpeed(SPECIES_LOCOMOTION_PROFILES.seagull.speedsMps.cruise),
-    sensoryRadius: 11.5,
-    hungerRate: 0.0105,
-    maturityAge: 18,
-    maxAge: 215,
-    mateCooldown: 21,
-    eatFlora: true,
-    preySpecies: ['fish', 'frog'],
-    diet: ['fish', 'frog', 'grass'],
-    habitat: { forest: 0.05, water: 0.7, flower: 0.05, dirt: 0.2, mountain: 0.1 },
-  },
+  ...MARINE_SPECIES_DEFS,
 };
 
 const ANIMAL_SET = new Set<string>(ANIMAL_SPECIES);

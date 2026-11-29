@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import { DEFAULT_POND_WATER_STATE } from '../sim/flora';
-import type { PondWaterState, TerrainGrid } from '../sim/types';
+import { DEFAULT_MARINE_WATER_STATE } from '../sim/marineWater';
+import type { MarineWaterState, PondWaterState, TerrainGrid } from '../sim/types';
 import { Palette, RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
 import type { LandCoverFractions } from './simAdapter';
 import { createTerrainField, type TerrainField } from './terrain';
@@ -21,11 +22,11 @@ export type BiomeSystem = {
     cover: LandCoverFractions,
     simTerrain?: TerrainGrid,
     pondState?: PondWaterState,
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; marineState?: MarineWaterState },
   ) => void;
   applyPondState: (
     pondState?: PondWaterState,
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; marineState?: MarineWaterState },
   ) => void;
   getWaterVisualState: () => WaterVisualState;
   update: (time: number, reduceMotion: boolean) => void;
@@ -535,6 +536,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const colDry = new THREE.Color(Palette.earth);
   const colSand = new THREE.Color(Palette.sand);
   const colSeabed = new THREE.Color(0x4c777e);
+  const colCoastalShelf = new THREE.Color(0x78bbb4);
+  const colCoralReef = new THREE.Color(0x9bc4b6);
+  const colKelpBed = new THREE.Color(0x36625c);
+  const colAbyss = new THREE.Color(0x1f495c);
   const colBasalt = new THREE.Color(Palette.basalt);
   const colAsh = new THREE.Color(Palette.ash);
   const colLava = new THREE.Color(Palette.lavaCore);
@@ -626,6 +631,18 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         case 'shore':
           cTmp.copy(colSand);
           break;
+        case 'coastal_shelf':
+          cTmp.copy(colSand).lerp(colCoastalShelf, smoothstep(0, -1.8, s.height));
+          break;
+        case 'coral_reef':
+          cTmp.copy(colCoralReef).lerp(colCoastalShelf, (1 - s.grassBiomass) * 0.45);
+          break;
+        case 'kelp_forest':
+          cTmp.copy(colKelpBed).lerp(colSeabed, (1 - s.grassBiomass) * 0.4);
+          break;
+        case 'open_ocean':
+          cTmp.copy(colSeabed).lerp(colAbyss, smoothstep(-1.5, -5.5, s.height));
+          break;
         case 'water_shallow':
         case 'water_deep':
           cTmp.copy(colSand).lerp(colSeabed, smoothstep(0, -2.5, s.height));
@@ -686,12 +703,17 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
   let currentPond: PondWaterState = { ...DEFAULT_POND_WATER_STATE };
   let targetPond: PondWaterState = { ...DEFAULT_POND_WATER_STATE };
+  let currentMarine: MarineWaterState = { ...DEFAULT_MARINE_WATER_STATE };
+  let targetMarine: MarineWaterState = { ...DEFAULT_MARINE_WATER_STATE };
   let pondMorphing = false;
   const colClearTint = new THREE.Color(0xffffff);
   const colEutrophicTint = new THREE.Color(0x95b884);
   const colHypoxicTint = new THREE.Color(0x6e8575);
 
-  function computeWaterVisuals(pond: PondWaterState): {
+  function computeWaterVisuals(
+    pond: PondWaterState,
+    marine: MarineWaterState = DEFAULT_MARINE_WATER_STATE,
+  ): {
     clarity: number;
     baseOpacity: number;
     roughness: number;
@@ -700,17 +722,27 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     const oxygen = THREE.MathUtils.clamp(pond.dissolvedOxygen, 0, 1);
     const light = THREE.MathUtils.clamp(pond.underwaterLight, 0, 1);
     const cover = THREE.MathUtils.clamp(pond.floatingCover, 0, 1);
+    const seaClarity = THREE.MathUtils.clamp(1 - marine.turbidity, 0, 1);
 
-    const clarity = THREE.MathUtils.clamp(
+    const pondClarity = THREE.MathUtils.clamp(
       oxygen * 0.48 + light * 0.37 + (1 - cover) * 0.15,
       0,
       1,
     );
+    const clarity = THREE.MathUtils.clamp(pondClarity * 0.65 + seaClarity * 0.35, 0, 1);
     const baseOpacity = THREE.MathUtils.lerp(0.92, 0.78, clarity);
     const roughness = THREE.MathUtils.lerp(0.42, 0.21, clarity);
 
-    const eutrophicMix = THREE.MathUtils.clamp(cover * 0.65 + (1 - light) * 0.28, 0, 0.82);
-    const hypoxicMix = THREE.MathUtils.clamp((0.48 - oxygen) * 1.45, 0, 0.75);
+    const eutrophicMix = THREE.MathUtils.clamp(
+      cover * 0.5 + (1 - light) * 0.22 + marine.nitrateLoad * 0.22,
+      0,
+      0.82,
+    );
+    const hypoxicMix = THREE.MathUtils.clamp(
+      (0.48 - oxygen) * 1.2 + Math.max(0, (4.2 - marine.dissolvedOxygenMgL) / 4.2) * 0.28,
+      0,
+      0.75,
+    );
 
     const tint = colClearTint
       .clone()
@@ -720,10 +752,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     return { clarity, baseOpacity, roughness, tint };
   }
 
-  let waterVisuals = computeWaterVisuals(currentPond);
+  let waterVisuals = computeWaterVisuals(currentPond, currentMarine);
 
   const syncWaterMaterialFromCurrentPond = () => {
-    waterVisuals = computeWaterVisuals(currentPond);
+    waterVisuals = computeWaterVisuals(currentPond, currentMarine);
     waterMat.color.copy(waterVisuals.tint);
     waterMat.roughness = waterVisuals.roughness;
     waterMat.opacity = waterVisuals.baseOpacity;
@@ -731,13 +763,15 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
   const applyPondState = (
     pondState?: PondWaterState,
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; marineState?: MarineWaterState },
   ) => {
-    if (!pondState) return;
-    targetPond = { ...pondState };
+    if (!pondState && !options?.marineState) return;
+    if (pondState) targetPond = { ...pondState };
+    if (options?.marineState) targetMarine = { ...options.marineState };
     const immediate = options?.immediate ?? true;
     if (immediate) {
-      currentPond = { ...pondState };
+      if (pondState) currentPond = { ...pondState };
+      if (options?.marineState) currentMarine = { ...options.marineState };
       pondMorphing = false;
       syncWaterMaterialFromCurrentPond();
     } else {
@@ -754,7 +788,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     cover: LandCoverFractions,
     simTerrain?: TerrainGrid,
     pondState?: PondWaterState,
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; marineState?: MarineWaterState },
   ) => {
     const snapImmediately = Boolean(options?.immediate) || !hasAppliedOnce;
     targetCover = { ...cover };
@@ -762,8 +796,8 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       const gridChanged = terrain.setSimGrid(simTerrain);
       if (gridChanged || snapImmediately) terrainDirty = true;
     }
-    if (pondState) {
-      applyPondState(pondState, { immediate: snapImmediately });
+    if (pondState || options?.marineState) {
+      applyPondState(pondState, { immediate: snapImmediately, marineState: options?.marineState });
     }
 
     if (snapImmediately) {
@@ -894,6 +928,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     if (pondMorphing) {
       if (reduceMotion) {
         currentPond = { ...targetPond };
+        currentMarine = { ...targetMarine };
         pondMorphing = false;
       } else {
         const pAlpha = 1 - Math.exp(-dt * 2.4);
@@ -909,8 +944,24 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
           if (Math.abs(d) > maxPDiff) maxPDiff = Math.abs(d);
           currentPond[k] += d * pAlpha;
         }
+        for (const mk of [
+          'temperatureC',
+          'pH',
+          'dissolvedOxygenMgL',
+          'salinityPsu',
+          'nitrateLoad',
+          'turbidity',
+          'plasticLoad',
+          'carbonateSaturation',
+          'acousticDisturbance',
+        ] as const) {
+          const md = targetMarine[mk] - currentMarine[mk];
+          if (Math.abs(md) > maxPDiff) maxPDiff = Math.abs(md);
+          currentMarine[mk] += md * pAlpha;
+        }
         if (maxPDiff <= 2.5e-4) {
           currentPond = { ...targetPond };
+          currentMarine = { ...targetMarine };
           pondMorphing = false;
         }
       }

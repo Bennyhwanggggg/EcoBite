@@ -73,8 +73,8 @@ function makeMicroclimate(
 }
 
 describe('canonical botanical species catalog & multi-axis specs', () => {
-  it('defines all canonical FloraSpeciesIds across 11 groups with distinct multi-axis parameters', () => {
-    expect(FLORA_GROUPS).toHaveLength(11);
+  it('defines all canonical FloraSpeciesIds across 12 groups with distinct multi-axis parameters', () => {
+    expect(FLORA_GROUPS).toHaveLength(12);
     expect(TEMPERATE_TREE_SPECIES).toEqual([
       'english_oak',
       'silver_birch',

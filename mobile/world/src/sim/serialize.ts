@@ -21,7 +21,19 @@ import {
   DEFAULT_POND_WATER_STATE,
   isFloraSpeciesId,
 } from './flora';
+import {
+  isMarineFloraSpecies,
+} from '../flora/marineFlora';
 import { DEFAULT_LAND_COVER } from './landCover';
+import {
+  computeMarineWaterEquilibrium,
+  DEFAULT_MARINE_WATER_STATE,
+  isMarineBiome,
+  sanitizeMarineWaterState,
+} from './marineWater';
+import {
+  MARINE_SPECIES_IDS,
+} from './marineSpecies';
 import {
   ANIMAL_SPECIES,
   isAnimalSpecies,
@@ -33,7 +45,7 @@ import {
   createTerrainGrid,
   getTileAt,
   gridToWorld,
-  isSafeForDomain,
+  isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
   PATCH_HALF_SIZE,
@@ -112,16 +124,27 @@ function deserializeTerrain(
   }
 
   const validBiomes = new Set<string>(BIOME_TYPES);
+  const hasSavedMarineBiomes = s.biomes.some(
+    (b) => typeof b === 'string' && isMarineBiome(b),
+  );
   const tiles: TerrainTile[] = base.tiles.map((fallbackTile, idx) => {
     const rawBiome = s.biomes![idx];
-    const biome: BiomeType =
-      typeof rawBiome === 'string' && validBiomes.has(rawBiome)
+    // Migrate pre-marine autosaves: upgrade eastern sea-basin water tiles to marine biomes.
+    const upgradeLegacySeaTile =
+      !hasSavedMarineBiomes &&
+      isMarineBiome(fallbackTile.biome) &&
+      (rawBiome === 'water_deep' || rawBiome === 'water_shallow');
+    const biome: BiomeType = upgradeLegacySeaTile
+      ? fallbackTile.biome
+      : typeof rawBiome === 'string' && validBiomes.has(rawBiome)
         ? (rawBiome as BiomeType)
         : fallbackTile.biome;
     const elevation =
-      Array.isArray(s.elevations) && isFiniteNumber(s.elevations[idx])
-        ? s.elevations[idx]!
-        : fallbackTile.elevation;
+      upgradeLegacySeaTile
+        ? fallbackTile.elevation
+        : Array.isArray(s.elevations) && isFiniteNumber(s.elevations[idx])
+          ? s.elevations[idx]!
+          : fallbackTile.elevation;
     const grassBiomass =
       Array.isArray(s.grassBiomass) && isFiniteNumber(s.grassBiomass[idx])
         ? Math.min(1, Math.max(0, s.grassBiomass[idx]!))
@@ -180,13 +203,24 @@ function sanitizeEntities(
       if (typeof rawSpecies !== 'string' || !isAnimalSpecies(rawSpecies)) continue;
 
       const def = SPECIES_DEFS[rawSpecies];
-      const px = isFiniteNumber(e.position?.x)
+      let px = isFiniteNumber(e.position?.x)
         ? Math.min(PATCH_HALF_SIZE - 0.2, Math.max(-PATCH_HALF_SIZE + 0.2, e.position!.x))
         : 0;
-      const pz = isFiniteNumber(e.position?.z)
+      let pz = isFiniteNumber(e.position?.z)
         ? Math.min(PATCH_HALF_SIZE - 0.2, Math.max(-PATCH_HALF_SIZE + 0.2, e.position!.z))
         : 0;
-      const tile = getTileAt(terrain, px, pz);
+      let tile = getTileAt(terrain, px, pz);
+      if (!isSafeForSpecies(rawSpecies, def.domain, tile, terrain) && tile.biome !== 'lava') {
+        const safe = terrain.tiles.filter((t) =>
+          isSafeForSpecies(rawSpecies, def.domain, t, terrain),
+        );
+        if (safe.length > 0) {
+          const picked = safe[(seed + i * 29) % safe.length]!;
+          px = picked.x;
+          pz = picked.z;
+          tile = picked;
+        }
+      }
       const py = isFiniteNumber(e.position?.y) ? e.position!.y : Math.max(0, tile.elevation);
       const vx = isFiniteNumber(e.velocity?.vx) ? e.velocity!.vx : 0;
       const vz = isFiniteNumber(e.velocity?.vz) ? e.velocity!.vz : 0;
@@ -267,11 +301,14 @@ function sanitizeEntities(
       if (!entry || typeof entry !== 'object') continue;
       const p = entry as Partial<PopulationStock>;
       if (typeof p.speciesId !== 'string' || !isAnimalSpecies(p.speciesId)) continue;
-      seenAnimalSpecies.add(p.speciesId);
+      const sid: AnimalSpeciesId = p.speciesId;
+      seenAnimalSpecies.add(sid);
 
       const desired = isFiniteNumber(p.count) ? Math.min(30, Math.max(0, Math.round(p.count))) : 0;
-      const def = SPECIES_DEFS[p.speciesId];
-      const safeTiles = terrain.tiles.filter((t) => isSafeForDomain(def.domain, t.biome));
+      const def = SPECIES_DEFS[sid];
+      const safeTiles = terrain.tiles.filter((t) =>
+        isSafeForSpecies(sid, def.domain, t, terrain),
+      );
       if (safeTiles.length === 0) continue;
 
       for (let i = 0; i < desired; i += 1) {
@@ -390,6 +427,7 @@ function sanitizeFloraStands(
         health: isFiniteNumber(s.health) ? s.health : 0.9,
         flowering: isFiniteNumber(s.flowering) ? s.flowering : 0.2,
         fruiting: isFiniteNumber(s.fruiting) ? s.fruiting : 0.2,
+        bleaching: isFiniteNumber(s.bleaching) ? s.bleaching : undefined,
         age: isFiniteNumber(s.age) ? s.age : 15,
         offsetX,
         offsetZ,
@@ -487,6 +525,7 @@ export function serializeSession(
       terrain: serializeTerrain(session.state.terrain),
       floraStands: floraStands.map((f) => ({ ...f })),
       pondState: { ...(session.state.pondState ?? DEFAULT_POND_WATER_STATE) },
+      marineState: { ...(session.state.marineState ?? DEFAULT_MARINE_WATER_STATE) },
       populations,
       landCover,
       effectiveAttributes: { ...effectiveAttributes },
@@ -551,6 +590,8 @@ export function deserializeSession(raw: unknown): GameSession {
     : { ...attributes };
   const pendingImpulse = sanitizeEcologicalImpulse(blob.state?.pendingImpulse);
 
+  const isPreMarineSave =
+    blob.state != null && blob.state.marineState === undefined;
   const terrain = deserializeTerrain(blob.state?.terrain, seed, effectiveAttributes);
   const entities = sanitizeEntities(
     blob.state?.entities,
@@ -558,12 +599,45 @@ export function deserializeSession(raw: unknown): GameSession {
     blob.state?.populations,
     seed,
   );
+  if (isPreMarineSave && Array.isArray(blob.state?.entities) && entities.length > 0) {
+    // Backfill newly introduced marine species when migrating a pre-marine v1 autosave.
+    const present = new Set(entities.map((e) => e.speciesId));
+    const rng = { value: (seed ^ 0x9e37_79b9) >>> 0 };
+    let seq = entities.length + 1;
+    for (const mId of MARINE_SPECIES_IDS) {
+      if (present.has(mId)) continue;
+      const spawned = spawnSpeciesCohortOnTerrain(
+        terrain,
+        mId,
+        SPECIES_DEFS[mId].initialCount,
+        seq,
+        rng,
+      );
+      entities.push(...spawned.entities);
+      seq = spawned.nextEntitySeq;
+    }
+  }
   const { stands: floraStands, fromSave: floraFromSave } = sanitizeFloraStands(
     blob.state?.floraStands,
     terrain,
     seed,
     effectiveAttributes,
   );
+  if (
+    isPreMarineSave &&
+    floraFromSave &&
+    !floraStands.some((s) => isMarineFloraSpecies(s.speciesId))
+  ) {
+    const seededMarineFlora = createInitialFloraState(
+      terrain,
+      seed,
+      effectiveAttributes,
+    ).floraStands.filter((s) => isMarineFloraSpecies(s.speciesId));
+    let seq = floraStands.length + 1;
+    for (const mf of seededMarineFlora) {
+      floraStands.push({ ...mf, id: `flora-marine-${seq++}` });
+    }
+  }
   const pondState = sanitizePondState(
     blob.state?.pondState,
     terrain,
@@ -571,6 +645,14 @@ export function deserializeSession(raw: unknown): GameSession {
     effectiveAttributes,
     floraFromSave,
   );
+  const derivedMarine = computeMarineWaterEquilibrium(
+    effectiveAttributes,
+    floraStands,
+    terrain,
+  );
+  const marineState = blob.state?.marineState
+    ? sanitizeMarineWaterState(blob.state.marineState, derivedMarine)
+    : derivedMarine;
   const tileMicroclimates = computeTileMicroclimates(
     terrain,
     effectiveAttributes,
@@ -585,6 +667,7 @@ export function deserializeSession(raw: unknown): GameSession {
     terrain,
     floraStands,
     pondState,
+    marineState,
     tileMicroclimates,
     populations,
     landCover,

@@ -67,10 +67,27 @@ describe('14-species & 4-domain contract', () => {
       'aerial',
     ]);
     expect(TERRESTRIAL_SPECIES).toEqual(['rabbit', 'deer', 'fox', 'wolf', 'bear']);
-    expect(AQUATIC_SPECIES).toEqual(['fish', 'dolphin', 'shark']);
-    expect(AMPHIBIOUS_SPECIES).toEqual(['turtle', 'crocodile', 'frog']);
+    expect(AQUATIC_SPECIES).toEqual([
+      'fish',
+      'clownfish',
+      'sardine',
+      'moon_jellyfish',
+      'common_octopus',
+      'manta_ray',
+      'dolphin',
+      'shark',
+      'humpback_whale',
+    ]);
+    expect(AMPHIBIOUS_SPECIES).toEqual([
+      'turtle',
+      'crocodile',
+      'frog',
+      'shore_crab',
+      'sea_turtle',
+      'sea_otter',
+    ]);
     expect(AERIAL_SPECIES).toEqual(['bird', 'falcon', 'seagull']);
-    expect(ANIMAL_SPECIES).toHaveLength(14);
+    expect(ANIMAL_SPECIES).toHaveLength(23);
     expect(FLORA_SPECIES).toEqual(['grass', 'shrubs', 'trees', 'flowers']);
 
     for (const domain of LOCOMOTION_DOMAINS) {
@@ -91,15 +108,15 @@ describe('14-species & 4-domain contract', () => {
     expect(hasEdge('fox', 'rabbit')).toBe(true);
     expect(hasEdge('fox', 'frog')).toBe(true);
     expect(hasEdge('fox', 'bird')).toBe(true);
-    expect(hasEdge('shark', 'fish')).toBe(true);
+    expect(hasEdge('shark', 'sardine')).toBe(true);
     expect(hasEdge('shark', 'dolphin')).toBe(true);
-    expect(hasEdge('shark', 'turtle')).toBe(true);
-    expect(hasEdge('dolphin', 'fish')).toBe(true);
+    expect(hasEdge('shark', 'sea_turtle')).toBe(true);
+    expect(hasEdge('dolphin', 'sardine')).toBe(true);
     expect(hasEdge('crocodile', 'fish')).toBe(true);
     expect(hasEdge('crocodile', 'deer')).toBe(true);
     expect(hasEdge('falcon', 'rabbit')).toBe(true);
     expect(hasEdge('falcon', 'bird')).toBe(true);
-    expect(hasEdge('seagull', 'fish')).toBe(true);
+    expect(hasEdge('seagull', 'sardine')).toBe(true);
     expect(hasEdge('bear', 'fish')).toBe(true);
     expect(hasEdge('bear', 'grass')).toBe(true);
   });
@@ -481,11 +498,11 @@ describe('grazing, predation & reproduction', () => {
 
   it('supports aquatic, amphibious-shore, and aerial predation across domains', () => {
     const baseSession = createSession(33);
-    const waterTile = baseSession.state.terrain.tiles.find(
-      (t) => t.biome === 'water_deep',
+    const marineTile = baseSession.state.terrain.tiles.find(
+      (t) => t.biome === 'open_ocean' || t.biome === 'coral_reef',
     )!;
     const shoreTile = baseSession.state.terrain.tiles.find(
-      (t) => t.biome === 'shore',
+      (t) => t.biome === 'shore' && t.x < 9.5,
     )!;
     const meadowTile = baseSession.state.terrain.tiles.find(
       (t) => t.biome === 'grass',
@@ -499,20 +516,20 @@ describe('grazing, predation & reproduction', () => {
           ANIMAL_SPECIES.map((id) => [id, 999]),
         ) as Record<AnimalSpeciesId, number>,
         entities: [
-          // Aquatic: shark -> fish
+          // Marine aquatic: shark -> sardine
           createAnimalEntity({
             id: 'shark-1',
             speciesId: 'shark',
-            x: waterTile.x,
-            z: waterTile.z,
+            x: marineTile.x,
+            z: marineTile.z,
             terrain: baseSession.state.terrain,
             hunger: 0.8,
           }),
           createAnimalEntity({
-            id: 'fish-1',
-            speciesId: 'fish',
-            x: waterTile.x + 0.4,
-            z: waterTile.z,
+            id: 'sardine-1',
+            speciesId: 'sardine',
+            x: marineTile.x + 0.4,
+            z: marineTile.z,
             terrain: baseSession.state.terrain,
             hunger: 0.2,
           }),
@@ -555,7 +572,7 @@ describe('grazing, predation & reproduction', () => {
     };
 
     session = runSteps(session, 25);
-    expect(populationCounts(session).fish).toBe(0);
+    expect(populationCounts(session).sardine).toBe(0);
     expect(populationCounts(session).deer).toBe(0);
     expect(populationCounts(session).frog).toBe(0);
     expect(populationCounts(session).shark).toBe(1);

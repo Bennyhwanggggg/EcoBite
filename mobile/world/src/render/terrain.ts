@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 
+import {
+  isCoastalShoreTile,
+  isFreshwaterAnimal,
+  isFreshwaterBiome,
+  isFreshwaterShoreTile,
+  isMarineAnimal,
+  isMarineBiome,
+} from '../sim/marineWater';
 import { createTerrainGrid } from '../sim/terrain';
 import type { BiomeType, TerrainGrid, TerrainTile } from '../sim/types';
 import {
@@ -14,7 +22,7 @@ export type HabitatCategory =
   | 'amphibious'
   | 'aerial';
 
-export type BiomeFocusTarget = 'forest' | 'lake' | 'mountains' | 'volcano';
+export type BiomeFocusTarget = 'forest' | 'lake' | 'ocean' | 'mountains' | 'volcano';
 
 export type TerrainSample = {
   /** Elevation in render world units relative to waterLevel (`0`). */
@@ -60,12 +68,14 @@ export type TerrainField = {
     rx: number,
     rz: number,
     habitat: HabitatCategory,
+    speciesId?: string,
   ) => { x: number; z: number; sample: TerrainSample };
   /** Pick a deterministic, well-distributed coordinate for a habitat category. */
   findHabitatPoint: (
     habitat: HabitatCategory,
     index: number,
     speciesOffset?: number,
+    speciesId?: string,
   ) => { x: number; z: number; sample: TerrainSample };
   /** Locate ideal `(panX, panZ, height, yaw, pitch)` camera focus for HUD biome chips. */
   findBiomeFocusPose: (biome: BiomeFocusTarget) => {
@@ -111,7 +121,11 @@ function ridgedDetail(x: number, z: number, seed: number): number {
 }
 
 const BIOME_DIGEST_WEIGHT: Record<BiomeType, number> = {
+  open_ocean: -6.1,
+  kelp_forest: -4.9,
+  coral_reef: -4.2,
   water_deep: -3.7,
+  coastal_shelf: -2.6,
   water_shallow: -1.9,
   shore: 0.7,
   grass: 1.3,
@@ -278,17 +292,21 @@ export function createTerrainField(
 
     let biome: BiomeType = g.nearestBiome;
     if (g.outsideBlend > 0.65) {
-      biome = h < 0 ? 'water_shallow' : 'grass';
+      biome = h < 0 ? (rx > 12 ? 'open_ocean' : 'water_shallow') : 'grass';
     } else if (lavaIntensity > 0.3 || g.nearestBiome === 'lava') {
       biome = 'lava';
-    } else if (h < -1.8) {
-      biome = 'water_deep';
     } else if (h < 0) {
-      biome = 'water_shallow';
+      if (isMarineBiome(g.nearestBiome)) {
+        biome = h < -4.6 ? 'open_ocean' : g.nearestBiome;
+      } else {
+        biome = h < -1.8 ? 'water_deep' : 'water_shallow';
+      }
     } else if (h >= 8.6) {
       biome = 'snow_peak';
     } else if (h >= 5.0) {
       biome = 'mountain';
+    } else if (isMarineBiome(g.nearestBiome) || isFreshwaterBiome(g.nearestBiome)) {
+      biome = 'shore';
     }
 
     return {
@@ -367,9 +385,10 @@ export function createTerrainField(
       if (out.dot(radial) < 0) out.negate();
       return out;
     },
-    constrainToHabitat: (rx, rz, habitat) => constrainImpl(rx, rz, habitat),
-    findHabitatPoint: (habitat, index, speciesOffset = 0) =>
-      findHabitatImpl(habitat, index, speciesOffset),
+    constrainToHabitat: (rx, rz, habitat, speciesId) =>
+      constrainImpl(rx, rz, habitat, speciesId),
+    findHabitatPoint: (habitat, index, speciesOffset = 0, speciesId) =>
+      findHabitatImpl(habitat, index, speciesOffset, speciesId),
     findBiomeFocusPose: (biome: BiomeFocusTarget) => {
       let sumX = 0;
       let sumZ = 0;
@@ -383,7 +402,9 @@ export function createTerrainField(
           biome === 'lake' &&
           (tile.biome === 'water_deep' || tile.biome === 'water_shallow')
         ) {
-          w = tile.biome === 'water_deep' ? 1.5 : 0.8;
+          w = tile.biome === 'water_deep' ? 2.2 : 0.7;
+        } else if (biome === 'ocean' && isMarineBiome(tile.biome)) {
+          w = tile.biome === 'coral_reef' || tile.biome === 'kelp_forest' ? 1.8 : 1.0;
         } else if (
           biome === 'mountains' &&
           (tile.biome === 'snow_peak' || tile.biome === 'mountain')
@@ -415,7 +436,7 @@ export function createTerrainField(
       if (biome === 'mountains') {
         return { panX, panZ: panZ + 4, height: 22, yaw: 0.06, pitch: 0.42 };
       }
-      if (biome === 'lake') {
+      if (biome === 'lake' || biome === 'ocean') {
         return { panX, panZ, height: 15, yaw: -0.28, pitch: 0.48 };
       }
       if (biome === 'volcano') {
@@ -425,20 +446,58 @@ export function createTerrainField(
     },
   };
 
-  const pools: Record<HabitatCategory, { x: number; z: number }[]> = {
+  type PoolKey =
+    | HabitatCategory
+    | 'aquatic_fresh'
+    | 'aquatic_marine'
+    | 'amphibious_fresh'
+    | 'amphibious_marine'
+    | 'aerial_marine';
+
+  const pools: Record<PoolKey, { x: number; z: number }[]> = {
     terrestrial: [],
     aquatic: [],
     amphibious: [],
     aerial: [],
+    aquatic_fresh: [],
+    aquatic_marine: [],
+    amphibious_fresh: [],
+    amphibious_marine: [],
+    aerial_marine: [],
   };
 
-  function isValidHabitat(s: TerrainSample, habitat: HabitatCategory): boolean {
+  function selectPool(habitat: HabitatCategory, speciesId?: string): { x: number; z: number }[] {
+    if (speciesId) {
+      if (habitat === 'aquatic') {
+        const sub = isMarineAnimal(speciesId) ? pools.aquatic_marine : pools.aquatic_fresh;
+        if (sub.length > 0) return sub;
+      } else if (habitat === 'amphibious') {
+        const sub = isMarineAnimal(speciesId) ? pools.amphibious_marine : pools.amphibious_fresh;
+        if (sub.length > 0) return sub;
+      } else if (habitat === 'aerial' && isMarineAnimal(speciesId) && pools.aerial_marine.length > 0) {
+        return pools.aerial_marine;
+      }
+    }
+    return pools[habitat];
+  }
+
+  function isValidHabitat(s: TerrainSample, habitat: HabitatCategory, speciesId?: string): boolean {
     const relH = s.height - field.waterLevel;
+    if (speciesId) {
+      if (isMarineAnimal(speciesId) && isFreshwaterBiome(s.biome)) return false;
+      if (isFreshwaterAnimal(speciesId) && isMarineBiome(s.biome)) return false;
+    }
     switch (habitat) {
       case 'aquatic':
+        if (speciesId && isMarineAnimal(speciesId)) return relH <= -0.04 && isMarineBiome(s.biome);
+        if (speciesId && isFreshwaterAnimal(speciesId)) return relH <= -0.04 && isFreshwaterBiome(s.biome);
         return relH <= -0.04;
       case 'amphibious':
-        return s.biome !== 'lava' && s.lavaIntensity < 0.25 && s.biome !== 'snow_peak';
+        if (s.biome === 'lava' || s.lavaIntensity >= 0.25 || s.biome === 'snow_peak') return false;
+        if (speciesId && isMarineAnimal(speciesId)) {
+          return isMarineBiome(s.biome) || s.biome === 'shore';
+        }
+        return true;
       case 'terrestrial':
         return relH >= 0.0 && s.biome !== 'lava' && s.lavaIntensity < 0.25;
       case 'aerial':
@@ -447,10 +506,7 @@ export function createTerrainField(
   }
 
   function rebuildHabitatPools(): void {
-    pools.terrestrial.length = 0;
-    pools.aquatic.length = 0;
-    pools.amphibious.length = 0;
-    pools.aerial.length = 0;
+    for (const k of Object.keys(pools) as PoolKey[]) pools[k].length = 0;
 
     for (const tile of simGrid.tiles) {
       const rx = tile.x * RENDER_HORIZONTAL_SCALE;
@@ -458,20 +514,37 @@ export function createTerrainField(
       const s = field.sample(rx, rz);
       if (tile.biome !== 'lava') {
         pools.aerial.push({ x: rx, z: rz });
+        if (isMarineBiome(tile.biome) || (tile.biome === 'shore' && isCoastalShoreTile(simGrid, tile))) {
+          pools.aerial_marine.push({ x: rx, z: rz });
+        }
       }
-      if (tile.biome === 'water_deep' || tile.biome === 'water_shallow') {
+      if (isFreshwaterBiome(tile.biome)) {
         pools.aquatic.push({ x: rx, z: rz });
+        pools.aquatic_fresh.push({ x: rx, z: rz });
+      } else if (isMarineBiome(tile.biome)) {
+        pools.aquatic.push({ x: rx, z: rz });
+        pools.aquatic_marine.push({ x: rx, z: rz });
       }
       if (
         tile.biome === 'shore' ||
         tile.biome === 'water_shallow' ||
+        isMarineBiome(tile.biome) ||
         (s.height >= -1.2 && s.height <= 1.2 && tile.biome !== 'lava')
       ) {
         pools.amphibious.push({ x: rx, z: rz });
+        if (isMarineBiome(tile.biome) || (tile.biome === 'shore' && isCoastalShoreTile(simGrid, tile))) {
+          pools.amphibious_marine.push({ x: rx, z: rz });
+        }
+        if (
+          !isMarineBiome(tile.biome) &&
+          (tile.biome !== 'shore' || isFreshwaterShoreTile(simGrid, tile) || !isCoastalShoreTile(simGrid, tile))
+        ) {
+          pools.amphibious_fresh.push({ x: rx, z: rz });
+        }
       }
       if (
-        tile.biome !== 'water_deep' &&
-        tile.biome !== 'water_shallow' &&
+        !isFreshwaterBiome(tile.biome) &&
+        !isMarineBiome(tile.biome) &&
         tile.biome !== 'lava' &&
         tile.biome !== 'snow_peak'
       ) {
@@ -486,6 +559,7 @@ export function createTerrainField(
     rawX: number,
     rawZ: number,
     habitat: HabitatCategory,
+    speciesId?: string,
   ): { x: number; z: number; sample: TerrainSample } {
     const maxR = WORLD.maxPan;
     let x = rawX;
@@ -498,11 +572,11 @@ export function createTerrainField(
     }
 
     const current = field.sample(x, z);
-    if (isValidHabitat(current, habitat)) {
+    if (isValidHabitat(current, habitat, speciesId)) {
       return { x, z, sample: current };
     }
 
-    const pool = pools[habitat];
+    const pool = selectPool(habitat, speciesId);
     let bestX = x;
     let bestZ = z;
     let bestDistSq = Infinity;
@@ -522,8 +596,9 @@ export function createTerrainField(
     habitat: HabitatCategory,
     index: number,
     speciesOffset: number,
+    speciesId?: string,
   ): { x: number; z: number; sample: TerrainSample } {
-    const pool = pools[habitat];
+    const pool = selectPool(habitat, speciesId);
     if (pool.length === 0) {
       return { x: 0, z: 0, sample: field.sample(0, 0) };
     }

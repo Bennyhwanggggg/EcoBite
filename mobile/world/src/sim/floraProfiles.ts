@@ -1,3 +1,4 @@
+import { MARINE_FLORA_SPECS } from '../flora/marineFlora';
 import {
   ASIAN_TREE_SPECIES,
   AUSTRALIAN_PACK_SPECIES,
@@ -7,6 +8,7 @@ import {
   FLORA_SPECIES_IDS,
   FLOWER_SPECIES,
   GRASS_BAMBOO_SPECIES,
+  MARINE_FLORA_SPECIES,
   SHRUB_SPECIES,
   TEMPERATE_TREE_SPECIES,
   TROPICAL_PACK_SPECIES,
@@ -31,6 +33,7 @@ export const FLORA_SPECIES_BY_GROUP: Record<
   australian_pack: AUSTRALIAN_PACK_SPECIES,
   tropical_pack: TROPICAL_PACK_SPECIES,
   desert_pack: DESERT_PACK_SPECIES,
+  marine_flora: MARINE_FLORA_SPECIES,
 };
 
 const FLORA_ID_SET = new Set<string>(FLORA_SPECIES_IDS);
@@ -1116,4 +1119,5 @@ export const FLORA_SPECIES_SPECS: Record<FloraSpeciesId, FloraSpeciesSpec> = {
     windDesiccationSensitivity: 0.08,
     minWarmthForGrowth: 0.4,
   }),
+  ...MARINE_FLORA_SPECS,
 };

@@ -24,6 +24,20 @@ import {
   wrapPhaseTwoPi,
 } from './locomotion';
 import {
+  computeMarineSpeciesSuitability,
+  MARINE_SPECIES_PROFILES,
+  type MarineSpeciesId,
+} from './marineSpecies';
+import {
+  DEFAULT_MARINE_WATER_STATE,
+  getTerrainWaterFractions,
+  isCoastalShoreTile,
+  isFreshwaterBiome,
+  isFreshwaterShoreTile,
+  isMarineAnimal,
+  isMarineBiome,
+} from './marineWater';
+import {
   computeRealWorldDayCycle,
   computeSpeciesDielActivityMultiplier,
   REALTIME_ECOLOGICAL_INERTIA_TAU_SEC,
@@ -46,7 +60,7 @@ import {
   createTerrainGrid,
   getTileAt,
   getTileByGrid,
-  isSafeForDomain,
+  isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
   PATCH_HALF_SIZE,
@@ -64,6 +78,7 @@ import type {
   FloraStand,
   GameSession,
   LandCover,
+  MarineWaterState,
   PondWaterState,
   PopulationStock,
   SimSample,
@@ -86,7 +101,7 @@ export const IMPULSE_DECAY_TAU_SEC = REALTIME_IMPULSE_DECAY_TAU_SEC;
 const MAX_SAMPLES = 120;
 const SAMPLE_INTERVAL = 1;
 const MAX_STEPS_PER_TICK = 64;
-const MAX_TOTAL_ENTITIES = 175;
+const MAX_TOTAL_ENTITIES = 240;
 const MIGRATION_COOLDOWN_SEC = 18;
 
 function nextRng(state: { value: number }): number {
@@ -303,25 +318,45 @@ export function createAnimalEntity(opts: CreateAnimalOptions): AnimalEntity {
   };
 }
 
-/** Dynamic carrying capacity for an animal species from live LandCover + AttributeVector. */
+/** Dynamic carrying capacity for an animal species from live LandCover + AttributeVector + Pond/Marine state. */
 export function speciesCarryingCapacity(
   speciesId: AnimalSpeciesId,
   cover: LandCover,
   attrs: AttributeVector,
   pondState?: PondWaterState,
+  marineState?: MarineWaterState,
+  floraStands?: readonly FloraStand[],
+  terrain?: TerrainGrid,
 ): number {
   const def = SPECIES_DEFS[speciesId];
+  if (isMarineAnimal(speciesId)) {
+    const suit = computeMarineSpeciesSuitability(
+      speciesId as MarineSpeciesId,
+      cover,
+      attrs,
+      marineState ?? DEFAULT_MARINE_WATER_STATE,
+      floraStands ?? [],
+      terrain,
+    );
+    return Math.max(0, def.baseCapacity * suit);
+  }
+
   const h = def.habitat;
   const lavaStress = Math.min(0.92, cover.lavaArea * 2.1);
 
+  const freshwaterFrac =
+    terrain && terrain.tiles.length > 0
+      ? getTerrainWaterFractions(terrain).freshwaterFrac
+      : cover.waterArea;
+
   let habitatSuitability = 0.5;
   if (def.domain === 'aquatic') {
-    habitatSuitability = clamp(cover.waterArea * 4.8 * (1 - attrs.pollution * 0.45), 0, 1.6);
+    habitatSuitability = clamp(freshwaterFrac * 18.0 * (1 - attrs.pollution * 0.45), 0, 1.6);
     if (speciesId === 'fish' && pondState) {
       habitatSuitability *= computeFishHypoxiaStress(pondState).capacityMultiplier;
     }
   } else if (def.domain === 'amphibious') {
-    const waterEdge = Math.min(cover.waterArea * 3.2, 0.85) + cover.grassArea * 0.7 + cover.dirtArea * 0.4;
+    const waterEdge = Math.min(freshwaterFrac * 14.0, 0.85) + cover.grassArea * 0.7 + cover.dirtArea * 0.4;
     habitatSuitability = clamp(waterEdge * (1 - attrs.pollution * 0.35), 0, 1.5);
   } else if (def.domain === 'aerial') {
     const raw =
@@ -366,18 +401,15 @@ export function speciesCarryingCapacity(
 }
 
 function preferredSpawnBiomes(speciesId: AnimalSpeciesId): readonly BiomeType[] {
-  const def = SPECIES_DEFS[speciesId];
-  if (speciesId === 'shark' || speciesId === 'dolphin') {
-    return ['water_deep', 'water_shallow'];
+  if (isMarineAnimal(speciesId)) {
+    return MARINE_SPECIES_PROFILES[speciesId as MarineSpeciesId].preferredBiomes;
   }
+  const def = SPECIES_DEFS[speciesId];
   if (speciesId === 'fish') {
     return ['water_shallow', 'water_deep'];
   }
   if (def.domain === 'amphibious') {
     return ['shore', 'water_shallow', 'grass'];
-  }
-  if (speciesId === 'seagull') {
-    return ['shore', 'water_shallow'];
   }
   if (speciesId === 'falcon') {
     return ['mountain', 'forest', 'grass'];
@@ -399,7 +431,14 @@ function collectCandidateTiles(
   const fallback: TerrainTile[] = [];
 
   for (const tile of terrain.tiles) {
-    if (!isSafeForDomain(def.domain, tile.biome)) continue;
+    if (!isSafeForSpecies(speciesId, def.domain, tile, terrain)) continue;
+    if (
+      speciesId === 'seagull' &&
+      !isMarineBiome(tile.biome) &&
+      !(tile.biome === 'shore' && isCoastalShoreTile(terrain, tile))
+    ) {
+      continue;
+    }
     if (edgeOnly) {
       const isEdge =
         tile.gx <= 2 ||
@@ -555,6 +594,7 @@ export function createInitialState(
     terrain,
     floraStands: floraInit.floraStands,
     pondState: floraInit.pondState,
+    marineState: floraInit.marineState,
     tileMicroclimates: floraInit.tileMicroclimates,
     populations,
     landCover,
@@ -807,14 +847,26 @@ function isPreyReachable(
       return true;
     }
     case 'aquatic':
-      return isWaterBiome(preyTile.biome);
+      return isSafeForSpecies(predator.speciesId, predator.domain, preyTile, terrain);
     case 'amphibious':
       if (prey.domain === 'aerial' && prey.state === 'fly') return false;
-      // Crocodiles hunt in water and ambush prey at shore / coastal meadow edge.
-      return isWaterBiome(preyTile.biome) || preyTile.biome === 'shore' || isWaterBiome(predTile.biome) || predTile.biome === 'shore';
+      if (isMarineAnimal(predator.speciesId)) {
+        return isSafeForSpecies(predator.speciesId, predator.domain, preyTile, terrain);
+      }
+      // Freshwater crocodiles hunt in pond water and ambush prey at freshwater shore edge.
+      return (
+        !isMarineBiome(preyTile.biome) &&
+        (isFreshwaterBiome(preyTile.biome) ||
+          preyTile.biome === 'shore' ||
+          isFreshwaterBiome(predTile.biome) ||
+          predTile.biome === 'shore')
+      );
     case 'aerial':
       if (predator.speciesId === 'seagull') {
-        return isWaterBiome(preyTile.biome) || preyTile.biome === 'shore';
+        return (
+          isMarineBiome(preyTile.biome) ||
+          (preyTile.biome === 'shore' && isCoastalShoreTile(terrain, preyTile))
+        );
       }
       return !isWaterBiome(preyTile.biome) || preyTile.biome === 'water_shallow';
   }
@@ -824,6 +876,7 @@ function canGrazeTile(
   speciesId: AnimalSpeciesId,
   tile: TerrainTile,
   tileStands?: readonly FloraStand[],
+  terrain?: TerrainGrid,
 ): boolean {
   const def = SPECIES_DEFS[speciesId];
   if (!def.eatFlora || tile.biome === 'lava') {
@@ -836,11 +889,10 @@ function canGrazeTile(
   if (tile.grassBiomass <= 0.05 && (!tileStands || tileStands.length === 0)) {
     return false;
   }
-  if (def.domain === 'aquatic') return isWaterBiome(tile.biome);
-  if (def.domain === 'terrestrial') return !isWaterBiome(tile.biome);
-  if (def.domain === 'amphibious') return tile.biome !== 'snow_peak';
-  // aerial
-  return canAerialPerchOn(tile.biome, speciesId);
+  if (def.domain === 'aerial') {
+    return canAerialPerchOn(tile.biome, speciesId, tile, terrain);
+  }
+  return isSafeForSpecies(speciesId, def.domain, tile, terrain);
 }
 
 function findBestForageTile(
@@ -858,7 +910,7 @@ function findBestForageTile(
       const tile = getTileByGrid(terrain, gx + dx, gy + dy);
       if (!tile) continue;
       const tileStands = floraTileIndex?.get(tile.gy * terrain.width + tile.gx);
-      if (!canGrazeTile(entity.speciesId, tile, tileStands)) continue;
+      if (!canGrazeTile(entity.speciesId, tile, tileStands, terrain)) continue;
       const dist = Math.hypot(tile.x - entity.position.x, tile.z - entity.position.z);
       if (dist > entity.sensoryRadius) continue;
       const forageEval = evaluateTileForageValue(entity.speciesId, tileStands, tile);
@@ -885,6 +937,9 @@ function findNearestShoreTile(
     for (let dx = -tileRadius; dx <= tileRadius; dx += 1) {
       const tile = getTileByGrid(terrain, gx + dx, gy + dy);
       if (!tile || tile.biome !== 'shore') continue;
+      if (isCoastalShoreTile(terrain, tile) && !isFreshwaterShoreTile(terrain, tile)) {
+        continue;
+      }
       const dist = Math.hypot(tile.x - entity.position.x, tile.z - entity.position.z);
       if (dist < bestDist) {
         bestDist = dist;
@@ -895,9 +950,10 @@ function findNearestShoreTile(
   return best;
 }
 
-function findNearestSafeTileForDomain(
+function findNearestSafeTileForSpecies(
   x: number,
   z: number,
+  speciesId: AnimalSpeciesId,
   domain: LocomotionDomain,
   terrain: TerrainGrid,
 ): TerrainTile | null {
@@ -905,12 +961,12 @@ function findNearestSafeTileForDomain(
   let best: TerrainTile | null = null;
   let bestDist = Infinity;
 
-  for (let r = 1; r <= 8; r += 1) {
+  for (let r = 1; r <= 12; r += 1) {
     for (let dy = -r; dy <= r; dy += 1) {
       for (let dx = -r; dx <= r; dx += 1) {
         if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
         const tile = getTileByGrid(terrain, gx + dx, gy + dy);
-        if (!tile || !isSafeForDomain(domain, tile.biome)) continue;
+        if (!tile || !isSafeForSpecies(speciesId, domain, tile, terrain)) continue;
         const d = Math.hypot(tile.x - x, tile.z - z);
         if (d < bestDist) {
           bestDist = d;
@@ -955,26 +1011,22 @@ function computeHazardAvoidance(
         continue;
       }
 
-      if (entity.domain === 'terrestrial' && isWaterBiome(tile.biome)) {
-        if (dist <= terrain.tileSize * 2.3) {
-          const scale = seekingShore ? 1.4 : 4.2;
+      if (!isSafeForSpecies(entity.speciesId, entity.domain, tile, terrain)) {
+        const reach = entity.domain === 'terrestrial' ? 2.3 : 2.4;
+        if (dist <= terrain.tileSize * reach) {
+          const scale =
+            entity.domain === 'terrestrial' && seekingShore ? 1.4 : 4.8;
           const weight = scale / (dist + 0.2);
           ax += ux * weight;
           az += uz * weight;
         }
-      } else if (entity.domain === 'aquatic' && !isWaterBiome(tile.biome)) {
-        if (dist <= terrain.tileSize * 2.4) {
-          const weight = 5.0 / (dist + 0.2);
-          ax += ux * weight;
-          az += uz * weight;
-        }
-      } else if (entity.domain === 'amphibious' && tile.biome === 'snow_peak') {
-        if (dist <= terrain.tileSize * 2.0) {
-          ax += (ux * 2.0) / (dist + 0.3);
-          az += (uz * 2.0) / (dist + 0.3);
-        }
       }
     }
+  }
+
+  // Keep coastal seagulls over coastal/marine zones rather than deep inland mountains.
+  if (entity.speciesId === 'seagull' && entity.position.x < 4.5) {
+    ax += (4.5 - entity.position.x) * 0.35;
   }
 
   // Soft patch-border inward steer so agents stay inside the spherical patch.
@@ -1020,6 +1072,7 @@ export function step(session: GameSession): GameSession {
   const terrain = stepTerrainGrid(session.state.terrain, session.worldSeed, attrs, dt);
   const landCover = computeLandCoverFromTerrain(terrain);
   const prevPond = session.state.pondState ?? DEFAULT_POND_WATER_STATE;
+  const prevMarine = session.state.marineState ?? DEFAULT_MARINE_WATER_STATE;
   const workingFloraStands = (session.state.floraStands ?? []).map((s) => ({ ...s }));
   const floraTileIndex = buildFloraTileIndex(
     workingFloraStands,
@@ -1036,7 +1089,10 @@ export function step(session: GameSession): GameSession {
 
   const capBySpecies = new Map<AnimalSpeciesId, number>();
   for (const id of ANIMAL_SPECIES) {
-    capBySpecies.set(id, speciesCarryingCapacity(id, landCover, attrs, prevPond));
+    capBySpecies.set(
+      id,
+      speciesCarryingCapacity(id, landCover, attrs, prevPond, prevMarine, workingFloraStands, terrain),
+    );
   }
 
   const spatialIndex = new SpatialEntityIndex(session.state.entities);
@@ -1100,14 +1156,24 @@ export function step(session: GameSession): GameSession {
       reproductiveUrge = Math.max(0, reproductiveUrge - 0.02 * dt);
     }
 
-    // Rapid lethal damage if standing on or engulfed by lava, or hypoxia stress for fish!
+    // Rapid lethal damage if standing on or engulfed by lava, salinity mismatch, or hypoxia!
     if (currentTile.biome === 'lava') {
       health = Math.max(0, health - LAVA_DAMAGE_PER_SEC * dt);
-    } else if (def.domain === 'aquatic' && !isWaterBiome(currentTile.biome)) {
-      // Stranded aquatic organism if water dried up completely beneath it.
+    } else if (!isSafeForSpecies(prev.speciesId, def.domain, currentTile, terrain)) {
       health = Math.max(0, health - 0.35 * dt);
     } else if (prev.speciesId === 'fish' && fishHypoxia.healthLossPerSec > 0) {
       health = Math.max(0, health - fishHypoxia.healthLossPerSec * dt);
+    } else if (isMarineAnimal(prev.speciesId)) {
+      const mp = MARINE_SPECIES_PROFILES[prev.speciesId as MarineSpeciesId];
+      if (!mp.airBreathing && prevMarine.dissolvedOxygenMgL < mp.minOxygenMgL - 0.8) {
+        health = Math.max(
+          0,
+          health - (mp.minOxygenMgL - 0.8 - prevMarine.dissolvedOxygenMgL) * 0.08 * dt,
+        );
+      }
+      if (prevMarine.plasticLoad > 0.72 && mp.plasticSensitivity > 0.7) {
+        health = Math.max(0, health - (prevMarine.plasticLoad - 0.72) * 0.1 * dt);
+      }
     }
 
     // Immediate mortality check.
@@ -1125,11 +1191,12 @@ export function step(session: GameSession): GameSession {
 
     const predators = PREDATORS_BY_PREY[prev.speciesId];
 
-    // 1) If already on lava or invalid domain tile, emergency escape toward nearest safe tile!
-    if (!isSafeForDomain(def.domain, currentTile.biome)) {
-      const escapeTile = findNearestSafeTileForDomain(
+    // 1) If already on lava or invalid domain/salinity tile, emergency escape toward nearest safe tile!
+    if (!isSafeForSpecies(prev.speciesId, def.domain, currentTile, terrain)) {
+      const escapeTile = findNearestSafeTileForSpecies(
         prev.position.x,
         prev.position.z,
+        prev.speciesId,
         def.domain,
         terrain,
       );
@@ -1246,7 +1313,7 @@ export function step(session: GameSession): GameSession {
             currentTile,
           );
           if (
-            canGrazeTile(prev.speciesId, currentTile, currentStands) &&
+            canGrazeTile(prev.speciesId, currentTile, currentStands, terrain) &&
             (currentTile.grassBiomass >= 0.08 || currentEval.edibleScore >= 0.12)
           ) {
             actedOnFood = true;
@@ -1337,7 +1404,7 @@ export function step(session: GameSession): GameSession {
                 PATCH_HALF_SIZE - 0.8,
               );
               const candTile = getTileAt(terrain, candX, candZ);
-              const spawnPos = isSafeForDomain(def.domain, candTile.biome)
+              const spawnPos = isSafeForSpecies(prev.speciesId, def.domain, candTile, terrain)
                 ? { x: candX, z: candZ }
                 : { x: prev.position.x, z: prev.position.z };
 
@@ -1388,7 +1455,11 @@ export function step(session: GameSession): GameSession {
           !(matedThisStep.has(prev.id) && state === 'idle')
         ) {
           energy = Math.min(1, energy + 0.08 * dt);
-          if (energy < 0.2 && (def.domain !== 'aerial' || canAerialPerchOn(currentTile.biome, prev.speciesId))) {
+          if (
+            energy < 0.2 &&
+            (def.domain !== 'aerial' ||
+              canAerialPerchOn(currentTile.biome, prev.speciesId, currentTile, terrain))
+          ) {
             state = 'idle';
             desiredSpeedScale = 0;
           } else {
@@ -1435,7 +1506,7 @@ export function step(session: GameSession): GameSession {
     const dirX = steerMag > 1e-5 ? steerX / steerMag : normGoalX;
     const dirZ = steerMag > 1e-5 ? steerZ / steerMag : normGoalZ;
 
-    const currentlySafe = isSafeForDomain(def.domain, currentTile.biome);
+    const currentlySafe = isSafeForSpecies(prev.speciesId, def.domain, currentTile, terrain);
     const inWaterNow = isWaterBiome(currentTile.biome);
     const isFlying =
       def.domain === 'aerial' &&
@@ -1522,17 +1593,17 @@ export function step(session: GameSession): GameSession {
     let nextX = clamp(prev.position.x + vx * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
     let nextZ = clamp(prev.position.z + vz * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
 
-    // Enforce strict domain & lava boundary when stepping from a safe tile.
+    // Enforce strict domain, salinity & lava boundary when stepping from a safe tile.
     let destTile = getTileAt(terrain, nextX, nextZ);
-    if (currentlySafe && !isSafeForDomain(def.domain, destTile.biome)) {
+    if (currentlySafe && !isSafeForSpecies(prev.speciesId, def.domain, destTile, terrain)) {
       // Try sliding along X only or Z only before reflecting away from the forbidden boundary.
       const tileSlideX = getTileAt(terrain, nextX, prev.position.z);
       const tileSlideZ = getTileAt(terrain, prev.position.x, nextZ);
-      if (isSafeForDomain(def.domain, tileSlideX.biome)) {
+      if (isSafeForSpecies(prev.speciesId, def.domain, tileSlideX, terrain)) {
         nextZ = prev.position.z;
         vz = 0;
         destTile = tileSlideX;
-      } else if (isSafeForDomain(def.domain, tileSlideZ.biome)) {
+      } else if (isSafeForSpecies(prev.speciesId, def.domain, tileSlideZ, terrain)) {
         nextX = prev.position.x;
         vx = 0;
         destTile = tileSlideZ;
@@ -1542,7 +1613,7 @@ export function step(session: GameSession): GameSession {
         nextX = clamp(prev.position.x + vx * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
         nextZ = clamp(prev.position.z + vz * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
         destTile = getTileAt(terrain, nextX, nextZ);
-        if (!isSafeForDomain(def.domain, destTile.biome)) {
+        if (!isSafeForSpecies(prev.speciesId, def.domain, destTile, terrain)) {
           nextX = prev.position.x;
           nextZ = prev.position.z;
           destTile = currentTile;
@@ -1656,14 +1727,17 @@ export function step(session: GameSession): GameSession {
   }
 
   const fishCountAfter = entities.filter((e) => e.speciesId === 'fish').length;
+  const seaOtterCountAfter = entities.filter((e) => e.speciesId === 'sea_otter').length;
   const steppedFlora = stepFloraState({
     terrain,
     floraStands: workingFloraStands,
     pondState: prevPond,
+    marineState: prevMarine,
     attrs,
     simTime,
     dt,
     fishCount: fishCountAfter,
+    seaOtterCount: seaOtterCountAfter,
     nextFloraSeq: session.state.nextFloraSeq ?? workingFloraStands.length + 1,
     rng,
   });
@@ -1685,6 +1759,7 @@ export function step(session: GameSession): GameSession {
       terrain,
       floraStands: steppedFlora.floraStands,
       pondState: steppedFlora.pondState,
+      marineState: steppedFlora.marineState,
       tileMicroclimates: steppedFlora.tileMicroclimates,
       populations,
       landCover: finalLandCover,

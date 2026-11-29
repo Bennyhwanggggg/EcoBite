@@ -46,9 +46,12 @@ export {
   getTileByGrid,
   getTileAt,
   isWaterBiome,
+  isFreshwaterBiome,
+  isMarineBiome,
   tileWaterDepth,
   isMountainBiome,
   isSafeForDomain,
+  isSafeForSpecies,
   canAerialPerchOn,
   terrainSpeedMultiplier,
   targetTileBiomass,
@@ -71,6 +74,7 @@ export {
   AUSTRALIAN_PACK_SPECIES,
   TROPICAL_PACK_SPECIES,
   DESERT_PACK_SPECIES,
+  MARINE_FLORA_SPECIES,
   FLORA_SPECIES_IDS,
   FLORA_SPECIES_BY_GROUP,
   FLORA_SPECIES_SPECS,
@@ -111,8 +115,40 @@ export {
   type FloraEvalContext,
   type TileMicroclimate,
   type PondWaterState,
+  type MarineWaterState,
   type FloraStand,
 } from './flora';
+
+export {
+  FRESHWATER_BIOMES,
+  MARINE_BIOMES,
+  FRESHWATER_OBLIGATE_SPECIES,
+  MARINE_OBLIGATE_SPECIES,
+  DEFAULT_MARINE_WATER_STATE,
+  isAnyWaterBiome,
+  isFreshwaterAnimal,
+  isMarineAnimal,
+  isCoastalShoreTile,
+  isFreshwaterShoreTile,
+  isSpeciesSalinitySafeOnTile,
+  computeMarineBiogenicMetrics,
+  computeMarineWaterEquilibrium,
+  stepMarineWaterState,
+  computeCoralBleachingIndex,
+  sanitizeMarineWaterState,
+} from './marineWater';
+
+export {
+  MARINE_SPECIES_IDS,
+  MARINE_AQUATIC_SPECIES,
+  MARINE_AMPHIBIOUS_SPECIES,
+  MARINE_AERIAL_SPECIES,
+  MARINE_SPECIES_PROFILES,
+  MARINE_SPECIES_DEFS,
+  computeMarineSpeciesSuitability,
+  type MarineSpeciesId,
+  type MarineToleranceProfile,
+} from './marineSpecies';
 
 export { SpatialEntityIndex } from './spatialIndex';
 

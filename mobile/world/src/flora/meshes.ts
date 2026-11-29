@@ -2,6 +2,11 @@ import * as THREE from 'three';
 
 import { FLORA_CATALOG } from './catalog';
 import {
+  computeMarineFloraTint,
+  isMarineFloraSpecies,
+  MARINE_FLORA_BUILDERS,
+} from './marineFlora';
+import {
   archedBladeGeo,
   baseConeGeo,
   bellCorollaGeo,
@@ -1376,6 +1381,7 @@ const SPECIES_BUILDERS: Record<FloraSpeciesId, (ctx: FloraPartsContext) => void>
       addMesh(fruit, stemCylinderGeo(0.045, 0.035, 0.03, 6), mats.fruit, [sx, topY, sz]);
     }
   },
+  ...MARINE_FLORA_BUILDERS,
 };
 
 function computeGeometryBudget(root: THREE.Object3D): {
@@ -1479,32 +1485,43 @@ export function updateFloraMeshState(
   }
 
   if (mats) {
-    let targetPrim = spec.palette.foliagePrimary;
-    let targetSec = spec.palette.foliageSecondary;
+    if (isMarineFloraSpecies(spec.id)) {
+      const bleach = clamp01(options?.bleaching ?? 0);
+      mats.foliagePrim.color.copy(
+        computeMarineFloraTint(spec.id, health, bleach, scratchColorA),
+      );
+      scratchColorB.setHex(spec.palette.foliageSecondary);
+      mats.foliageSec.color.copy(
+        scratchColorB.lerp(mats.foliagePrim.color, Math.max(stress * 0.7, bleach * 0.85)),
+      );
+    } else {
+      let targetPrim = spec.palette.foliagePrimary;
+      let targetSec = spec.palette.foliageSecondary;
 
-    if (season === 'autumn') {
-      targetPrim = spec.palette.autumnTint;
-      scratchColorA.setHex(spec.palette.autumnTint);
-      scratchColorB.setHex(spec.palette.foliageSecondary);
-      targetSec = scratchColorA.lerp(scratchColorB, 0.35).getHex();
-    } else if (season === 'spring') {
-      scratchColorA.setHex(spec.palette.foliagePrimary);
-      scratchColorB.setHex(spec.palette.foliageSecondary);
-      targetPrim = scratchColorA.lerp(scratchColorB, 0.35).getHex();
-    } else if (season === 'winter' && spec.leafPersistence !== 'evergreen') {
-      scratchColorA.setHex(spec.palette.autumnTint);
+      if (season === 'autumn') {
+        targetPrim = spec.palette.autumnTint;
+        scratchColorA.setHex(spec.palette.autumnTint);
+        scratchColorB.setHex(spec.palette.foliageSecondary);
+        targetSec = scratchColorA.lerp(scratchColorB, 0.35).getHex();
+      } else if (season === 'spring') {
+        scratchColorA.setHex(spec.palette.foliagePrimary);
+        scratchColorB.setHex(spec.palette.foliageSecondary);
+        targetPrim = scratchColorA.lerp(scratchColorB, 0.35).getHex();
+      } else if (season === 'winter' && spec.leafPersistence !== 'evergreen') {
+        scratchColorA.setHex(spec.palette.autumnTint);
+        scratchColorB.setHex(spec.palette.stressTint);
+        targetPrim = scratchColorA.lerp(scratchColorB, 0.5).getHex();
+        targetSec = targetPrim;
+      }
+
+      scratchColorA.setHex(targetPrim);
       scratchColorB.setHex(spec.palette.stressTint);
-      targetPrim = scratchColorA.lerp(scratchColorB, 0.5).getHex();
-      targetSec = targetPrim;
+      mats.foliagePrim.color.copy(scratchColorA.lerp(scratchColorB, stress * 0.85));
+
+      scratchColorA.setHex(targetSec);
+      scratchColorB.setHex(spec.palette.stressTint);
+      mats.foliageSec.color.copy(scratchColorA.lerp(scratchColorB, stress * 0.85));
     }
-
-    scratchColorA.setHex(targetPrim);
-    scratchColorB.setHex(spec.palette.stressTint);
-    mats.foliagePrim.color.copy(scratchColorA.lerp(scratchColorB, stress * 0.85));
-
-    scratchColorA.setHex(targetSec);
-    scratchColorB.setHex(spec.palette.stressTint);
-    mats.foliageSec.color.copy(scratchColorA.lerp(scratchColorB, stress * 0.85));
   }
 
   if (blossom) blossom.visible = flowering;

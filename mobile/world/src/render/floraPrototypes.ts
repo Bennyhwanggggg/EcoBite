@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import {
+  computeMarineFloraTint,
   createFloraMesh,
   disposeFloraMesh,
   FLORA_CATALOG,
+  isMarineFloraSpecies,
   type FloraSeason,
   type FloraSpeciesId,
   type FloraVisualSpec,
@@ -178,13 +180,17 @@ export function getFloraPrototype(speciesId: FloraSpeciesId): FloraPrototype {
   return prototype;
 }
 
-/** Compute seasonal + health-stress foliage tint for a stand instance. */
+/** Compute seasonal + health-stress (and progressive coral bleaching) foliage tint for a stand instance. */
 export function computeFloraFoliageTint(
   spec: FloraVisualSpec,
   season: FloraSeason,
   health: number,
   out = new THREE.Color(),
+  bleaching = 0,
 ): THREE.Color {
+  if (isMarineFloraSpecies(spec.id)) {
+    return computeMarineFloraTint(spec.id, health, bleaching, out);
+  }
   const clampedHealth = clamp(health, 0, 1);
   const stress = 1 - clampedHealth;
 

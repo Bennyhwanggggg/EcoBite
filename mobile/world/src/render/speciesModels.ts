@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { buildAerialBird } from './models/aerialBirds';
 import { buildFreshwaterSpecies } from './models/freshwaterFauna';
 import { buildPelagicSpecies } from './models/pelagicFauna';
+import { buildMarineSpecies } from './marineModels';
 import { poseAnimalRig, type PoseRigOptions } from './models/rigPose';
 import {
   buildRigAnimationClips,
@@ -76,6 +77,9 @@ export function buildAnimalRig(
     case 'dolphin':
     case 'shark':
       buildPelagicSpecies(speciesId, draft, pool);
+      break;
+    default:
+      buildMarineSpecies(speciesId, draft, pool);
       break;
   }
 

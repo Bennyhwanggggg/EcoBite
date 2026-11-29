@@ -419,7 +419,7 @@ export function createWorld(
       snapshot.landCover,
       snapshot.terrain,
       snapshot.pondState,
-      { immediate },
+      { immediate, marineState: snapshot.marineState },
     );
     if (snapshot.floraStands !== undefined) {
       flora.syncStands(snapshot.floraStands, {

@@ -361,12 +361,16 @@ export class PatchCameraControls {
     if (action === 'focusBiome' || action === 'focus_biome') {
       const normalized = typeof biome === 'string' ? biome.toLowerCase() : 'forest';
       const targetBiome: BiomeFocusTarget =
-        normalized === 'lake' || normalized === 'mountains' || normalized === 'volcano'
+        normalized === 'lake' ||
+        normalized === 'ocean' ||
+        normalized === 'mountains' ||
+        normalized === 'volcano'
           ? normalized
           : 'forest';
       const fallbackPoses: Record<BiomeFocusTarget, Omit<CameraPoseState, 'mode'>> = {
         forest: { panX: -24, panZ: -6, height: 15.5, yaw: 0.18, pitch: 0.5 },
-        lake: { panX: 20, panZ: -4, height: 15, yaw: -0.28, pitch: 0.48 },
+        lake: { panX: 9.2, panZ: -8, height: 15, yaw: -0.28, pitch: 0.48 },
+        ocean: { panX: 40, panZ: 2, height: 15, yaw: -0.28, pitch: 0.48 },
         mountains: { panX: -11, panZ: -32, height: 22, yaw: 0.06, pitch: 0.42 },
         volcano: { panX: -32, panZ: 28, height: 16.5, yaw: 0.42, pitch: 0.52 },
       };

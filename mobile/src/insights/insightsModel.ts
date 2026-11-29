@@ -21,6 +21,7 @@ import type {
   InsightCallout,
   InsightsSnapshot,
   LandCover,
+  MarineTelemetry,
   PondTelemetry,
   PopulationStock,
   TimeSeriesLandSample,
@@ -37,11 +38,20 @@ export type WildlifeSpeciesId =
   | 'wolf'
   | 'bear'
   | 'fish'
+  | 'clownfish'
+  | 'sardine'
+  | 'moon_jellyfish'
+  | 'common_octopus'
+  | 'manta_ray'
   | 'dolphin'
   | 'shark'
+  | 'humpback_whale'
   | 'turtle'
   | 'crocodile'
   | 'frog'
+  | 'shore_crab'
+  | 'sea_turtle'
+  | 'sea_otter'
   | 'bird'
   | 'falcon'
   | 'seagull';
@@ -87,7 +97,7 @@ export const HABITAT_DOMAINS: {
   },
 ];
 
-/** Canonical 14-species roster grouped across Land, Water, Amphibious, and Sky. */
+/** Canonical 23-species roster (11 inland/freshwater + 12 coastal/marine) across Land, Water, Amphibious, and Sky. */
 export const WILDLIFE_ROSTER: readonly SpeciesMeta[] = [
   // Land (5)
   { id: 'rabbit', label: 'Rabbit', domain: 'land', role: 'Herbivore', color: '#8B6A4A' },
@@ -96,20 +106,29 @@ export const WILDLIFE_ROSTER: readonly SpeciesMeta[] = [
   { id: 'wolf', label: 'Wolf', domain: 'land', role: 'Apex predator', color: '#5C534C', dash: '4 3' },
   { id: 'bear', label: 'Bear', domain: 'land', role: 'Omnivore', color: '#4A3728' },
 
-  // Water (3)
-  { id: 'fish', label: 'Fish', domain: 'water', role: 'Forage school', color: '#3A8BB8' },
+  // Water (9: 1 freshwater + 8 marine)
+  { id: 'fish', label: 'Pond Fish', domain: 'water', role: 'Freshwater forage', color: '#3A8BB8' },
+  { id: 'clownfish', label: 'Clownfish', domain: 'water', role: 'Reef damselfish', color: '#F06A2B' },
+  { id: 'sardine', label: 'Sardine', domain: 'water', role: 'Marine forage school', color: '#4D8BB3', dash: '5 2' },
+  { id: 'moon_jellyfish', label: 'Moon Jellyfish', domain: 'water', role: 'Planktivore', color: '#9C82C4', dash: '2 3' },
+  { id: 'common_octopus', label: 'Reef Octopus', domain: 'water', role: 'Benthic predator', color: '#C25F3F' },
+  { id: 'manta_ray', label: 'Manta Ray', domain: 'water', role: 'Reef filter feeder', color: '#324B5E', dash: '6 2' },
   { id: 'dolphin', label: 'Dolphin', domain: 'water', role: 'Marine predator', color: '#276B91', dash: '6 3' },
-  { id: 'shark', label: 'Shark', domain: 'water', role: 'Apex aquatic', color: '#1E4A5C', dash: '3 3' },
+  { id: 'shark', label: 'Shark', domain: 'water', role: 'Apex marine', color: '#1E4A5C', dash: '3 3' },
+  { id: 'humpback_whale', label: 'Humpback Whale', domain: 'water', role: 'Pelagic baleen', color: '#243C4F' },
 
-  // Amphibious (3)
-  { id: 'turtle', label: 'Turtle', domain: 'amphibious', role: 'Shore grazer', color: '#4F8A63' },
-  { id: 'crocodile', label: 'Crocodile', domain: 'amphibious', role: 'Ambush predator', color: '#3D6347', dash: '6 3' },
+  // Amphibious (6: 3 freshwater + 3 coastal/marine)
+  { id: 'turtle', label: 'Pond Turtle', domain: 'amphibious', role: 'Wetland grazer', color: '#4F8A63' },
+  { id: 'crocodile', label: 'Crocodile', domain: 'amphibious', role: 'Riparian predator', color: '#3D6347', dash: '6 3' },
   { id: 'frog', label: 'Frog', domain: 'amphibious', role: 'Wetland indicator', color: '#84B858', dash: '3 3' },
+  { id: 'shore_crab', label: 'Shore Crab', domain: 'amphibious', role: 'Intertidal scavenger', color: '#C8523B' },
+  { id: 'sea_turtle', label: 'Sea Turtle', domain: 'amphibious', role: 'Seagrass / reef', color: '#3F7C62', dash: '5 3' },
+  { id: 'sea_otter', label: 'Sea Otter', domain: 'amphibious', role: 'Kelp keystone', color: '#6E4C36', dash: '4 2' },
 
   // Sky (3)
   { id: 'bird', label: 'Songbird', domain: 'sky', role: 'Pollinator / seed', color: '#A8C96B' },
   { id: 'falcon', label: 'Falcon', domain: 'sky', role: 'Aerial raptor', color: '#C45A2A', dash: '6 3' },
-  { id: 'seagull', label: 'Seagull', domain: 'sky', role: 'Coastal generalist', color: '#6E8CA0', dash: '3 3' },
+  { id: 'seagull', label: 'Seagull', domain: 'sky', role: 'Coastal seabird', color: '#6E8CA0', dash: '3 3' },
 ] as const;
 
 export const FLORA_SPECIES_IDS = new Set(['grass', 'shrubs', 'trees', 'flowers']);
@@ -207,6 +226,22 @@ export type PondViewModel = {
   statusLabel: 'Oxygenated' | 'Low O₂ Watch' | 'Hypoxia Risk';
 };
 
+export type MarineViewModel = {
+  reported: boolean;
+  temperatureC: number;
+  pH: number;
+  dissolvedOxygenMgL: number;
+  salinityPsu: number;
+  carbonateSaturation: number;
+  nitratePercent: number;
+  turbidityPercent: number;
+  plasticPercent: number;
+  acousticPercent: number;
+  bleachingPercent: number;
+  hypoxiaRisk: HypoxiaRiskLevel;
+  statusLabel: 'Vibrant Reef' | 'Bleaching Watch' | 'Ocean Stress';
+};
+
 export type InsightsViewModel = {
   hasWorldData: boolean;
   simTime: number;
@@ -218,6 +253,7 @@ export type InsightsViewModel = {
   flora: FloraStockEntry[];
   botanical: BotanicalViewModel;
   pond: PondViewModel;
+  marine: MarineViewModel;
   terrain: TerrainMetric[];
   health: EcosystemHealthBadge;
   timeSeries: TimeSeriesSample[];
@@ -372,7 +408,7 @@ export function computeEcosystemHealth(
   return { score, status };
 }
 
-const CATALOG_FLORA_TOTAL = 45;
+const CATALOG_FLORA_TOTAL = 49;
 
 function clampUnit(n: number | undefined | null): number {
   if (typeof n !== 'number' || !Number.isFinite(n)) return 0;
@@ -466,6 +502,60 @@ export function extractPondViewModel(raw: PondTelemetry | null | undefined): Pon
   };
 }
 
+export function extractMarineViewModel(raw: MarineTelemetry | null | undefined): MarineViewModel {
+  if (!raw) {
+    return {
+      reported: false,
+      temperatureC: 20.6,
+      pH: 8.12,
+      dissolvedOxygenMgL: 7.6,
+      salinityPsu: 34.8,
+      carbonateSaturation: 3.45,
+      nitratePercent: 0,
+      turbidityPercent: 0,
+      plasticPercent: 0,
+      acousticPercent: 0,
+      bleachingPercent: 0,
+      hypoxiaRisk: 'none',
+      statusLabel: 'Vibrant Reef',
+    };
+  }
+  const bleaching = clampUnit(raw.coralBleachingIndex ?? 0);
+  const hypoxiaRisk: HypoxiaRiskLevel =
+    raw.hypoxiaRisk ??
+    (raw.dissolvedOxygenMgL < 2.8
+      ? 'severe'
+      : raw.dissolvedOxygenMgL < 4.5
+        ? 'moderate'
+        : 'none');
+  const statusLabel: MarineViewModel['statusLabel'] =
+    bleaching >= 0.55 || hypoxiaRisk === 'severe'
+      ? 'Ocean Stress'
+      : bleaching >= 0.2 || hypoxiaRisk === 'moderate' || raw.pH < 7.95
+        ? 'Bleaching Watch'
+        : 'Vibrant Reef';
+
+  return {
+    reported: true,
+    temperatureC: Number.isFinite(raw.temperatureC) ? Number(raw.temperatureC.toFixed(1)) : 20.6,
+    pH: Number.isFinite(raw.pH) ? Number(raw.pH.toFixed(2)) : 8.12,
+    dissolvedOxygenMgL: Number.isFinite(raw.dissolvedOxygenMgL)
+      ? Number(raw.dissolvedOxygenMgL.toFixed(1))
+      : 7.6,
+    salinityPsu: Number.isFinite(raw.salinityPsu) ? Number(raw.salinityPsu.toFixed(1)) : 34.8,
+    carbonateSaturation: Number.isFinite(raw.carbonateSaturation)
+      ? Number(raw.carbonateSaturation.toFixed(2))
+      : 3.45,
+    nitratePercent: Math.round(clampUnit(raw.nitrateLoad) * 100),
+    turbidityPercent: Math.round(clampUnit(raw.turbidity) * 100),
+    plasticPercent: Math.round(clampUnit(raw.plasticLoad) * 100),
+    acousticPercent: Math.round(clampUnit(raw.acousticDisturbance) * 100),
+    bleachingPercent: Math.round(bleaching * 100),
+    hypoxiaRisk,
+    statusLabel,
+  };
+}
+
 /**
  * Build the complete Insights & HUD model from the live `InsightsSnapshot`
  * without altering or inventing world counts.
@@ -496,6 +586,7 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
       flora: [],
       botanical: extractBotanicalViewModel(null),
       pond: extractPondViewModel(null),
+      marine: extractMarineViewModel(null),
       terrain: extractTerrainMetrics(null),
       health: { score: 0, status: 'Balanced', season, day },
       timeSeries: [],
@@ -600,6 +691,7 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
     flora,
     botanical: extractBotanicalViewModel(snapshot.botanical),
     pond: extractPondViewModel(snapshot.pond),
+    marine: extractMarineViewModel(snapshot.marine),
     terrain,
     health: { score, status, season, day },
     timeSeries: snapshot.timeSeries ?? [],
@@ -627,6 +719,7 @@ export function reconcileWorldInsightsSnapshot(
     landCover: worldSnapshot.landCover,
     botanical: worldSnapshot.botanical,
     pond: worldSnapshot.pond,
+    ...(worldSnapshot.marine ? { marine: worldSnapshot.marine } : {}),
     timeSeries: worldSnapshot.timeSeries,
     callouts,
   };

@@ -12,6 +12,7 @@ export const FLORA_CATEGORIES = [
   'australian_pack',
   'tropical_pack',
   'desert_pack',
+  'marine_flora',
 ] as const;
 
 export type FloraCategory = (typeof FLORA_CATEGORIES)[number];
@@ -91,6 +92,15 @@ export const DESERT_PACK_SPECIES = [
   'brittlebush',
 ] as const;
 
+export const MARINE_FLORA_SPECIES = [
+  'staghorn_coral',
+  'brain_coral',
+  'giant_kelp',
+  'eelgrass',
+] as const;
+
+export type MarineFloraSpeciesId = (typeof MARINE_FLORA_SPECIES)[number];
+
 export const FLORA_SPECIES_IDS = [
   ...TEMPERATE_TREE_SPECIES,
   ...ASIAN_TREE_SPECIES,
@@ -103,6 +113,7 @@ export const FLORA_SPECIES_IDS = [
   ...AUSTRALIAN_PACK_SPECIES,
   ...TROPICAL_PACK_SPECIES,
   ...DESERT_PACK_SPECIES,
+  ...MARINE_FLORA_SPECIES,
 ] as const;
 
 export type FloraSpeciesId = (typeof FLORA_SPECIES_IDS)[number];
@@ -122,6 +133,7 @@ export const FLORA_SPECIES_BY_CATEGORY: Record<
   australian_pack: AUSTRALIAN_PACK_SPECIES,
   tropical_pack: TROPICAL_PACK_SPECIES,
   desert_pack: DESERT_PACK_SPECIES,
+  marine_flora: MARINE_FLORA_SPECIES,
 };
 
 export type FloraRegionalPack =
@@ -130,7 +142,8 @@ export type FloraRegionalPack =
   | 'wetland'
   | 'australian'
   | 'tropical'
-  | 'desert';
+  | 'desert'
+  | 'marine';
 
 export type WetlandZone =
   | 'xeric_upland'
@@ -138,7 +151,8 @@ export type WetlandZone =
   | 'moist_riparian'
   | 'emergent_littoral'
   | 'floating_surface'
-  | 'submerged_benthic';
+  | 'submerged_benthic'
+  | 'marine_subtidal';
 
 export type FloraSeason = 'spring' | 'summer' | 'autumn' | 'winter';
 
@@ -156,7 +170,10 @@ export type FloraAquaticRole =
   | 'riparian_bank_stabilizer'
   | 'emergent_oxygenator'
   | 'floating_shade_provider'
-  | 'submerged_oxygenator';
+  | 'submerged_oxygenator'
+  | 'marine_reef_builder'
+  | 'marine_kelp_canopy'
+  | 'marine_seagrass_meadow';
 
 export type FloraGeometryArchetype =
   | 'broadleaf_dome_tree'
@@ -179,7 +196,11 @@ export type FloraGeometryArchetype =
   | 'submerged_whorl_macrophyte'
   | 'floating_thallus_carpet'
   | 'pendant_bract_herb'
-  | 'ribbed_columnar_cactus';
+  | 'ribbed_columnar_cactus'
+  | 'branching_coral_colony'
+  | 'massive_boulder_coral'
+  | 'canopy_kelp_frond'
+  | 'seagrass_ribbon_meadow';
 
 export type FloraPalette = {
   /** Primary trunk, stem, culm, or rhizome hue (24-bit RGB hex). */
@@ -275,6 +296,8 @@ export type FloraBuildOptions = {
   flowering?: boolean;
   /** Explicit override for fruit/seed/cone/sori visibility (defaults from `season` + `growth`). */
   fruiting?: boolean;
+  /** Optional coral bleaching level in [0, 1] (`0` vibrant, `1` chalk-white). */
+  bleaching?: number;
   /** Optional deterministic variation seed. */
   seed?: number;
 };

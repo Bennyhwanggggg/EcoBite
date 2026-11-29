@@ -32,6 +32,10 @@ import {
   type LocomotionDayPhaseId,
 } from './locomotion';
 import {
+  DEFAULT_MARINE_WATER_STATE,
+  stepMarineWaterState,
+} from './marineWater';
+import {
   ALL_SPECIES,
   ANIMAL_SPECIES,
   SPECIES_DEFS,
@@ -41,7 +45,7 @@ import {
   BIOME_SUCCESSION_INTERVAL_SEC,
   computeLandCoverFromTerrain,
   getTileAt,
-  isSafeForDomain,
+  isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
   PATCH_HALF_SIZE,
@@ -89,7 +93,7 @@ export const MIN_MOONLIGHT_KEY_INTENSITY = 0.62;
 export const MIN_MOONLIGHT_HEMI_INTENSITY = 0.74;
 
 const MAX_SAMPLES_HISTORY = 120;
-const MAX_ENTITIES_CAP = 175;
+const MAX_ENTITIES_CAP = 240;
 
 export const DAY_CYCLE_PHASES = [
   'night',
@@ -716,10 +720,12 @@ function findSafeReplacementTile(
   rng: { value: number },
 ): TerrainTile | null {
   const current = getTileAt(terrain, entity.position.x, entity.position.z);
-  if (isSafeForDomain(entity.domain, current.biome)) {
+  if (isSafeForSpecies(entity.speciesId, entity.domain, current, terrain)) {
     return current;
   }
-  const safeTiles = terrain.tiles.filter((t) => isSafeForDomain(entity.domain, t.biome));
+  const safeTiles = terrain.tiles.filter((t) =>
+    isSafeForSpecies(entity.speciesId, entity.domain, t, terrain),
+  );
   if (safeTiles.length === 0) return null;
   return safeTiles[Math.floor(nextRng(rng) * safeTiles.length)]!;
 }
@@ -767,17 +773,21 @@ function stepCoarseEcologicalSubstep(
   );
 
   const prevPond = session.state.pondState ?? DEFAULT_POND_WATER_STATE;
+  const prevMarine = session.state.marineState ?? DEFAULT_MARINE_WATER_STATE;
   const fishBefore = session.state.entities.filter((e) => e.speciesId === 'fish').length;
+  const ottersBefore = session.state.entities.filter((e) => e.speciesId === 'sea_otter').length;
   const steppedFlora =
     floraStepDt > 0
       ? stepFloraState({
           terrain,
           floraStands: (session.state.floraStands ?? []).map((s) => ({ ...s })),
           pondState: prevPond,
+          marineState: prevMarine,
           attrs,
           simTime: simTimeAfter,
           dt: floraStepDt,
           fishCount: fishBefore,
+          seaOtterCount: ottersBefore,
           nextFloraSeq:
             session.state.nextFloraSeq ?? (session.state.floraStands?.length ?? 0) + 1,
           rng,
@@ -785,6 +795,13 @@ function stepCoarseEcologicalSubstep(
       : {
           floraStands: session.state.floraStands ?? [],
           pondState: prevPond,
+          marineState: stepMarineWaterState(
+            prevMarine,
+            attrs,
+            substepDt,
+            session.state.floraStands ?? [],
+            terrain,
+          ),
           tileMicroclimates: session.state.tileMicroclimates ?? [],
           nextFloraSeq:
             session.state.nextFloraSeq ?? (session.state.floraStands?.length ?? 0) + 1,
@@ -792,6 +809,7 @@ function stepCoarseEcologicalSubstep(
 
   const landCover = computeLandCoverFromTerrain(terrain);
   const pondState = steppedFlora.pondState;
+  const marineState = steppedFlora.marineState;
   const fishHypoxia = computeFishHypoxiaStress(pondState);
 
   let nextSeq = session.state.nextEntitySeq;
@@ -809,7 +827,15 @@ function stepCoarseEcologicalSubstep(
   for (const speciesId of ANIMAL_SPECIES) {
     const def = SPECIES_DEFS[speciesId];
     const currentCohort = entitiesBySpecies.get(speciesId) ?? [];
-    const cap = speciesCarryingCapacity(speciesId, landCover, attrs, pondState);
+    const cap = speciesCarryingCapacity(
+      speciesId,
+      landCover,
+      attrs,
+      pondState,
+      marineState,
+      steppedFlora.floraStands,
+      terrain,
+    );
     const desiredCount =
       cap < 0.45 ? 0 : Math.min(40, Math.max(0, Math.round(cap)));
 
@@ -885,7 +911,7 @@ function stepCoarseEcologicalSubstep(
         PATCH_HALF_SIZE - 0.5,
       );
       const candTile = getTileAt(terrain, candX, candZ);
-      const finalTile = isSafeForDomain(prev.domain, candTile.biome)
+      const finalTile = isSafeForSpecies(prev.speciesId, prev.domain, candTile, terrain)
         ? candTile
         : safeTile;
       const finalX = finalTile === candTile ? candX : safeTile.x;
@@ -976,6 +1002,7 @@ function stepCoarseEcologicalSubstep(
       terrain,
       floraStands: steppedFlora.floraStands,
       pondState,
+      marineState,
       tileMicroclimates: steppedFlora.tileMicroclimates,
       populations,
       landCover,
