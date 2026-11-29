@@ -48,8 +48,9 @@ import {
   isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
-  PATCH_HALF_SIZE,
   SPHERE_RADIUS,
+  wrapSimCoord,
+  wrapSimDelta,
 } from './terrain';
 import {
   ANIMAL_STATES,
@@ -204,10 +205,10 @@ function sanitizeEntities(
 
       const def = SPECIES_DEFS[rawSpecies];
       let px = isFiniteNumber(e.position?.x)
-        ? Math.min(PATCH_HALF_SIZE - 0.2, Math.max(-PATCH_HALF_SIZE + 0.2, e.position!.x))
+        ? wrapSimCoord(e.position!.x, terrain.patchSize)
         : 0;
       let pz = isFiniteNumber(e.position?.z)
-        ? Math.min(PATCH_HALF_SIZE - 0.2, Math.max(-PATCH_HALF_SIZE + 0.2, e.position!.z))
+        ? wrapSimCoord(e.position!.z, terrain.patchSize)
         : 0;
       let tile = getTileAt(terrain, px, pz);
       if (!isSafeForSpecies(rawSpecies, def.domain, tile, terrain) && tile.biome !== 'lava') {
@@ -415,8 +416,8 @@ function sanitizeFloraStands(
     const tile = terrain.tiles[gy * terrain.width + gx]!;
     if (tile.biome === 'lava' || tile.biome === 'snow_peak') continue;
 
-    const offsetX = isFiniteNumber(s.x) ? s.x - tile.x : 0;
-    const offsetZ = isFiniteNumber(s.z) ? s.z - tile.z : 0;
+    const offsetX = isFiniteNumber(s.x) ? wrapSimDelta(s.x - tile.x, terrain.patchSize) : 0;
+    const offsetZ = isFiniteNumber(s.z) ? wrapSimDelta(s.z - tile.z, terrain.patchSize) : 0;
     out.push(
       createFloraStand({
         id: typeof s.id === 'string' && s.id.length > 0 ? s.id : `flora-${i + 1}`,

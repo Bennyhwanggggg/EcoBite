@@ -68,12 +68,13 @@ export function getTerrainWaterFractions(terrain: TerrainGrid): { marineFrac: nu
 }
 
 function hasNeighborMatching(terrain: TerrainGrid, tile: TerrainTile, pred: (b: BiomeType) => boolean): boolean {
+  const { width, height } = terrain;
   for (let dy = -1; dy <= 1; dy += 1) {
     for (let dx = -1; dx <= 1; dx += 1) {
       if (dx === 0 && dy === 0) continue;
-      const nx = tile.gx + dx, ny = tile.gy + dy;
-      if (nx < 0 || nx >= terrain.width || ny < 0 || ny >= terrain.height) continue;
-      if (pred(terrain.tiles[ny * terrain.width + nx]!.biome)) return true;
+      const nx = ((tile.gx + dx) % width + width) % width;
+      const ny = ((tile.gy + dy) % height + height) % height;
+      if (pred(terrain.tiles[ny * width + nx]!.biome)) return true;
     }
   }
   return false;

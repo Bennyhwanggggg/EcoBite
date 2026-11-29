@@ -201,7 +201,7 @@ export function createWorld(
   scene.background = new THREE.Color(Palette.skyHorizon);
   scene.fog = new THREE.Fog(Palette.skyFog, 86, 225);
 
-  const camera = new THREE.PerspectiveCamera(WORLD.fov, 1, 0.2, 750);
+  const camera = new THREE.PerspectiveCamera(WORLD.fov, 1, 0.25, 1100);
   const sphereRadius = WORLD.sphereRadius;
 
   const surfacePoint = new THREE.Vector3(0, 0, sphereRadius);
@@ -218,7 +218,7 @@ export function createWorld(
   renderer.toneMappingExposure = 1.04;
   container.appendChild(renderer.domElement);
 
-  const skyDome = createSkyDome(620);
+  const skyDome = createSkyDome(680);
   scene.add(skyDome);
 
   const hemi = new THREE.HemisphereLight(0xeaf4f8, 0x5c4a38, 1.05);
@@ -228,21 +228,10 @@ export function createWorld(
   sun.position.set(52, 68, 95);
   scene.add(sun);
 
+  const rimBasePos = new THREE.Vector3(-60, -35, 75);
   const rim = new THREE.DirectionalLight(0xcbe5ef, 0.36);
-  rim.position.set(-60, -35, 75);
+  rim.position.copy(rimBasePos);
   scene.add(rim);
-
-  const planet = new THREE.Mesh(
-    new THREE.SphereGeometry(sphereRadius - 0.12, 64, 48),
-    new THREE.MeshStandardMaterial({
-      color: Palette.highland,
-      flatShading: true,
-      roughness: 0.92,
-      metalness: 0.02,
-    }),
-  );
-  planet.name = 'planet';
-  scene.add(planet);
 
   const localRoot = new THREE.Group();
   localRoot.name = 'patchRoot';
@@ -269,6 +258,7 @@ export function createWorld(
     patchOrigin: surfacePoint,
     height: WORLD.cameraHeight,
     mode,
+    getGroundHeightAtLocalDir: (ux, uy, uz) => terrain.heightAtDirection(ux, uy, uz),
     getGroundHeight: (x, z) => terrain.heightAt(x, z),
     getBiomeFocusPose: (targetBiome) => terrain.findBiomeFocusPose(targetBiome),
     waterLevel: WORLD.waterLevel,
@@ -295,6 +285,19 @@ export function createWorld(
   const lastPaintedSkyTop = new THREE.Color(-1, -1, -1);
   const lastPaintedSkyHorizon = new THREE.Color(-1, -1, -1);
 
+  const currentSunBasePos = targetAtmosphere.sunPosition.clone();
+  const frameSyncQuat = new THREE.Quaternion();
+  const anchorNormScratch = new THREE.Vector3();
+
+  const syncSphericalSkyAndLights = () => {
+    controls.getFrameQuaternion(frameSyncQuat);
+    controls.getAnchorNormal(anchorNormScratch);
+    skyDome.quaternion.copy(frameSyncQuat);
+    hemi.position.copy(anchorNormScratch).multiplyScalar(sphereRadius);
+    sun.position.copy(currentSunBasePos).applyQuaternion(frameSyncQuat);
+    rim.position.copy(rimBasePos).applyQuaternion(frameSyncQuat);
+  };
+
   const refreshSkyDomeIfNeeded = () => {
     const diff =
       Math.abs(currentSkyTop.r - lastPaintedSkyTop.r) +
@@ -304,7 +307,7 @@ export function createWorld(
       Math.abs(sceneBg.g - lastPaintedSkyHorizon.g) +
       Math.abs(sceneBg.b - lastPaintedSkyHorizon.b);
     if (diff > 0.004) {
-      updateSkyDomeGradient(skyDome, 620, currentSkyTop, sceneBg);
+      updateSkyDomeGradient(skyDome, 680, currentSkyTop, sceneBg);
       lastPaintedSkyTop.copy(currentSkyTop);
       lastPaintedSkyHorizon.copy(sceneBg);
     }
@@ -315,7 +318,7 @@ export function createWorld(
     hemi.intensity = targetAtmosphere.hemiIntensity;
     rim.intensity = targetAtmosphere.rimIntensity;
     sun.color.copy(targetAtmosphere.sunColor);
-    sun.position.copy(targetAtmosphere.sunPosition);
+    currentSunBasePos.copy(targetAtmosphere.sunPosition);
     hemi.color.copy(targetAtmosphere.hemiSkyColor);
     hemi.groundColor.copy(targetAtmosphere.hemiGroundColor);
     rim.color.copy(targetAtmosphere.rimColor);
@@ -325,6 +328,7 @@ export function createWorld(
     sceneBg.copy(targetAtmosphere.bgColor);
     currentSkyTop.copy(targetAtmosphere.skyTopColor);
     refreshSkyDomeIfNeeded();
+    syncSphericalSkyAndLights();
   };
 
   const updateAtmosphere = (dt: number) => {
@@ -337,7 +341,7 @@ export function createWorld(
     hemi.intensity += (targetAtmosphere.hemiIntensity - hemi.intensity) * alpha;
     rim.intensity += (targetAtmosphere.rimIntensity - rim.intensity) * alpha;
     sun.color.lerp(targetAtmosphere.sunColor, alpha);
-    sun.position.lerp(targetAtmosphere.sunPosition, alpha);
+    currentSunBasePos.lerp(targetAtmosphere.sunPosition, alpha);
     hemi.color.lerp(targetAtmosphere.hemiSkyColor, alpha);
     hemi.groundColor.lerp(targetAtmosphere.hemiGroundColor, alpha);
     rim.color.lerp(targetAtmosphere.rimColor, alpha);
@@ -347,6 +351,7 @@ export function createWorld(
     sceneBg.lerp(targetAtmosphere.bgColor, alpha);
     currentSkyTop.lerp(targetAtmosphere.skyTopColor, alpha);
     refreshSkyDomeIfNeeded();
+    syncSphericalSkyAndLights();
   };
 
   const getAtmosphereState = (): AtmosphereVisualState => ({
@@ -476,10 +481,21 @@ export function createWorld(
     setMode,
     handleCameraCommand,
     getCameraState: () => controls.getState(),
-    panBy: (dx: number, dy: number) => controls.panByScreenDelta(dx, dy),
+    panBy: (dx: number, dy: number) => {
+      controls.panByScreenDelta(dx, dy);
+      syncSphericalSkyAndLights();
+    },
+    panGreatCircleDeg: (eastDeg: number, northDeg: number) => {
+      const radPerDeg = Math.PI / 180;
+      controls.panByTangentDelta(eastDeg * radPerDeg * sphereRadius, northDeg * radPerDeg * sphereRadius);
+      syncSphericalSkyAndLights();
+    },
     zoomBy: (scale: number) => controls.zoomByScale(scale),
     orbitBy: (dyaw: number, dpitch: number) => controls.orbitBy(dyaw, dpitch),
-    setPose: (pose: Parameters<PatchCameraControls['setPose']>[0]) => controls.setPose(pose),
+    setPose: (pose: Parameters<PatchCameraControls['setPose']>[0]) => {
+      controls.setPose(pose);
+      syncSphericalSkyAndLights();
+    },
     speciesCounts: () => {
       const out: Record<string, number> = {};
       for (const s of RENDER_ANIMAL_SPECIES) {
@@ -564,8 +580,6 @@ export function createWorld(
       biome.dispose();
       skyDome.geometry.dispose();
       (skyDome.material as THREE.Material).dispose();
-      planet.geometry.dispose();
-      (planet.material as THREE.Material).dispose();
       renderer.dispose();
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);

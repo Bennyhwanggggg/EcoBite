@@ -1,13 +1,12 @@
-import { PATCH_HALF_SIZE, PATCH_SIZE } from './terrain';
+import { PATCH_HALF_SIZE, PATCH_SIZE, wrapGridIndex, wrapSimCoord, wrapSimDelta } from './terrain';
 import type { AnimalEntity } from './types';
 
 const REGIONS_PER_AXIS = 8;
 const REGION_SIZE = PATCH_SIZE / REGIONS_PER_AXIS;
 
 /**
- * Seb Lague `Map.cs`-style regional spatial hash over the spherical patch.
- * Buckets live AnimalEntity instances into coarse 6m × 6m cells and sorts
- * candidate regions by closest-edge distance for fast sensory queries.
+ * Toroidal / spherical regional spatial hash over the seamless 360°-wrapping simulation domain.
+ * Buckets live AnimalEntity instances into coarse 6m × 6m cells and queries across wrap seams.
  */
 export class SpatialEntityIndex {
   private readonly buckets: AnimalEntity[][];
@@ -24,13 +23,15 @@ export class SpatialEntityIndex {
   }
 
   private toRegion(x: number, z: number): { rx: number; ry: number } {
-    const rx = Math.min(
-      REGIONS_PER_AXIS - 1,
-      Math.max(0, Math.floor((x + PATCH_HALF_SIZE) / REGION_SIZE)),
+    const wx = wrapSimCoord(x, PATCH_SIZE);
+    const wz = wrapSimCoord(z, PATCH_SIZE);
+    const rx = wrapGridIndex(
+      Math.floor((wx + PATCH_HALF_SIZE) / REGION_SIZE),
+      REGIONS_PER_AXIS,
     );
-    const ry = Math.min(
-      REGIONS_PER_AXIS - 1,
-      Math.max(0, Math.floor((z + PATCH_HALF_SIZE) / REGION_SIZE)),
+    const ry = wrapGridIndex(
+      Math.floor((wz + PATCH_HALF_SIZE) / REGION_SIZE),
+      REGIONS_PER_AXIS,
     );
     return { rx, ry };
   }
@@ -38,8 +39,8 @@ export class SpatialEntityIndex {
   private regionEdgeSqrDist(x: number, z: number, rx: number, ry: number): number {
     const cx = -PATCH_HALF_SIZE + (rx + 0.5) * REGION_SIZE;
     const cz = -PATCH_HALF_SIZE + (ry + 0.5) * REGION_SIZE;
-    const ox = Math.max(0, Math.abs(x - cx) - REGION_SIZE * 0.5);
-    const oz = Math.max(0, Math.abs(z - cz) - REGION_SIZE * 0.5);
+    const ox = Math.max(0, Math.abs(wrapSimDelta(x - cx, PATCH_SIZE)) - REGION_SIZE * 0.5);
+    const oz = Math.max(0, Math.abs(wrapSimDelta(z - cz, PATCH_SIZE)) - REGION_SIZE * 0.5);
     return ox * ox + oz * oz;
   }
 
@@ -50,23 +51,28 @@ export class SpatialEntityIndex {
     predicate?: (entity: AnimalEntity) => boolean,
   ): AnimalEntity[] {
     const { rx: orx, ry: ory } = this.toRegion(x, z);
-    const span = Math.max(1, Math.ceil(radius / REGION_SIZE));
+    const span = Math.min(
+      Math.floor(REGIONS_PER_AXIS / 2),
+      Math.max(1, Math.ceil(radius / REGION_SIZE)),
+    );
     const rSqr = radius * radius;
     const out: AnimalEntity[] = [];
+    const visited = new Set<number>();
 
     for (let dy = -span; dy <= span; dy += 1) {
-      const ry = ory + dy;
-      if (ry < 0 || ry >= REGIONS_PER_AXIS) continue;
+      const ry = wrapGridIndex(ory + dy, REGIONS_PER_AXIS);
       for (let dx = -span; dx <= span; dx += 1) {
-        const rx = orx + dx;
-        if (rx < 0 || rx >= REGIONS_PER_AXIS) continue;
+        const rx = wrapGridIndex(orx + dx, REGIONS_PER_AXIS);
+        const key = ry * REGIONS_PER_AXIS + rx;
+        if (visited.has(key)) continue;
+        visited.add(key);
         if (this.regionEdgeSqrDist(x, z, rx, ry) > rSqr) continue;
 
-        const bucket = this.buckets[ry * REGIONS_PER_AXIS + rx]!;
+        const bucket = this.buckets[key]!;
         for (const entity of bucket) {
           if (predicate && !predicate(entity)) continue;
-          const ex = entity.position.x - x;
-          const ez = entity.position.z - z;
+          const ex = wrapSimDelta(entity.position.x - x, PATCH_SIZE);
+          const ez = wrapSimDelta(entity.position.z - z, PATCH_SIZE);
           if (ex * ex + ez * ez <= rSqr) {
             out.push(entity);
           }
@@ -84,19 +90,24 @@ export class SpatialEntityIndex {
     predicate?: (entity: AnimalEntity) => boolean,
   ): AnimalEntity | null {
     const { rx: orx, ry: ory } = this.toRegion(x, z);
-    const span = Math.max(1, Math.ceil(radius / REGION_SIZE));
+    const span = Math.min(
+      Math.floor(REGIONS_PER_AXIS / 2),
+      Math.max(1, Math.ceil(radius / REGION_SIZE)),
+    );
     const rSqr = radius * radius;
+    const visited = new Set<number>();
 
-    const candidates: { rx: number; ry: number; edgeSqr: number }[] = [];
+    const candidates: { key: number; edgeSqr: number }[] = [];
     for (let dy = -span; dy <= span; dy += 1) {
-      const ry = ory + dy;
-      if (ry < 0 || ry >= REGIONS_PER_AXIS) continue;
+      const ry = wrapGridIndex(ory + dy, REGIONS_PER_AXIS);
       for (let dx = -span; dx <= span; dx += 1) {
-        const rx = orx + dx;
-        if (rx < 0 || rx >= REGIONS_PER_AXIS) continue;
+        const rx = wrapGridIndex(orx + dx, REGIONS_PER_AXIS);
+        const key = ry * REGIONS_PER_AXIS + rx;
+        if (visited.has(key)) continue;
+        visited.add(key);
         const edgeSqr = this.regionEdgeSqrDist(x, z, rx, ry);
         if (edgeSqr <= rSqr) {
-          candidates.push({ rx, ry, edgeSqr });
+          candidates.push({ key, edgeSqr });
         }
       }
     }
@@ -107,11 +118,11 @@ export class SpatialEntityIndex {
 
     for (const region of candidates) {
       if (bestSqr <= region.edgeSqr) break;
-      const bucket = this.buckets[region.ry * REGIONS_PER_AXIS + region.rx]!;
+      const bucket = this.buckets[region.key]!;
       for (const entity of bucket) {
         if (predicate && !predicate(entity)) continue;
-        const dx = entity.position.x - x;
-        const dz = entity.position.z - z;
+        const dx = wrapSimDelta(entity.position.x - x, PATCH_SIZE);
+        const dz = wrapSimDelta(entity.position.z - z, PATCH_SIZE);
         const sqr = dx * dx + dz * dz;
         if (sqr < bestSqr) {
           bestSqr = sqr;

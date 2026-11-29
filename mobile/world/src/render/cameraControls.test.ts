@@ -82,9 +82,9 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     expect(dom.listenerCount()).toBe(0);
   });
 
-  it('pans across the sphere surface on 1-finger touch drag and clamps radially to maxPan', () => {
+  it('pans seamlessly along great-circle arcs on 1-finger drag for 360° and 720° with zero edge clamp', () => {
     const dom = createFakeDom();
-    const camera = new THREE.PerspectiveCamera(WORLD.fov, 390 / 844, 0.2, 750);
+    const camera = new THREE.PerspectiveCamera(WORLD.fov, 390 / 844, 0.25, 1100);
     const controls = new PatchCameraControls(camera, dom as unknown as HTMLElement, {
       sphereRadius: WORLD.sphereRadius,
       patchOrigin: new THREE.Vector3(0, 0, WORLD.sphereRadius),
@@ -102,10 +102,26 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     const moved = controls.getState();
     expect(Math.hypot(moved.panX - initial.panX, moved.panZ - initial.panZ)).toBeGreaterThan(2);
 
-    controls.panByScreenDelta(-50_000, 50_000);
-    const clamped = controls.getState();
-    expect(Math.hypot(clamped.panX, clamped.panZ)).toBeLessThanOrEqual(WORLD.maxPan + 1e-6);
-    expect(Math.hypot(clamped.panX, clamped.panZ)).toBeCloseTo(WORLD.maxPan, 3);
+    // Pan past legacy maxPan (90° = pi/2 * R >> 66) with zero radial clamp!
+    controls.setPose({ panX: 0, panZ: 0, yaw: 0 });
+    const arcStart = controls.getState().greatCircleArcRad;
+    const quarterTurn = (Math.PI * 0.5) * WORLD.sphereRadius;
+    controls.panByTangentDelta(quarterTurn, 0);
+    const at90 = controls.getState();
+    expect(at90.panX).toBeGreaterThan(WORLD.maxPan * 4);
+    expect(at90.anchorNormal[0]).toBeCloseTo(1, 4);
+    expect(at90.anchorNormal[2]).toBeCloseTo(0, 4);
+
+    // Complete 360° and 720° great-circle revolutions back to home pole!
+    controls.panByTangentDelta(quarterTurn * 3, 0);
+    const at360 = controls.getState();
+    expect(at360.anchorNormal[2]).toBeCloseTo(1, 5);
+    expect(Math.hypot(at360.panX, at360.panZ)).toBeLessThan(1e-4);
+
+    controls.panByTangentDelta(0, Math.PI * 2 * WORLD.sphereRadius);
+    const at720 = controls.getState();
+    expect(at720.anchorNormal[2]).toBeCloseTo(1, 5);
+    expect(at720.greatCircleArcRad - arcStart).toBeCloseTo(Math.PI * 4, 4);
   });
 
   it('supports 2-finger pinch-to-zoom, 2-finger twist orbit, and wheel zoom within [minZoom, maxZoom]', () => {
@@ -198,9 +214,18 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     controls.handleCameraCommand('focus_biome', 'lake', true);
     expect(controls.getState().panX).toBeGreaterThan(5);
 
+    controls.handleCameraCommand('pond', undefined, true);
+    expect(controls.getState().panX).toBeGreaterThan(5);
+
+    controls.handleCameraCommand('ocean', undefined, true);
+    expect(controls.getState().panX).toBeGreaterThan(25);
+
     controls.handleCameraCommand('focusBiome', 'volcano', true);
     expect(controls.getState().panX).toBeLessThan(-10);
     expect(controls.getState().panZ).toBeGreaterThan(10);
+
+    controls.handleCameraCommand('default', undefined, true);
+    expect(Math.hypot(controls.getState().panX, controls.getState().panZ)).toBeLessThan(8);
 
     controls.handleCameraCommand('reset', undefined, true);
     expect(Math.hypot(controls.getState().panX, controls.getState().panZ)).toBeLessThan(8);

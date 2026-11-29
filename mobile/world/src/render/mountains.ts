@@ -1,0 +1,211 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+import type { BiomeType } from '../sim/types';
+import { Palette } from './palette';
+import {
+  directionToSpherePoint,
+  noise3D,
+  orientOnSphere,
+  ridgedFbm3D,
+  sphereDirectionToCoords,
+} from './sphereMath';
+
+export type MountainFormationsHandle = {
+  spires: THREE.InstancedMesh;
+  talus: THREE.InstancedMesh;
+  syncHeights: (heightAtDir: (ux: number, uy: number, uz: number) => number, sphereRadius: number) => void;
+};
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Sculpt 3D spherical micro-relief: alpine ridgelines, talus foothills, cliffs & reef bathymetry. */
+export function sculptSphericalRelief(
+  ux: number, uy: number, uz: number, simElev: number, biome: BiomeType, seed: number,
+): number {
+  let h = simElev * 3.8;
+  const shoreGuard = smoothstep(0.06, 0.36, Math.abs(simElev));
+  const ridgeMain = ridgedFbm3D(ux * 16.5, uy * 16.5, uz * 16.5, seed + 409, 3);
+  const ridgeSpur = ridgedFbm3D(ux * 34.0, uy * 34.0, uz * 34.0, seed + 811, 2);
+  const facetMicro = noise3D(ux * 44.0, uy * 44.0, uz * 44.0, seed + 173);
+
+  if (simElev > 0.72) {
+    const foothill = smoothstep(0.72, 1.42, simElev);
+    const alpine = smoothstep(1.38, 2.65, simElev);
+    const spireCrest = Math.pow(Math.max(0, ridgeMain * 0.72 + ridgeSpur * 0.28), 1.35);
+    const talusScree = (ridgeSpur - 0.38) * 0.85 * foothill * (1 - alpine * 0.45);
+    h += (talusScree + (spireCrest - 0.24) * (1.75 + alpine * 3.35) + facetMicro * 0.22) * shoreGuard;
+  } else if (simElev > 0) {
+    const cliffZone = smoothstep(0.24, 0.72, simElev);
+    const strata = Math.floor(simElev * 5.5) / 5.5;
+    const stepped = THREE.MathUtils.lerp(simElev, strata + 0.06, cliffZone * 0.28) * 3.8;
+    h = stepped + smoothstep(0.04, 0.24, simElev) * 0.14 + facetMicro * 0.32 * shoreGuard;
+    if (simElev >= 0.02 && h < 0.05) h = 0.05;
+  } else {
+    if (biome === 'coral_reef') h += (ridgeSpur - 0.42) * 0.65 * shoreGuard;
+    else if (biome === 'kelp_forest' || biome === 'coastal_shelf') h -= ridgeMain * 0.48 * shoreGuard;
+    else h -= (ridgeMain * 0.62 + Math.max(0, -simElev - 1.2) * 0.45) * shoreGuard;
+    if (simElev <= -0.02 && h > -0.05) h = -0.05;
+  }
+  return h;
+}
+
+const C = {
+  snow: new THREE.Color(Palette.snow),
+  snowShade: new THREE.Color(Palette.snowShadow),
+  glacier: new THREE.Color(0xe3eff7),
+  slate: new THREE.Color(Palette.mountainSlate),
+  cliff: new THREE.Color(Palette.cliffRock),
+  rock: new THREE.Color(Palette.rock),
+  highland: new THREE.Color(Palette.highland),
+  forest: new THREE.Color(Palette.moss),
+  pine: new THREE.Color(Palette.pineDark),
+  meadow: new THREE.Color(Palette.meadow),
+  meadowLush: new THREE.Color(Palette.meadowLush),
+  dry: new THREE.Color(Palette.earth),
+  sand: new THREE.Color(Palette.sand),
+  sandWet: new THREE.Color(Palette.sandWet),
+  seabed: new THREE.Color(0x4c777e),
+  shelf: new THREE.Color(0x78bbb4),
+  reef: new THREE.Color(0xa2cabe),
+  kelp: new THREE.Color(0x335f59),
+  abyss: new THREE.Color(0x1b4254),
+  basalt: new THREE.Color(Palette.basalt),
+  ash: new THREE.Color(Palette.ash),
+  lava: new THREE.Color(Palette.lavaCore),
+};
+
+/** Slope- and altitude-aware low-poly facet color with alpine snowcaps & exposed granite cliffs. */
+export function computeSculptedFacetColor(
+  biome: BiomeType, height: number, grassBiomass: number, treeDensity: number,
+  lavaIntensity: number, facetSteepness: number, jitter: number, out: THREE.Color,
+): THREE.Color {
+  switch (biome) {
+    case 'snow_peak': {
+      const snowCap = smoothstep(8.1, 11.8, height);
+      out.copy(C.snowShade).lerp(C.snow, snowCap).lerp(C.glacier, (1 - snowCap) * 0.35);
+      out.lerp(C.slate, smoothstep(0.54, 0.78, facetSteepness) * 0.72);
+      break;
+    }
+    case 'mountain': {
+      const snowDust = smoothstep(7.4, 8.7, height) * (1 - smoothstep(0.32, 0.58, facetSteepness));
+      out.copy(C.rock).lerp(C.highland, (1 - smoothstep(3.8, 5.8, height)) * 0.45);
+      out.lerp(C.cliff, smoothstep(0.35, 0.7, facetSteepness));
+      out.lerp(C.slate, smoothstep(4.6, 8.6, height) * 0.68).lerp(C.snowShade, snowDust * 0.65);
+      break;
+    }
+    case 'forest':
+      out.copy(C.forest).lerp(C.pine, treeDensity * 0.38).lerp(C.dry, Math.max(0, 0.5 - treeDensity) * 0.68);
+      break;
+    case 'flower_meadow':
+      out.copy(C.meadowLush).lerp(C.dry, (1 - grassBiomass) * 0.55);
+      break;
+    case 'grass':
+      out.copy(C.meadow).lerp(C.meadowLush, grassBiomass * 0.58).lerp(C.dry, (1 - grassBiomass) * 0.58);
+      if (facetSteepness > 0.46) out.lerp(C.cliff, (facetSteepness - 0.46) * 1.2);
+      break;
+    case 'shore':
+      out.copy(height < 0.22 ? C.sandWet : C.sand);
+      break;
+    case 'coastal_shelf':
+      out.copy(C.sand).lerp(C.shelf, smoothstep(0, -1.8, height));
+      break;
+    case 'coral_reef':
+      out.copy(C.reef).lerp(C.shelf, (1 - grassBiomass) * 0.45);
+      break;
+    case 'kelp_forest':
+      out.copy(C.kelp).lerp(C.seabed, (1 - grassBiomass) * 0.4);
+      break;
+    case 'open_ocean':
+      out.copy(C.seabed).lerp(C.abyss, smoothstep(-1.5, -6.0, height));
+      break;
+    case 'water_shallow':
+    case 'water_deep':
+      out.copy(C.sand).lerp(C.seabed, smoothstep(0, -2.5, height));
+      break;
+    case 'dirt':
+      out.copy(C.dry).lerp(C.ash, 0.4);
+      break;
+    case 'lava':
+      out.copy(C.basalt).lerp(C.ash, 0.2).lerp(C.lava, smoothstep(0.46, 0.85, lavaIntensity) * 0.88);
+      break;
+  }
+  return out.offsetHSL(0, 0, jitter);
+}
+
+function paintGeoColors(geo: THREE.BufferGeometry, topHex: number, baseHex: number, splitY: number): THREE.BufferGeometry {
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+  if (nonIdx !== geo) geo.dispose();
+  const pos = nonIdx.getAttribute('position') as THREE.BufferAttribute;
+  const cols = new Float32Array(pos.count * 3);
+  const top = new THREE.Color(topHex), base = new THREE.Color(baseHex), tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i += 1) {
+    tmp.copy(base).lerp(top, smoothstep(splitY - 0.25, splitY + 0.35, pos.getY(i)));
+    cols[i * 3] = tmp.r; cols[i * 3 + 1] = tmp.g; cols[i * 3 + 2] = tmp.b;
+  }
+  nonIdx.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  nonIdx.computeVertexNormals();
+  return nonIdx;
+}
+
+/** Instanced sculpted low-poly rocky crags/spires & talus scree clusters across the 360° sphere. */
+export function createMountainFormations(
+  seed: number,
+  sphereRadius: number,
+  sampleDir: (ux: number, uy: number, uz: number) => { height: number; biome: BiomeType; slope: number },
+): MountainFormationsHandle {
+  const p0 = new THREE.ConeGeometry(1.15, 3.1, 5); p0.translate(0, 1.35, 0);
+  const p1 = new THREE.ConeGeometry(0.82, 2.0, 4); p1.rotateZ(0.22); p1.translate(0.62, 0.82, 0.18);
+  const p2 = new THREE.ConeGeometry(0.74, 1.75, 5); p2.rotateZ(-0.26); p2.translate(-0.55, 0.72, -0.22);
+  const spireGeo = paintGeoColors(mergeGeometries([p0, p1, p2])!, Palette.snow, Palette.cliffRock, 1.75);
+  p0.dispose(); p1.dispose(); p2.dispose();
+
+  const b0 = new THREE.DodecahedronGeometry(0.62, 0); b0.scale(1.15, 0.65, 0.95); b0.translate(0, 0.22, 0);
+  const b1 = new THREE.DodecahedronGeometry(0.46, 0); b1.scale(0.95, 0.58, 1.1); b1.translate(0.52, 0.16, 0.26);
+  const talusGeo = paintGeoColors(mergeGeometries([b0, b1])!, Palette.mountainSlate, Palette.rock, 0.35);
+  b0.dispose(); b1.dispose();
+
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.03 });
+  type Anchor = { ux: number; uy: number; uz: number; rx: number; rz: number; scale: number; yMul: number; yaw: number };
+  const spireAnchors: Anchor[] = [], talusAnchors: Anchor[] = [];
+  const golden = Math.PI * (3 - Math.sqrt(5)), probes = 2200;
+
+  for (let i = 0; i < probes; i += 1) {
+    const uy = 1 - (2 * (i + 0.5)) / probes;
+    const r = Math.sqrt(Math.max(0, 1 - uy * uy)), phi = i * golden + (seed % 97) * 0.13;
+    const ux = Math.cos(phi) * r, uz = Math.sin(phi) * r;
+    const s = sampleDir(ux, uy, uz);
+    const { x: rx, z: rz } = sphereDirectionToCoords(ux, uy, uz, sphereRadius);
+    const hHash = Math.abs(Math.sin(i * 12.9898 + seed * 0.017) * 43758.5453) % 1;
+    if ((s.biome === 'snow_peak' || (s.biome === 'mountain' && s.height > 6.2)) && spireAnchors.length < 150 && hHash < 0.68) {
+      spireAnchors.push({ ux, uy, uz, rx, rz, scale: 0.85 + hHash * 0.85, yMul: s.biome === 'snow_peak' ? 1.32 : 0.96, yaw: hHash * Math.PI * 2 });
+    } else if ((s.biome === 'mountain' || (s.height > 2.8 && s.slope > 0.38 && s.biome !== 'lava')) && talusAnchors.length < 180 && hHash < 0.55) {
+      talusAnchors.push({ ux, uy, uz, rx, rz, scale: 0.7 + hHash * 0.75, yMul: 0.82, yaw: hHash * Math.PI * 2 });
+    }
+  }
+
+  const spires = new THREE.InstancedMesh(spireGeo, mat, Math.max(1, spireAnchors.length));
+  spires.name = 'mountain-spires'; spires.count = spireAnchors.length; spires.frustumCulled = false;
+  const talus = new THREE.InstancedMesh(talusGeo, mat.clone(), Math.max(1, talusAnchors.length));
+  talus.name = 'mountain-talus'; talus.count = talusAnchors.length; talus.frustumCulled = false;
+
+  const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3(), mtx = new THREE.Matrix4();
+  const syncSet = (mesh: THREE.InstancedMesh, list: Anchor[], sink: number, heightAtDir: (ux: number, uy: number, uz: number) => number, radius: number) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const a = list[i]!;
+      directionToSpherePoint(a.ux, a.uy, a.uz, radius, heightAtDir(a.ux, a.uy, a.uz) - sink, pos);
+      orientOnSphere(a.rx, a.rz, radius, a.yaw, quat);
+      mesh.setMatrixAt(i, mtx.compose(pos, quat, scl.set(a.scale, a.scale * a.yMul, a.scale)));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+  const syncHeights = (heightAtDir: (ux: number, uy: number, uz: number) => number, radius: number) => {
+    syncSet(spires, spireAnchors, 0.38, heightAtDir, radius);
+    syncSet(talus, talusAnchors, 0.15, heightAtDir, radius);
+  };
+  syncHeights((ux, uy, uz) => sampleDir(ux, uy, uz).height, sphereRadius);
+  return { spires, talus, syncHeights };
+}

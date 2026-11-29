@@ -43,22 +43,22 @@ export const RENDER_HORIZONTAL_SCALE = 2.4;
 export const RENDER_ELEVATION_SCALE = 3.8;
 
 export const WORLD = {
-  /** Sphere radius (world units). Camera height ≪ radius → near-flat patch with gentle horizon curve. */
-  sphereRadius: 360,
-  /** Sculpted multi-biome terrain patch radius including feathered horizon rim. */
+  /** Sphere radius (world units). Camera height ≪ radius → near-flat surface with gentle horizon curve. */
+  sphereRadius: 264,
+  /** Home simulation patch radius for transitional weighting onto the closed 360° globe. */
   worldRadius: 84,
   /** Active simulation patch half-extent in render units (`24 * RENDER_HORIZONTAL_SCALE = 57.6`). */
   simPatchHalfExtent: 24 * RENDER_HORIZONTAL_SCALE,
   /** Sea / lake surface elevation relative to sphereRadius. */
   waterLevel: 0,
-  /** Default interactive eye distance/height above look target. */
+  /** Default interactive eye distance/height above look target (`264 / 16 = 16.5:1`). */
   cameraHeight: 16,
   fov: 52,
-  /** Zoom clamps — from close-up animal inspection to wide mountain-to-sea vista (never full marble). */
+  /** Zoom clamps — from close-up animal inspection to wide mountain-to-sea orbital vista. */
   minZoom: 4.5,
-  maxZoom: 54,
+  maxZoom: 48,
   minPitch: 0.2,
   maxPitch: 1.22,
-  /** Explorable pan radius across snowy mountains, forests, meadows, lake/shore, and volcanic caldera. */
+  /** Legacy reference span; camera now pans 360° continuously with zero edge clamp. */
   maxPan: 66,
 } as const;

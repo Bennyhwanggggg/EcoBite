@@ -16,6 +16,7 @@ import {
   type FloraPrototype,
 } from './floraPrototypes';
 import { RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
+import { orientOnSphere } from './sphereMath';
 import { createTerrainField, type TerrainField } from './terrain';
 
 const FLOATING_AQUATIC_SPECIES = new Set<FloraSpeciesId>([
@@ -178,11 +179,7 @@ export function createFloraSystem(options?: {
   let hasSyncedOnce = false;
   let lastElapsedTime = 0;
 
-  const upAxis = new THREE.Vector3(0, 1, 0);
   const scratchPos = new THREE.Vector3();
-  const scratchNormal = new THREE.Vector3();
-  const alignQuat = new THREE.Quaternion();
-  const yawQuat = new THREE.Quaternion();
   const tiltQuat = new THREE.Quaternion();
   const baseQuat = new THREE.Quaternion();
   const subQuat = new THREE.Quaternion();
@@ -419,11 +416,7 @@ export function createFloraSystem(options?: {
         );
 
         terrain.spherePoint(stand.rx, stand.rz, stand.elevation, scratchPos);
-        terrain.sphereNormal(stand.rx, stand.rz, scratchNormal);
-
-        alignQuat.setFromUnitVectors(upAxis, scratchNormal);
-        yawQuat.setFromAxisAngle(upAxis, stand.yaw);
-        baseQuat.copy(alignQuat).multiply(yawQuat);
+        orientOnSphere(stand.rx, stand.rz, terrain.sphereRadius, stand.yaw, baseQuat);
 
         if (!reduceMotion && !isFloating && !isCoralSpecies(speciesId)) {
           const swayAmp = SUBMERGED_AQUATIC_SPECIES.has(speciesId) ? 0.042 : 0.016;
@@ -757,7 +750,7 @@ export function createFloraSystem(options?: {
     const spec = FLORA_CATALOG[stand.speciesId];
     const worldPos = terrain.spherePoint(stand.rx, stand.rz, stand.elevation);
     const radialNormal = terrain.sphereNormal(stand.rx, stand.rz);
-    const q = new THREE.Quaternion().setFromUnitVectors(upAxis, radialNormal);
+    const q = orientOnSphere(stand.rx, stand.rz, terrain.sphereRadius, stand.yaw);
     const upAxisWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(q).normalize();
 
     return {

@@ -14,6 +14,7 @@ import {
   RENDER_HORIZONTAL_SCALE,
   WORLD,
 } from './palette';
+import { orientOnSphere } from './sphereMath';
 import {
   buildAnimalRig,
   buildRigAnimationClips,
@@ -196,11 +197,9 @@ export function createAnimalSystem(options?: {
   const activeByEntityId = new Map<string, AnimalAgent>();
   let spawnCounter = 0;
 
-  const upAxis = new THREE.Vector3(0, 1, 0);
   const scratchPos = new THREE.Vector3();
   const scratchNormal = new THREE.Vector3();
   const alignQuat = new THREE.Quaternion();
-  const yawQuat = new THREE.Quaternion();
 
   function placeAgentOnSphere(agent: AnimalAgent, verticalOffset = 0): void {
     const spec = agent.rig.spec;
@@ -241,13 +240,10 @@ export function createAnimalSystem(options?: {
       terrain.surfaceNormal(agent.x, agent.z, scratchNormal);
       const radial = terrain.sphereNormal(agent.x, agent.z);
       scratchNormal.lerp(radial, 0.48).normalize();
+      orientOnSphere(agent.x, agent.z, terrain.sphereRadius, agent.heading, alignQuat, scratchNormal);
     } else {
-      terrain.sphereNormal(agent.x, agent.z, scratchNormal);
+      orientOnSphere(agent.x, agent.z, terrain.sphereRadius, agent.heading, alignQuat);
     }
-
-    alignQuat.setFromUnitVectors(upAxis, scratchNormal);
-    yawQuat.setFromAxisAngle(upAxis, agent.heading);
-    alignQuat.multiply(yawQuat);
 
     agent.root.position.copy(scratchPos);
     agent.root.quaternion.copy(alignQuat);
@@ -694,18 +690,15 @@ export function createAnimalSystem(options?: {
       const prevZ = agent.z;
 
       if (agent.liveDriven) {
-        const nextX = THREE.MathUtils.damp(
-          agent.x + agent.vx * dt * 0.3,
-          agent.targetX,
-          9.0,
-          dt,
-        );
-        const nextZ = THREE.MathUtils.damp(
-          agent.z + agent.vz * dt * 0.3,
-          agent.targetZ,
-          9.0,
-          dt,
-        );
+        const wrappedJump =
+          Math.abs(agent.targetX - agent.x) > WORLD.simPatchHalfExtent ||
+          Math.abs(agent.targetZ - agent.z) > WORLD.simPatchHalfExtent;
+        const nextX = wrappedJump
+          ? agent.targetX
+          : THREE.MathUtils.damp(agent.x + agent.vx * dt * 0.3, agent.targetX, 9.0, dt);
+        const nextZ = wrappedJump
+          ? agent.targetZ
+          : THREE.MathUtils.damp(agent.z + agent.vz * dt * 0.3, agent.targetZ, 9.0, dt);
         const valid = terrain.constrainToHabitat(nextX, nextZ, spec.habitat, agent.speciesId);
         agent.x = valid.x;
         agent.z = valid.z;

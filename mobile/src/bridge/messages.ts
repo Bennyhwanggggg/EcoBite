@@ -174,9 +174,22 @@ export type GameSessionSnapshot = {
 
 export type WorldMode = 'preview' | 'play';
 
-export type BiomeFocusId = 'forest' | 'lake' | 'mountains' | 'volcano';
+export type BiomeFocusId =
+  | 'forest'
+  | 'lake'
+  | 'pond'
+  | 'ocean'
+  | 'mountains'
+  | 'volcano';
 
-export type CameraAction = 'reset' | 'zoomIn' | 'zoomOut' | 'focusBiome';
+export type CameraAction =
+  | 'default'
+  | 'reset'
+  | 'pond'
+  | 'ocean'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'focusBiome';
 
 export type AttributeInputSource = 'diet' | 'food' | 'health';
 

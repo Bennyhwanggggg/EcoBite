@@ -23,7 +23,7 @@ export const TERRAIN_GRID_SIZE = 32;
 export const PATCH_SIZE = 48;
 export const PATCH_HALF_SIZE = PATCH_SIZE / 2;
 export const TILE_SIZE = PATCH_SIZE / TERRAIN_GRID_SIZE;
-export const SPHERE_RADIUS = 320;
+export const SPHERE_RADIUS = 264;
 
 /** Interval in sim-seconds between bounded spatial frontier biome succession pulses. */
 export const BIOME_SUCCESSION_INTERVAL_SEC = 0.65;
@@ -61,32 +61,69 @@ function smoothstep(t: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function valueNoise2D(seed: number, x: number, y: number): number {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = smoothstep(x - ix);
-  const fy = smoothstep(y - iy);
+export function wrapGridIndex(idx: number, size = TERRAIN_GRID_SIZE): number {
+  if (size <= 0) return 0;
+  return ((Math.floor(idx) % size) + size) % size;
+}
 
-  const v00 = hash2D(seed, ix, iy);
-  const v10 = hash2D(seed, ix + 1, iy);
-  const v01 = hash2D(seed, ix, iy + 1);
-  const v11 = hash2D(seed, ix + 1, iy + 1);
+/** Wrap simulation coordinate seamlessly into `[-patchSize/2, +patchSize/2)`. */
+export function wrapSimCoord(coord: number, patchSize = PATCH_SIZE): number {
+  if (!Number.isFinite(coord) || patchSize <= 0) return 0;
+  const half = patchSize * 0.5;
+  return ((((coord + half) % patchSize) + patchSize) % patchSize) - half;
+}
+
+/** Shortest periodic displacement `target - origin` in `[-patchSize/2, +patchSize/2)`. */
+export function wrapSimDelta(delta: number, patchSize = PATCH_SIZE): number {
+  return wrapSimCoord(delta, patchSize);
+}
+
+function periodicValueNoise2D(
+  seed: number,
+  u: number,
+  v: number,
+  period: number,
+): number {
+  const p = Math.max(2, Math.round(period));
+  const ix = Math.floor(u);
+  const iy = Math.floor(v);
+  const fx = smoothstep(u - ix);
+  const fy = smoothstep(v - iy);
+
+  const x0 = wrapGridIndex(ix, p);
+  const x1 = (x0 + 1) % p;
+  const y0 = wrapGridIndex(iy, p);
+  const y1 = (y0 + 1) % p;
+
+  const v00 = hash2D(seed, x0, y0);
+  const v10 = hash2D(seed, x1, y0);
+  const v01 = hash2D(seed, x0, y1);
+  const v11 = hash2D(seed, x1, y1);
 
   const nx0 = v00 + (v10 - v00) * fx;
   const nx1 = v01 + (v11 - v01) * fx;
   return nx0 + (nx1 - nx0) * fy;
 }
 
-function fbm2D(seed: number, x: number, y: number, octaves = 3): number {
+function periodicFbm2D(
+  seed: number,
+  x: number,
+  z: number,
+  patchSize: number,
+  basePeriod = 4,
+  octaves = 3,
+): number {
+  const u0 = (wrapSimCoord(x, patchSize) + patchSize * 0.5) / patchSize;
+  const v0 = (wrapSimCoord(z, patchSize) + patchSize * 0.5) / patchSize;
   let sum = 0;
   let amp = 0.5;
-  let freq = 1;
+  let freq = Math.max(2, Math.round(basePeriod));
   let norm = 0;
   for (let i = 0; i < octaves; i += 1) {
-    sum += amp * valueNoise2D(seed + i * 1013, x * freq, y * freq);
+    sum += amp * periodicValueNoise2D(seed + i * 1013, u0 * freq, v0 * freq, freq);
     norm += amp;
     amp *= 0.5;
-    freq *= 2.03;
+    freq *= 2;
   }
   return norm > 0 ? sum / norm : 0.5;
 }
@@ -97,6 +134,35 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function clamp01(v: number): number {
   return clamp(v, 0, 1);
+}
+
+/** Exponential map from simulation tangent `(x, z)` onto unit sphere (`(0,1,0)` = home pole). */
+export function simToSphereDir(
+  x: number,
+  z: number,
+  sphereRadius = SPHERE_RADIUS,
+): { ux: number; uy: number; uz: number } {
+  const d = Math.hypot(x, z);
+  if (d < 1e-9) return { ux: 0, uy: 1, uz: 0 };
+  const alpha = d / sphereRadius;
+  const k = Math.sin(alpha) / d;
+  return { ux: x * k, uy: Math.cos(alpha), uz: z * k };
+}
+
+/** Inverse geodesic map from unit sphere direction `(ux, uy, uz)` to principal sim `(x, z)`. */
+export function sphereDirToSim(
+  ux: number,
+  uy: number,
+  uz: number,
+  sphereRadius = SPHERE_RADIUS,
+): { x: number; z: number } {
+  const alpha = Math.acos(clamp(uy, -1, 1));
+  const h = Math.hypot(ux, uz);
+  if (h < 1e-8) {
+    return alpha > Math.PI * 0.5 ? { x: Math.PI * sphereRadius, z: 0 } : { x: 0, z: 0 };
+  }
+  const s = (alpha * sphereRadius) / h;
+  return { x: ux * s, z: uz * s };
 }
 
 export function patchToSpherical(
@@ -127,8 +193,10 @@ export function makePatchPosition(
   z: number,
   sphereRadius = SPHERE_RADIUS,
 ): SphericalPatchPosition {
-  const { theta, phi } = patchToSpherical(x, z, sphereRadius);
-  return { x, y, z, theta, phi };
+  const wx = wrapSimCoord(x);
+  const wz = wrapSimCoord(z);
+  const { theta, phi } = patchToSpherical(wx, wz, sphereRadius);
+  return { x: wx, y, z: wz, theta, phi };
 }
 
 export function gridToWorld(
@@ -140,9 +208,11 @@ export function gridToWorld(
 ): { x: number; z: number } {
   const tileW = patchSize / width;
   const tileH = patchSize / height;
+  const wx = wrapGridIndex(gx, width);
+  const wy = wrapGridIndex(gy, height);
   return {
-    x: -patchSize / 2 + (gx + 0.5) * tileW,
-    z: -patchSize / 2 + (gy + 0.5) * tileH,
+    x: -patchSize / 2 + (wx + 0.5) * tileW,
+    z: -patchSize / 2 + (wy + 0.5) * tileH,
   };
 }
 
@@ -155,16 +225,16 @@ export function worldToGrid(
     patchSize: PATCH_SIZE,
   },
 ): { gx: number; gy: number } {
-  const half = grid.patchSize / 2;
-  const gx = clamp(
-    Math.floor(((x + half) / grid.patchSize) * grid.width),
-    0,
-    grid.width - 1,
+  const wx = wrapSimCoord(x, grid.patchSize);
+  const wz = wrapSimCoord(z, grid.patchSize);
+  const half = grid.patchSize * 0.5;
+  const gx = wrapGridIndex(
+    Math.floor(((wx + half) / grid.patchSize) * grid.width),
+    grid.width,
   );
-  const gy = clamp(
-    Math.floor(((z + half) / grid.patchSize) * grid.height),
-    0,
-    grid.height - 1,
+  const gy = wrapGridIndex(
+    Math.floor(((wz + half) / grid.patchSize) * grid.height),
+    grid.height,
   );
   return { gx, gy };
 }
@@ -174,8 +244,10 @@ export function getTileByGrid(
   gx: number,
   gy: number,
 ): TerrainTile | undefined {
-  if (gx < 0 || gx >= grid.width || gy < 0 || gy >= grid.height) return undefined;
-  return grid.tiles[gy * grid.width + gx];
+  if (grid.width <= 0 || grid.height <= 0 || grid.tiles.length === 0) return undefined;
+  const wx = wrapGridIndex(gx, grid.width);
+  const wy = wrapGridIndex(gy, grid.height);
+  return grid.tiles[wy * grid.width + wx];
 }
 
 export function getTileAt(grid: TerrainGrid, x: number, z: number): TerrainTile {
@@ -280,47 +352,55 @@ function getStaticPotentials(
     for (let gx = 0; gx < width; gx += 1) {
       const idx = gy * width + gx;
       const { x, z } = gridToWorld(gx, gy, width, height, patchSize);
-      const nx = x / (patchSize * 0.5); // [-1, 1]
-      const nz = z / (patchSize * 0.5); // [-1, 1]
+      const thetaZ = (z / patchSize) * Math.PI * 2;
 
-      const continentNoise = fbm2D(seed + 101, (nx + 1) * 2.1, (nz + 1) * 2.1, 3);
-      const detailNoise = fbm2D(seed + 313, (nx + 1) * 4.4, (nz + 1) * 4.4, 2);
+      const continentNoise = periodicFbm2D(seed + 101, x, z, patchSize, 4, 3);
+      const detailNoise = periodicFbm2D(seed + 313, x, z, patchSize, 8, 2);
 
       // East-central inland freshwater lake & wetland pond (physically separated from sea).
       const lakeDist = Math.hypot(
-        (x - (3.8 + phaseA * 0.35)) / 4.8,
-        (z - (-3.8 + phaseB * 0.45)) / 5.4,
+        wrapSimDelta(x - (3.2 + phaseA * 0.3), patchSize) / 4.6,
+        wrapSimDelta(z - (-3.6 + phaseB * 0.4), patchSize) / 5.2,
       );
       const pondDist = Math.hypot(
-        (x - (2.4 + phaseA * 0.25)) / 3.4,
-        (z - (0.6 - phaseB * 0.3)) / 3.4,
+        wrapSimDelta(x - (2.0 + phaseA * 0.25), patchSize) / 3.3,
+        wrapSimDelta(z - (0.6 - phaseB * 0.3), patchSize) / 3.3,
       );
       const freshwaterDepth =
         Math.max(0, 1.16 - lakeDist) * 1.62 +
         Math.max(0, 0.92 - pondDist) * 0.58;
 
-      // Coastal divide ridge at x ~ 8.6..11.2 preventing freshwater/marine mixing,
-      // followed by the eastern sea shelf & pelagic open ocean (x > coastX).
-      const coastX =
-        11.8 +
-        Math.sin(nz * 2.5 + phaseA * 0.35) * 1.15 +
-        (detailNoise - 0.5) * 0.9;
-      const divideLift = Math.exp(-Math.pow((x - (coastX - 2.3)) / 1.5, 2)) * 0.56;
-      const seaOffset = x - coastX;
-      const isSeaSide = seaOffset > -0.5;
+      // Seamless periodic marine basin centered at x ~ +16.8 (x in [+11.7, +21.9]), flanked by
+      // a western coastal divide ridge (separating freshwater lake) and an eastern peninsula
+      // at x ~ +22.5..+24 that wraps smoothly with zero seam into western land at x ~ -24..-21.
+      const coastWobble =
+        Math.sin(thetaZ + phaseA * 0.35) * 0.75 + (detailNoise - 0.5) * 0.65;
+      const oceanDistX = Math.abs(
+        wrapSimDelta(x - (16.8 + coastWobble * 0.35), patchSize),
+      );
+      const oceanHalfWidth = 5.15 + coastWobble * 0.35;
+      const seaOffset = oceanHalfWidth - oceanDistX;
+      const divideLift =
+        Math.exp(-Math.pow((seaOffset + 2.0) / 1.4, 2)) * 0.6;
+      const isSeaSide = seaOffset > -0.45;
       const seaBathymetry =
         seaOffset > 0
           ? 0.24 +
-            seaOffset * 0.175 +
-            Math.max(0, seaOffset - 5.8) * 0.15 +
+            seaOffset * 0.28 +
+            Math.max(0, seaOffset - 2.6) * 0.32 +
             (continentNoise - 0.5) * 0.22
           : 0;
 
-      // Northern / NW mountain range with snow peaks.
-      const ridgeAxis =
-        Math.hypot((x - (-5.5 + phaseB * 0.6)) / 11.8, (z - -15.5) / 5.2);
-      const ridgeNoise = 0.65 + 0.7 * fbm2D(seed + 577, (nx + 1) * 3.6, (nz + 1) * 3.6, 3);
-      const mountainLift = isSeaSide ? 0 : Math.max(0, 1.18 - ridgeAxis) * 2.95 * ridgeNoise;
+      // Northern / NW mountain range with sculpted snow peaks.
+      const ridgeAxis = Math.hypot(
+        wrapSimDelta(x - (-5.2 + phaseB * 0.5), patchSize) / 10.6,
+        wrapSimDelta(z - -15.2, patchSize) / 5.4,
+      );
+      const ridgeNoise =
+        0.68 + 0.72 * periodicFbm2D(seed + 577, x, z, patchSize, 8, 3);
+      const mountainLift = isSeaSide
+        ? 0
+        : Math.max(0, 1.2 - ridgeAxis) * 3.05 * ridgeNoise;
 
       let baseHeight: number;
       if (seaOffset > 0) {
@@ -334,8 +414,8 @@ function getStaticPotentials(
           mountainLift +
           divideLift -
           freshwaterDepth;
-        if (seaOffset > -1.4 && baseHeight < 0.08) {
-          baseHeight = 0.08 + (0 - seaOffset) * 0.08;
+        if (seaOffset > -1.6 && baseHeight < 0.1) {
+          baseHeight = 0.1 + (0 - seaOffset) * 0.08;
         }
       }
 
@@ -347,38 +427,55 @@ function getStaticPotentials(
     for (let gx = 0; gx < width; gx += 1) {
       const idx = gy * width + gx;
       const { x, z } = gridToWorld(gx, gy, width, height, patchSize);
-      const nx = x / (patchSize * 0.5);
-      const nz = z / (patchSize * 0.5);
+      const thetaX = (x / patchSize) * Math.PI * 2;
+      const thetaZ = (z / patchSize) * Math.PI * 2;
 
-      const hL = rawHeights[gy * width + Math.max(0, gx - 1)]!;
-      const hR = rawHeights[gy * width + Math.min(width - 1, gx + 1)]!;
-      const hD = rawHeights[Math.max(0, gy - 1) * width + gx]!;
-      const hU = rawHeights[Math.min(height - 1, gy + 1) * width + gx]!;
+      const hL = rawHeights[gy * width + wrapGridIndex(gx - 1, width)]!;
+      const hR = rawHeights[gy * width + wrapGridIndex(gx + 1, width)]!;
+      const hD = rawHeights[wrapGridIndex(gy - 1, height) * width + gx]!;
+      const hU = rawHeights[wrapGridIndex(gy + 1, height) * width + gx]!;
       const grad = Math.hypot(hR - hL, hU - hD) / (2 * (patchSize / width));
       const slope = clamp01(grad * 1.45);
 
-      // SW volcanic caldera vent (far from water basin so lava expands across land).
-      const lavaDist = Math.hypot((x - -13.5) / 9.5, (z - 12.5) / 8.5);
-      const fissureNoise = fbm2D(seed + 907, (nx + 1) * 3.2, (nz + 1) * 3.2, 3);
+      // SW volcanic caldera vent (inland on western continent, separated from sea & lake).
+      const lavaDist = Math.hypot(
+        wrapSimDelta(x - -13.2, patchSize) / 9.6,
+        wrapSimDelta(z - 12.2, patchSize) / 8.6,
+      );
+      const fissureNoise = periodicFbm2D(seed + 907, x, z, patchSize, 6, 3);
       const volcanic =
-        marineFlags[idx] === 1
+        marineFlags[idx] === 1 || Math.abs(x) > 21.8 || Math.abs(z) > 21.8
           ? 0
-          : clamp01((1.22 - lavaDist) * 0.78 + (fissureNoise - 0.5) * 0.34);
+          : clamp01((1.23 - lavaDist) * 0.8 + (fissureNoise - 0.5) * 0.34);
 
-      // Western / central forest belt + meadow clearings + dry dirt transitions.
-      const forestNoise = fbm2D(seed + 1201, (nx + 1) * 2.6, (nz + 1) * 2.6, 3);
-      const westBias = clamp01(0.62 - nx * 0.35 - Math.abs(nz + 0.1) * 0.25);
-      const forestAffinity = clamp01(forestNoise * 0.72 + westBias * 0.42 - volcanic * 0.45);
+      // Periodic western / central forest belt + meadow clearings + dry dirt transitions.
+      const forestNoise = periodicFbm2D(seed + 1201, x, z, patchSize, 6, 3);
+      const westBias = clamp01(
+        0.58 - Math.sin(thetaX) * 0.34 + (Math.cos(thetaZ) - 1) * 0.14,
+      );
+      const forestAffinity = clamp01(
+        forestNoise * 0.72 + westBias * 0.42 - volcanic * 0.45,
+      );
 
-      const flowerNoise = fbm2D(seed + 1553, (nx + 1) * 3.4, (nz + 1) * 3.4, 2);
-      const centralMeadowBias = clamp01(0.68 - Math.hypot(nx + 0.02, nz - 0.18) * 0.55);
-      const flowerAffinity = clamp01(flowerNoise * 0.68 + centralMeadowBias * 0.48 - volcanic * 0.5);
+      const flowerNoise = periodicFbm2D(seed + 1553, x, z, patchSize, 8, 2);
+      const meadowDist = Math.hypot(
+        wrapSimDelta(x - -1.2, patchSize) / 11.5,
+        wrapSimDelta(z - 3.8, patchSize) / 11.5,
+      );
+      const centralMeadowBias = clamp01(0.72 - meadowDist * 0.52);
+      const flowerAffinity = clamp01(
+        flowerNoise * 0.68 + centralMeadowBias * 0.48 - volcanic * 0.5,
+      );
 
-      const dirtNoise = fbm2D(seed + 1907, (nx + 1) * 3.0, (nz + 1) * 3.0, 2);
-      const dirtAffinity = clamp01(dirtNoise * 0.58 + volcanic * 0.52 + (1 - westBias) * 0.18);
+      const dirtNoise = periodicFbm2D(seed + 1907, x, z, patchSize, 6, 2);
+      const dirtAffinity = clamp01(
+        dirtNoise * 0.58 + volcanic * 0.52 + (1 - westBias) * 0.18,
+      );
 
-      const reefNoise = fbm2D(seed + 2311, (nx + 1) * 3.1, (nz + 1) * 3.1, 2);
-      const reefAffinity = clamp01(0.52 + nz * 0.62 + (reefNoise - 0.5) * 0.32);
+      const reefNoise = periodicFbm2D(seed + 2311, x, z, patchSize, 6, 2);
+      const reefAffinity = clamp01(
+        0.5 + Math.sin(thetaZ) * 0.56 + (reefNoise - 0.5) * 0.32,
+      );
 
       potentials[idx] = {
         baseHeight: rawHeights[idx]!,
@@ -673,13 +770,11 @@ export function createTerrainGrid(
       for (let dy = -1; dy <= 1 && !touchesWater; dy += 1) {
         for (let dx = -1; dx <= 1; dx += 1) {
           if (dx === 0 && dy === 0) continue;
-          const nx = gx + dx;
-          const ny = gy + dy;
-          if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-            if (elevations[ny * width + nx]! < 0) {
-              touchesWater = true;
-              break;
-            }
+          const nx = wrapGridIndex(gx + dx, width);
+          const ny = wrapGridIndex(gy + dy, height);
+          if (elevations[ny * width + nx]! < 0) {
+            touchesWater = true;
+            break;
           }
         }
       }
