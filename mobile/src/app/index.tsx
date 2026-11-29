@@ -27,9 +27,7 @@ export default function HomeScreen() {
     insights,
     activeCalloutToast,
     dismissCalloutToast,
-    activeBiome,
     controlCamera,
-    autosavedWhisper,
     bootError,
     onWorldMessage,
     startPlay,
@@ -52,8 +50,6 @@ export default function HomeScreen() {
         {phase === 'play' || phase === 'tour' ? (
           <HudChrome
             insights={insights}
-            autosavedWhisper={autosavedWhisper}
-            activeBiome={activeBiome}
             activeCalloutToast={activeCalloutToast}
             onDismissToast={dismissCalloutToast}
             onControlCamera={controlCamera}

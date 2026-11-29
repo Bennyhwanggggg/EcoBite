@@ -214,6 +214,22 @@ export function SunCycleIcon({ size = 15, color = '#E8C547' }: IconProps) {
   );
 }
 
+export function MoonCrescentIcon({ size = 15, color = '#A8D0E6' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"
+        fill={color}
+        fillOpacity={0.18}
+        stroke={color}
+        strokeWidth={1.85}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 export function CompassResetIcon({ size = 16, color = '#F2F6F3' }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">

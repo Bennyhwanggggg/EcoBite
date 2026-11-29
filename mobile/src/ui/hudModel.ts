@@ -1,0 +1,117 @@
+import type { CameraAction, InsightsSnapshot } from '../bridge/messages';
+import { buildInsightsViewModel } from '../insights/insightsModel';
+
+export type HudClockIconKind = 'sun' | 'moon';
+
+export type HudLocalClock = {
+  formattedTime: string;
+  isNight: boolean;
+  iconKind: HudClockIconKind;
+};
+
+export type HudTopStatusModel = {
+  hasWorldData: boolean;
+  balanceScore: number;
+  balancePercentLabel: string;
+  balanceStatus: 'Thriving' | 'Balanced' | 'Stressed';
+  balanceStatusLabel: string;
+  creatureCount: number;
+  creatureCountLabel: string;
+  totalDays: number;
+  localTimeLabel: string;
+  timeAndDaysLabel: string;
+  clockIcon: HudClockIconKind;
+  isNight: boolean;
+  accessibilityLabel: string;
+};
+
+export const HUD_ZOOM_CONTROLS: readonly {
+  action: CameraAction;
+  symbol: string;
+  accessibilityLabel: string;
+}[] = [
+  { action: 'zoomIn', symbol: '+', accessibilityLabel: 'Zoom in' },
+  { action: 'zoomOut', symbol: '−', accessibilityLabel: 'Zoom out' },
+] as const;
+
+function fallbackFormatClock(date: Date): string {
+  const h24 = date.getHours();
+  const mins = date.getMinutes();
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  const mm = mins < 10 ? `0${mins}` : `${mins}`;
+  return `${h12}:${mm} ${period}`;
+}
+
+/**
+ * Format the user's current local device time via `Intl.DateTimeFormat`
+ * and pair it with a local day (`06:00–18:59`) vs night (`19:00–05:59`) icon.
+ */
+export function formatLocalDeviceClock(now: Date = new Date()): HudLocalClock {
+  const safeDate =
+    now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
+
+  let formattedTime: string;
+  try {
+    formattedTime = new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+      .format(safeDate)
+      .replace(/[\u202F\u00A0]/g, ' ')
+      .trim();
+  } catch {
+    formattedTime = fallbackFormatClock(safeDate);
+  }
+
+  const hour = safeDate.getHours();
+  const isNight = hour < 6 || hour >= 19;
+
+  return {
+    formattedTime,
+    isNight,
+    iconKind: isNight ? 'moon' : 'sun',
+  };
+}
+
+/**
+ * Build the minimal Play-mode top status pill model:
+ * - `%` balance + status label (e.g. `67% Balanced`)
+ * - Exact creature count (e.g. `26`)
+ * - Live local clock time + total elapsed days (e.g. `2:55 PM · D1755`)
+ * - Zero season labels (`Spring` / `Summer` / `Autumn` / `Winter`)
+ */
+export function buildHudTopStatusModel(
+  insights: InsightsSnapshot | null,
+  now: Date = new Date(),
+): HudTopStatusModel {
+  const vm = buildInsightsViewModel(insights);
+  const clock = formatLocalDeviceClock(now);
+
+  const balancePercentLabel = vm.hasWorldData ? `${vm.health.score}%` : '—';
+  const balanceStatusLabel = vm.hasWorldData ? vm.health.status : 'Syncing';
+  const creatureCountLabel = vm.hasWorldData ? `${vm.totalWildlife}` : '—';
+  const timeAndDaysLabel = vm.hasWorldData
+    ? `${clock.formattedTime} · D${vm.health.day}`
+    : clock.formattedTime;
+
+  const accessibilityLabel = vm.hasWorldData
+    ? `Ecosystem balance ${vm.health.score} percent ${vm.health.status}, ${vm.totalWildlife} wildlife, ${clock.formattedTime}, day ${vm.health.day}. Tap for Insights.`
+    : `Ecosystem status loading, ${clock.formattedTime}. Tap for Insights.`;
+
+  return {
+    hasWorldData: vm.hasWorldData,
+    balanceScore: vm.health.score,
+    balancePercentLabel,
+    balanceStatus: vm.health.status,
+    balanceStatusLabel,
+    creatureCount: vm.totalWildlife,
+    creatureCountLabel,
+    totalDays: vm.health.day,
+    localTimeLabel: clock.formattedTime,
+    timeAndDaysLabel,
+    clockIcon: clock.iconKind,
+    isNight: clock.isNight,
+    accessibilityLabel,
+  };
+}

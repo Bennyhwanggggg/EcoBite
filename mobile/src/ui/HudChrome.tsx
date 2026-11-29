@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type {
@@ -8,30 +8,24 @@ import type {
   InsightCallout,
   InsightsSnapshot,
 } from '../bridge/messages';
-import { buildInsightsViewModel } from '../insights/insightsModel';
 import { colors, fonts, radii, spacing, touch } from '../theme/tokens';
 import {
   ChartBarsIcon,
-  CompassResetIcon,
   FoodScanIcon,
   GearIcon,
   HeartLeafIcon,
   LeafPairIcon,
-  MountainIcon,
+  MoonCrescentIcon,
   PawIcon,
-  PineTreeIcon,
   SproutCrestIcon,
   SunCycleIcon,
-  VolcanoIcon,
-  WaterDropIcon,
 } from './Icons';
+import { buildHudTopStatusModel, HUD_ZOOM_CONTROLS } from './hudModel';
 
 export type SheetId = 'diet' | 'food' | 'health' | 'insights' | 'settings';
 
 type Props = {
   insights: InsightsSnapshot | null;
-  autosavedWhisper?: boolean;
-  activeBiome: BiomeFocusId | null;
   activeCalloutToast: InsightCallout | null;
   onDismissToast: () => void;
   onControlCamera: (action: CameraAction, biome?: BiomeFocusId) => void;
@@ -65,62 +59,52 @@ const DOCK_ITEMS: {
   },
 ];
 
-const BIOME_CHIPS: {
-  id: BiomeFocusId;
-  label: string;
-  renderIcon: (active: boolean) => ReactNode;
-}[] = [
-  {
-    id: 'forest',
-    label: 'Forest',
-    renderIcon: (active) => (
-      <PineTreeIcon size={13} color={active ? colors.ink : colors.meadow} />
-    ),
-  },
-  {
-    id: 'lake',
-    label: 'Lake',
-    renderIcon: (active) => (
-      <WaterDropIcon size={13} color={active ? colors.ink : '#7EC8EE'} />
-    ),
-  },
-  {
-    id: 'mountains',
-    label: 'Mountains',
-    renderIcon: (active) => (
-      <MountainIcon size={13} color={active ? colors.ink : colors.skyTop} />
-    ),
-  },
-  {
-    id: 'volcano',
-    label: 'Volcano',
-    renderIcon: (active) => (
-      <VolcanoIcon size={13} color={active ? colors.ink : colors.coral} />
-    ),
-  },
-];
-
 /**
- * In-world HUD overlay.
- * Every container uses `pointerEvents="box-none"` so single-finger orbit drag
+ * Minimal in-world HUD overlay.
+ * Every container uses `pointerEvents="box-none"` so single-finger great-circle pan
  * and two-finger pinch-zoom reach the underlying Three.js WebView unhindered.
  */
 export function HudChrome({
   insights,
-  autosavedWhisper,
-  activeBiome,
   activeCalloutToast,
   onDismissToast,
   onControlCamera,
   onOpen,
 }: Props) {
   const insets = useSafeAreaInsets();
-  const vm = buildInsightsViewModel(insights);
+  const [clockTick, setClockTick] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const syncClock = () => {
+      const next = new Date();
+      setClockTick((prev) =>
+        prev.getHours() === next.getHours() &&
+        prev.getMinutes() === next.getMinutes()
+          ? prev
+          : next,
+      );
+    };
+
+    syncClock();
+    const intervalId = setInterval(syncClock, 10_000);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        syncClock();
+      }
+    });
+
+    return () => {
+      clearInterval(intervalId);
+      appStateSub.remove();
+    };
+  }, []);
+
+  const topStatus = buildHudTopStatusModel(insights, clockTick);
 
   const healthColor =
-    vm.health.status === 'Thriving'
+    topStatus.balanceStatus === 'Thriving'
       ? colors.meadow
-      : vm.health.status === 'Balanced'
+      : topStatus.balanceStatus === 'Balanced'
         ? colors.sand
         : colors.coral;
 
@@ -135,15 +119,7 @@ export function HudChrome({
           <Pressable
             onPress={() => onOpen('insights')}
             accessibilityRole="button"
-            accessibilityLabel={
-              vm.hasWorldData
-                ? `Ecosystem health ${vm.health.score} percent ${vm.health.status}, ${vm.totalWildlife} wildlife, ${
-                    vm.dayCycle
-                      ? `${vm.dayCycle.formattedClock} ${vm.dayCycle.phaseLabel}, `
-                      : ''
-                  }${vm.health.season} day ${vm.health.day}. Tap for Insights.`
-                : 'Ecosystem status loading. Tap for Insights.'
-            }
+            accessibilityLabel={topStatus.accessibilityLabel}
             style={({ pressed }) => [
               styles.statusPill,
               pressed && styles.subtlePressed,
@@ -154,10 +130,10 @@ export function HudChrome({
                 style={[styles.healthDot, { backgroundColor: healthColor }]}
               />
               <Text style={styles.statusPrimary}>
-                {vm.hasWorldData ? `${vm.health.score}%` : '—'}
+                {topStatus.balancePercentLabel}
               </Text>
               <Text style={[styles.statusBadgeText, { color: healthColor }]}>
-                {vm.hasWorldData ? vm.health.status : 'Syncing'}
+                {topStatus.balanceStatusLabel}
               </Text>
             </View>
 
@@ -166,21 +142,20 @@ export function HudChrome({
             <View style={styles.statusSegment}>
               <PawIcon size={13} color={colors.meadow} />
               <Text style={styles.statusPrimary}>
-                {vm.hasWorldData ? `${vm.totalWildlife}` : '—'}
+                {topStatus.creatureCountLabel}
               </Text>
             </View>
 
             <View style={styles.divider} />
 
-            <View style={styles.statusSegment}>
-              <SunCycleIcon
-                size={13}
-                color={vm.dayCycle?.isNight ? '#A8D0E6' : colors.sand}
-              />
+            <View style={styles.statusTimeSegment}>
+              {topStatus.clockIcon === 'moon' ? (
+                <MoonCrescentIcon size={13} color="#A8D0E6" />
+              ) : (
+                <SunCycleIcon size={13} color={colors.sand} />
+              )}
               <Text style={styles.statusSecondary} numberOfLines={1}>
-                {vm.dayCycle
-                  ? `${vm.dayCycle.formattedClock} · ${vm.dayCycle.phaseLabel}`
-                  : `${vm.health.season} · D${vm.health.day}`}
+                {topStatus.timeAndDaysLabel}
               </Text>
             </View>
           </Pressable>
@@ -198,93 +173,31 @@ export function HudChrome({
             <GearIcon size={19} color={colors.mist} />
           </Pressable>
         </View>
-
-        {/* Subtle biome quick-jump chips + Autosaved whisper */}
-        <View pointerEvents="box-none" style={styles.subTopRow}>
-          <View pointerEvents="box-none" style={styles.biomeChipRow}>
-            {BIOME_CHIPS.map((chip) => {
-              const active = activeBiome === chip.id;
-              return (
-                <Pressable
-                  key={chip.id}
-                  onPress={() => onControlCamera('focusBiome', chip.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Jump camera to ${chip.label}`}
-                  hitSlop={6}
-                  style={({ pressed }) => [
-                    styles.biomeChip,
-                    active && styles.biomeChipActive,
-                    pressed && styles.subtlePressed,
-                  ]}
-                >
-                  {chip.renderIcon(active)}
-                  <Text
-                    style={[
-                      styles.biomeChipLabel,
-                      active && styles.biomeChipLabelActive,
-                    ]}
-                  >
-                    {chip.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {autosavedWhisper ? (
-            <View pointerEvents="none" style={styles.whisperPill}>
-              <Text style={styles.whisperText} accessibilityLiveRegion="polite">
-                Autosaved
-              </Text>
-            </View>
-          ) : null}
-        </View>
       </View>
 
-      {/* Non-intrusive right-edge camera zoom / reset helper cluster */}
+      {/* Right-edge +/- zoom helper pill (Simulator scroll does not emit DOM wheel zoom on iOS WKWebView) */}
       <View
         pointerEvents="box-none"
-        style={[styles.cameraClusterWrap, { top: insets.top + 108 }]}
+        style={[styles.cameraClusterWrap, { top: insets.top + 62 }]}
       >
         <View style={styles.cameraCluster}>
-          <Pressable
-            onPress={() => onControlCamera('zoomIn')}
-            accessibilityRole="button"
-            accessibilityLabel="Zoom in"
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.camBtn,
-              pressed && styles.subtlePressed,
-            ]}
-          >
-            <Text style={styles.camBtnSymbol}>+</Text>
-          </Pressable>
-          <View style={styles.camDivider} />
-          <Pressable
-            onPress={() => onControlCamera('zoomOut')}
-            accessibilityRole="button"
-            accessibilityLabel="Zoom out"
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.camBtn,
-              pressed && styles.subtlePressed,
-            ]}
-          >
-            <Text style={styles.camBtnSymbol}>−</Text>
-          </Pressable>
-          <View style={styles.camDivider} />
-          <Pressable
-            onPress={() => onControlCamera('reset')}
-            accessibilityRole="button"
-            accessibilityLabel="Reset camera view"
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.camBtn,
-              pressed && styles.subtlePressed,
-            ]}
-          >
-            <CompassResetIcon size={16} color={colors.mist} />
-          </Pressable>
+          {HUD_ZOOM_CONTROLS.map((ctrl, idx) => (
+            <View key={ctrl.action}>
+              {idx > 0 ? <View style={styles.camDivider} /> : null}
+              <Pressable
+                onPress={() => onControlCamera(ctrl.action)}
+                accessibilityRole="button"
+                accessibilityLabel={ctrl.accessibilityLabel}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.camBtn,
+                  pressed && styles.subtlePressed,
+                ]}
+              >
+                <Text style={styles.camBtnSymbol}>{ctrl.symbol}</Text>
+              </Pressable>
+            </View>
+          ))}
         </View>
       </View>
 
@@ -360,7 +273,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: spacing.md,
-    gap: 8,
   },
   topBarRow: {
     flexDirection: 'row',
@@ -374,7 +286,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 13,
+    gap: 6,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: radii.pill,
     backgroundColor: colors.glassDark,
@@ -382,6 +295,12 @@ const styles = StyleSheet.create({
     borderColor: colors.glassBorder,
   },
   statusSegment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  statusTimeSegment: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -402,6 +321,7 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
   },
   statusSecondary: {
+    flexShrink: 1,
     fontFamily: fonts.bodyMedium,
     fontSize: 12,
     color: 'rgba(242, 246, 243, 0.88)',
@@ -421,54 +341,6 @@ const styles = StyleSheet.create({
     borderColor: colors.glassBorder,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  subTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  biomeChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  biomeChip: {
-    minHeight: 32,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(22, 39, 30, 0.58)',
-    borderWidth: 1,
-    borderColor: 'rgba(242, 246, 243, 0.22)',
-  },
-  biomeChipActive: {
-    backgroundColor: colors.meadow,
-    borderColor: colors.meadow,
-  },
-  biomeChipLabel: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11.5,
-    color: colors.mist,
-  },
-  biomeChipLabelActive: {
-    fontFamily: fonts.bodyBold,
-    color: colors.ink,
-  },
-  whisperPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(22, 39, 30, 0.55)',
-  },
-  whisperText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11,
-    color: colors.meadow,
   },
   cameraClusterWrap: {
     position: 'absolute',
