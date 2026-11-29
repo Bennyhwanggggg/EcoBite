@@ -414,12 +414,12 @@ export class PatchCameraControls {
 
     if (act === 'zoomIn' || actLower === 'zoom_in' || actLower === 'zoomin') {
       this.transitionProgress = 1;
-      this.zoomByScale(0.76);
+      this.zoomByScale(0.76, immediate);
       return;
     }
     if (act === 'zoomOut' || actLower === 'zoom_out' || actLower === 'zoomout') {
       this.transitionProgress = 1;
-      this.zoomByScale(1.32);
+      this.zoomByScale(1.32, immediate);
       return;
     }
     if (actLower === 'reset' || actLower === 'default') {
@@ -997,9 +997,20 @@ export class PatchCameraControls {
   private onWheel(event: WheelEvent): void {
     if (!this.isInteractive()) return;
     if (event.cancelable) event.preventDefault();
+
+    const modeScale =
+      event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 240 : 1;
+    const rawDeltaY = event.deltaY * modeScale;
+    if (!Number.isFinite(rawDeltaY) || Math.abs(rawDeltaY) < 1e-4) return;
+
     this.transitionProgress = 1;
-    const zoomStep = event.ctrlKey ? event.deltaY * 0.008 : event.deltaY * 0.0018;
-    const factor = Math.exp(THREE.MathUtils.clamp(zoomStep, -0.35, 0.35));
+    const zoomStep = THREE.MathUtils.clamp(
+      event.ctrlKey ? rawDeltaY * 0.008 : rawDeltaY * 0.0018,
+      -0.35,
+      0.35,
+    );
+    const factor = Math.exp(zoomStep);
+    this.velLogZoom = THREE.MathUtils.clamp(zoomStep * 4.0, -2.8, 2.8);
     this.zoomByScale(factor, false);
   }
 }

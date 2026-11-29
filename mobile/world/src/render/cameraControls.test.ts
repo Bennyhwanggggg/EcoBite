@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 
-import { describeCameraGreybox, PatchCameraControls } from './cameraControls';
+import {
+  describeCameraGreybox,
+  MIN_CAMERA_TERRAIN_CLEARANCE,
+  PatchCameraControls,
+} from './cameraControls';
 import { WORLD } from './palette';
 import { createTerrainField } from './terrain';
 
@@ -229,5 +233,61 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
 
     controls.handleCameraCommand('reset', undefined, true);
     expect(Math.hypot(controls.getState().panX, controls.getState().panZ)).toBeLessThan(8);
+  });
+
+  it('smoothly damps wheel zoom (pixel, line, ctrl-pinch) and HUD +/- zoom while enforcing MIN_CAMERA_TERRAIN_CLEARANCE', () => {
+    const peakElevation = 9.5;
+    const dom = createFakeDom();
+    const camera = new THREE.PerspectiveCamera(WORLD.fov, 390 / 844, 0.2, 750);
+    const controls = new PatchCameraControls(camera, dom as unknown as HTMLElement, {
+      sphereRadius: WORLD.sphereRadius,
+      patchOrigin: new THREE.Vector3(0, 0, WORLD.sphereRadius),
+      getGroundHeightAtLocalDir: () => peakElevation,
+    });
+
+    const initial = controls.getState();
+
+    // Pixel-mode wheel zoom in -> immediate partial step + damped convergence over update(dt)
+    const wheelPrevent = dom.emit('wheel', {
+      deltaY: -150,
+      deltaMode: 0,
+      ctrlKey: false,
+    });
+    expect(wheelPrevent).toHaveBeenCalled();
+    const afterWheelEvent = controls.getState();
+    expect(afterWheelEvent.targetHeight).toBeLessThan(initial.height);
+    expect(afterWheelEvent.height).toBeLessThan(initial.height);
+    expect(afterWheelEvent.height).toBeGreaterThan(afterWheelEvent.targetHeight);
+
+    for (let i = 0; i < 45; i += 1) {
+      controls.update(1 / 60, false);
+    }
+    expect(controls.getState().height).toBeCloseTo(
+      controls.getState().targetHeight,
+      2,
+    );
+
+    // Line-mode mouse wheel (deltaMode = 1) & ctrlKey trackpad pinch zoom out/in cleanly
+    const beforeLine = controls.getState().targetHeight;
+    dom.emit('wheel', { deltaY: 3, deltaMode: 1, ctrlKey: false });
+    expect(controls.getState().targetHeight).toBeGreaterThan(beforeLine);
+
+    const beforeCtrl = controls.getState().targetHeight;
+    dom.emit('wheel', { deltaY: -40, deltaMode: 0, ctrlKey: true });
+    expect(controls.getState().targetHeight).toBeLessThan(beforeCtrl);
+
+    // HUD +/- zoom commands without `immediate` also damp smoothly and enforce mountain clearance
+    controls.handleCameraCommand('zoomIn');
+    controls.update(1 / 30, false);
+
+    // Aggressive inward wheel zoom over high peak never violates MIN_CAMERA_TERRAIN_CLEARANCE
+    for (let i = 0; i < 25; i += 1) {
+      dom.emit('wheel', { deltaY: -800, deltaMode: 0, ctrlKey: true });
+      controls.update(1 / 60, false);
+    }
+    expect(controls.getState().height).toBeGreaterThanOrEqual(WORLD.minZoom);
+    expect(camera.position.length()).toBeGreaterThanOrEqual(
+      WORLD.sphereRadius + peakElevation + MIN_CAMERA_TERRAIN_CLEARANCE - 1e-4,
+    );
   });
 });
