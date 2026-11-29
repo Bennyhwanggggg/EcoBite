@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Add closed 360° looping sphere terrain, sculpted mountains, and great-circle pinch camera (22 files) (PR #20)
+
+- **What:** Add closed 360° looping sphere terrain, sculpted mountains, and great-circle pinch camera (22 files)
+- **Why:** **Closed 360° Watertight Sphere (`sphereMath.ts`, `sim/terrain.ts`, `render/terrain.ts`, `render/biome.ts`)**:
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files) (PR #19)
 
 - **What:** Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files)
