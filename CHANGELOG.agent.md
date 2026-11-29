@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files) (PR #18)
+
+- **What:** Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files)
+- **Why:** Refactors the 1,820-line monolithic `mobile/world/src/render/speciesModels.ts` into a thin `= 14` sculpted child meshes per species, finite geometry & hierarchy world matrices across `locoPhase` / `idlePhase` sweeps, zero foot-slip when sta
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (11). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Calibrate realistic species locomotion kinematics and real-world simulation time (22 files) (PR #17)
 
 - **What:** Calibrate realistic species locomotion kinematics and real-world simulation time (22 files)
