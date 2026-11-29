@@ -1,0 +1,186 @@
+import * as THREE from 'three';
+
+import {
+  metersPerSecToRenderSpeed,
+  SPECIES_LOCOMOTION_PROFILES,
+} from '../../sim/locomotion';
+import type { HabitatCategory } from '../terrain';
+
+export const RENDER_ANIMAL_SPECIES = [
+  'rabbit',
+  'deer',
+  'fox',
+  'wolf',
+  'bear',
+  'fish',
+  'dolphin',
+  'shark',
+  'turtle',
+  'crocodile',
+  'frog',
+  'bird',
+  'falcon',
+  'seagull',
+] as const;
+
+export type RenderAnimalSpeciesId = (typeof RENDER_ANIMAL_SPECIES)[number];
+
+export type AnimalActionState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'swim'
+  | 'fly'
+  | 'eat'
+  | 'hunt'
+  | 'dying';
+
+export type SpeciesRenderSpec = {
+  id: RenderAnimalSpeciesId;
+  habitat: HabitatCategory;
+  scale: number;
+  cruiseSpeed: number;
+  flightAltitude: number;
+  swimDepth: number;
+};
+
+function makeSpec(
+  id: RenderAnimalSpeciesId,
+  habitat: HabitatCategory,
+  scale: number,
+  flightAltitude = 0,
+  swimDepth = 0,
+): SpeciesRenderSpec {
+  return {
+    id,
+    habitat,
+    scale,
+    cruiseSpeed: metersPerSecToRenderSpeed(SPECIES_LOCOMOTION_PROFILES[id].speedsMps.cruise),
+    flightAltitude,
+    swimDepth,
+  };
+}
+
+export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSpec> = {
+  rabbit: makeSpec('rabbit', 'terrestrial', 1.08),
+  deer: makeSpec('deer', 'terrestrial', 1.92),
+  fox: makeSpec('fox', 'terrestrial', 1.36),
+  wolf: makeSpec('wolf', 'terrestrial', 1.66),
+  bear: makeSpec('bear', 'terrestrial', 2.22),
+  fish: makeSpec('fish', 'aquatic', 1.02, 0, -0.22),
+  dolphin: makeSpec('dolphin', 'aquatic', 1.85, 0, -0.18),
+  shark: makeSpec('shark', 'aquatic', 2.18, 0, -0.2),
+  turtle: makeSpec('turtle', 'amphibious', 1.26, 0, -0.12),
+  crocodile: makeSpec('crocodile', 'amphibious', 1.98, 0, -0.1),
+  frog: makeSpec('frog', 'amphibious', 0.92, 0, -0.08),
+  bird: makeSpec('bird', 'aerial', 1.08, 4.5),
+  falcon: makeSpec('falcon', 'aerial', 1.52, 8.6),
+  seagull: makeSpec('seagull', 'aerial', 1.28, 5.6),
+};
+
+export function isRenderAnimalSpecies(id: string): id is RenderAnimalSpeciesId {
+  return Object.prototype.hasOwnProperty.call(SPECIES_RENDER_SPECS, id);
+}
+
+export type AnimalRig = {
+  speciesId: RenderAnimalSpeciesId;
+  spec: SpeciesRenderSpec;
+  root: THREE.Group;
+  bodyPivot: THREE.Group;
+  neckPivot?: THREE.Group;
+  headPivot: THREE.Group;
+  jawPivot?: THREE.Group;
+  tailPivot?: THREE.Group;
+  tailTipPivot?: THREE.Group;
+  earL?: THREE.Object3D;
+  earR?: THREE.Object3D;
+  legFL?: THREE.Group;
+  legFR?: THREE.Group;
+  legBL?: THREE.Group;
+  legBR?: THREE.Group;
+  shinFL?: THREE.Group;
+  shinFR?: THREE.Group;
+  shinBL?: THREE.Group;
+  shinBR?: THREE.Group;
+  wingL?: THREE.Group;
+  wingOuterL?: THREE.Group;
+  wingR?: THREE.Group;
+  wingOuterR?: THREE.Group;
+  finL?: THREE.Group;
+  finR?: THREE.Group;
+  dorsalFin?: THREE.Object3D;
+  baseHeadY: number;
+  baseHeadRotX: number;
+  baseNeckRotX: number;
+  baseBodyY: number;
+};
+
+export type RigDraft = Omit<
+  AnimalRig,
+  'speciesId' | 'spec' | 'root' | 'baseHeadY' | 'baseHeadRotX' | 'baseNeckRotX' | 'baseBodyY'
+>;
+
+export class ModelResourcePool {
+  private readonly materials = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly geometries = new Map<string, THREE.BufferGeometry>();
+
+  mat(hex: number, roughness = 0.84): THREE.MeshStandardMaterial {
+    const key = hex * 1000 + Math.round(roughness * 100);
+    let m = this.materials.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color: hex, flatShading: true, roughness, metalness: 0.02 });
+      this.materials.set(key, m);
+    }
+    return m;
+  }
+
+  geo(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {
+    let g = this.geometries.get(key);
+    if (!g) {
+      g = factory();
+      this.geometries.set(key, g);
+    }
+    return g;
+  }
+
+  dispose(): void {
+    this.geometries.forEach((g) => g.dispose());
+    this.materials.forEach((m) => m.dispose());
+    this.geometries.clear();
+    this.materials.clear();
+  }
+}
+
+export function markRestRot(obj: THREE.Object3D): void {
+  obj.userData.restRot = [obj.rotation.x, obj.rotation.y, obj.rotation.z] as [number, number, number];
+}
+
+export function buildRigAnimationClips(rig: AnimalRig): {
+  idle: THREE.AnimationClip;
+  move: THREE.AnimationClip;
+} {
+  void rig;
+  return {
+    idle: new THREE.AnimationClip('idle', 2.0, [new THREE.NumberKeyframeTrack('bodyPivot.scale[y]', [0, 1.0, 2.0], [1, 1.035, 1])]),
+    move: new THREE.AnimationClip('move', 1.0, [new THREE.NumberKeyframeTrack('bodyPivot.scale[z]', [0, 0.5, 1.0], [1, 1.02, 1])]),
+  };
+}
+
+export function addPart(
+  parent: THREE.Object3D,
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  pos: [number, number, number],
+  rot?: [number, number, number],
+  scale?: [number, number, number],
+  name?: string,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(pos[0], pos[1], pos[2]);
+  if (rot) mesh.rotation.set(rot[0], rot[1], rot[2]);
+  if (scale) mesh.scale.set(scale[0], scale[1], scale[2]);
+  if (name) mesh.name = name;
+  markRestRot(mesh);
+  parent.add(mesh);
+  return mesh;
+}

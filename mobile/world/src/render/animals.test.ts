@@ -37,45 +37,92 @@ function countMeshesAndTriangles(root: THREE.Object3D): {
   meshes: number;
   triangles: number;
   allFlatShaded: boolean;
+  hasNaNGeometry: boolean;
 } {
   let meshes = 0;
   let triangles = 0;
   let allFlatShaded = true;
+  let hasNaNGeometry = false;
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       meshes += 1;
       const geo = obj.geometry;
       const idx = geo.getIndex();
       const pos = geo.getAttribute('position');
+      const norm = geo.getAttribute('normal');
       if (idx) triangles += idx.count / 3;
       else if (pos) triangles += pos.count / 3;
+      if (pos) {
+        for (let i = 0; i < pos.array.length; i += 1) {
+          if (!Number.isFinite(pos.array[i])) hasNaNGeometry = true;
+        }
+      }
+      if (norm) {
+        for (let i = 0; i < norm.array.length; i += 1) {
+          if (!Number.isFinite(norm.array[i])) hasNaNGeometry = true;
+        }
+      }
       const mat = obj.material;
       if (mat instanceof THREE.MeshStandardMaterial && !mat.flatShading) {
         allFlatShaded = false;
       }
     }
   });
-  return { meshes, triangles, allFlatShaded };
+  return { meshes, triangles, allFlatShaded, hasNaNGeometry };
 }
 
-describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity sync', () => {
+function hasInvalidTransform(root: THREE.Object3D): boolean {
+  root.updateMatrixWorld(true);
+  let invalid = false;
+  root.traverse((obj) => {
+    if (
+      !Number.isFinite(obj.position.x) ||
+      !Number.isFinite(obj.position.y) ||
+      !Number.isFinite(obj.position.z) ||
+      !Number.isFinite(obj.quaternion.x) ||
+      !Number.isFinite(obj.quaternion.y) ||
+      !Number.isFinite(obj.quaternion.z) ||
+      !Number.isFinite(obj.quaternion.w) ||
+      !Number.isFinite(obj.scale.x) ||
+      !Number.isFinite(obj.scale.y) ||
+      !Number.isFinite(obj.scale.z)
+    ) {
+      invalid = true;
+      return;
+    }
+    const els = obj.matrixWorld.elements;
+    for (let i = 0; i < 16; i += 1) {
+      if (!Number.isFinite(els[i])) {
+        invalid = true;
+        return;
+      }
+    }
+  });
+  return invalid;
+}
+
+describe('14-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sync', () => {
   it('registers all 14 required species IDs aligned 1:1 with sim/species.ts', () => {
     expect(RENDER_ANIMAL_SPECIES).toHaveLength(14);
     expect([...ANIMAL_TYPES]).toEqual([...EXPECTED_14_SPECIES]);
     expect([...ANIMAL_TYPES]).toEqual([...ANIMAL_SPECIES]);
   });
 
-  it('builds recognizable, multi-part flat-shaded low-poly rigs for all 14 species with proper scale hierarchy', () => {
+  it('builds higher-detail sculpted flat-shaded low-poly rigs for all 14 species with proper anatomy and scale hierarchy', () => {
     const pool = new ModelResourcePool();
     for (const species of EXPECTED_14_SPECIES) {
       const rig = buildAnimalRig(species, pool, 1);
+      expect(rig.root).toBeInstanceOf(THREE.Group);
       const stats = countMeshesAndTriangles(rig.root);
 
-      expect(stats.meshes).toBeGreaterThanOrEqual(6);
-      expect(stats.triangles).toBeGreaterThanOrEqual(40);
+      // Upgraded sculpted anatomy has higher child-mesh detail while staying mobile-GPU friendly.
+      expect(stats.meshes).toBeGreaterThanOrEqual(14);
+      expect(stats.triangles).toBeGreaterThanOrEqual(90);
       expect(stats.triangles).toBeLessThanOrEqual(1200);
       expect(stats.allFlatShaded).toBe(true);
+      expect(stats.hasNaNGeometry).toBe(false);
       expect(rig.headPivot).toBeDefined();
+      expect(hasInvalidTransform(rig.root)).toBe(false);
 
       const habitat = SPECIES_RENDER_SPECS[species].habitat;
       if (habitat === 'terrestrial') {
@@ -83,6 +130,8 @@ describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity
         expect(rig.legFR).toBeDefined();
         expect(rig.legBL).toBeDefined();
         expect(rig.legBR).toBeDefined();
+        expect(rig.shinFL).toBeDefined();
+        expect(rig.shinBL).toBeDefined();
       } else if (habitat === 'aquatic') {
         expect(rig.dorsalFin).toBeDefined();
         expect(rig.finL).toBeDefined();
@@ -98,6 +147,8 @@ describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity
       } else if (habitat === 'amphibious') {
         expect(rig.legFL).toBeDefined();
         expect(rig.legBL).toBeDefined();
+        expect(rig.shinFL).toBeDefined();
+        expect(rig.shinBL).toBeDefined();
       }
 
       if (species === 'deer') {
@@ -105,11 +156,11 @@ describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity
         expect(rig.headPivot.getObjectByName('antlerL')).toBeDefined();
         expect(rig.headPivot.getObjectByName('antlerR')).toBeDefined();
       }
-      if (species === 'rabbit') {
+      if (species === 'rabbit' || species === 'fox' || species === 'wolf' || species === 'bear') {
         expect(rig.earL).toBeDefined();
         expect(rig.earR).toBeDefined();
       }
-      if (species === 'crocodile' || species === 'shark' || species === 'wolf' || species === 'bear') {
+      if (species === 'crocodile' || species === 'shark' || species === 'wolf' || species === 'bear' || species === 'frog') {
         expect(rig.jawPivot).toBeDefined();
       }
     }
@@ -125,7 +176,7 @@ describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity
     pool.dispose();
   });
 
-  it('animates all action states (idle, walk, run, swim, fly, eat, hunt, dying) cleanly across species', () => {
+  it('produces zero NaN transforms across stride-locked locoPhase + idlePhase sweeps and holds clean stationary pose under reduceMotion', () => {
     const pool = new ModelResourcePool();
     const actions: AnimalActionState[] = [
       'idle',
@@ -137,16 +188,61 @@ describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity
       'hunt',
       'dying',
     ];
+    const locoPhases = [0, 1.35, Math.PI * 1.65];
+    const idlePhases = [0, 2.2];
 
     for (const species of EXPECTED_14_SPECIES) {
       const rig = buildAnimalRig(species, pool, 2);
       for (const action of actions) {
-        const res = poseAnimalRig(rig, action, 0.85, 0.9, 0.3, 0.7);
-        expect(Number.isFinite(res.verticalOffset)).toBe(true);
-        expect(Number.isFinite(rig.bodyPivot.rotation.x)).toBe(true);
-        expect(Number.isFinite(rig.headPivot.rotation.x)).toBe(true);
+        for (const locoPhase of locoPhases) {
+          for (const idlePhase of idlePhases) {
+            const res = poseAnimalRig(rig, action, locoPhase, 0.9, 0.3, 0.7, {
+              strideLocked: true,
+              idlePhase,
+              bankRad: 0.14,
+            });
+            expect(Number.isFinite(res.verticalOffset)).toBe(true);
+            expect(hasInvalidTransform(rig.root)).toBe(false);
+          }
+        }
+      }
+
+      // Zero-slip contract: when strideLocked && speedNorm === 0 on land, legs do not swing despite locoPhase changing.
+      if (SPECIES_RENDER_SPECS[species].habitat === 'terrestrial') {
+        poseAnimalRig(rig, 'walk', 1.1, 0, 0, 0, { strideLocked: true, idlePhase: 0.4 });
+        expect(rig.legFL!.rotation.x).toBeCloseTo(0, 6);
+        expect(rig.legBL!.rotation.x).toBeCloseTo(0, 6);
       }
     }
+
+    // Verify reduceMotion holds all 14 species in a clean, deterministic stationary pose.
+    const counts: Record<string, number> = {};
+    for (const species of EXPECTED_14_SPECIES) counts[species] = 1;
+    const system = createAnimalSystem({ seed: 2026 });
+    system.syncCounts(counts);
+    system.update(0.25, false);
+    system.update(0.25, true);
+
+    const snapPositions = system.agents
+      .filter((a) => a.root.visible)
+      .map((a) => ({
+        id: a.id,
+        pos: a.root.position.clone(),
+        headY: a.rig.headPivot.rotation.y,
+      }));
+    expect(snapPositions).toHaveLength(14);
+    for (const s of snapPositions) {
+      expect(s.headY).toBeCloseTo(0, 6);
+    }
+
+    system.update(1.0, true);
+    for (const s of snapPositions) {
+      const agent = system.agents.find((a) => a.id === s.id)!;
+      expect(agent.root.position.distanceTo(s.pos)).toBeLessThan(1e-6);
+      expect(hasInvalidTransform(agent.root)).toBe(false);
+    }
+
+    system.dispose();
     pool.dispose();
   });
 
@@ -197,7 +293,6 @@ describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity
       expect(system.getVisibleCount(species)).toBe(counts[species] ?? 0);
     }
 
-    // Verify juvenile scaling when a juvenile entity is present.
     const firstEntity = session.state.entities[0]!;
     const juvenileEntity = {
       ...firstEntity,
@@ -216,7 +311,6 @@ describe('14-species articulated low-poly animal models & 1:1 Ecosystem-2 entity
       4,
     );
 
-    // Empty entity list -> 0 visible meshes!
     system.syncEntities([]);
     expect(system.getVisibleCount()).toBe(0);
 
