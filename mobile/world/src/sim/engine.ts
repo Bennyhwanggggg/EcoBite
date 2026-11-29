@@ -63,9 +63,10 @@ import {
   isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
-  PATCH_HALF_SIZE,
   stepTerrainGrid,
   worldToGrid,
+  wrapSimCoord,
+  wrapSimDelta,
 } from './terrain';
 import type {
   AnimalAnimState,
@@ -476,8 +477,8 @@ export function spawnSpeciesCohortOnTerrain(
     const tile = candidates[Math.floor(nextRng(rng) * candidates.length)]!;
     const jitterX = (nextRng(rng) - 0.5) * terrain.tileSize * 0.7;
     const jitterZ = (nextRng(rng) - 0.5) * terrain.tileSize * 0.7;
-    const x = clamp(tile.x + jitterX, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
-    const z = clamp(tile.z + jitterZ, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
+    const x = wrapSimCoord(tile.x + jitterX, terrain.patchSize);
+    const z = wrapSimCoord(tile.z + jitterZ, terrain.patchSize);
     const age =
       i < 2
         ? def.maturityAge * (1.1 + nextRng(rng) * 0.6)
@@ -911,7 +912,10 @@ function findBestForageTile(
       if (!tile) continue;
       const tileStands = floraTileIndex?.get(tile.gy * terrain.width + tile.gx);
       if (!canGrazeTile(entity.speciesId, tile, tileStands, terrain)) continue;
-      const dist = Math.hypot(tile.x - entity.position.x, tile.z - entity.position.z);
+      const dist = Math.hypot(
+        wrapSimDelta(tile.x - entity.position.x, terrain.patchSize),
+        wrapSimDelta(tile.z - entity.position.z, terrain.patchSize),
+      );
       if (dist > entity.sensoryRadius) continue;
       const forageEval = evaluateTileForageValue(entity.speciesId, tileStands, tile);
       const score = forageEval.edibleScore / (1 + dist * 0.28);
@@ -940,7 +944,10 @@ function findNearestShoreTile(
       if (isCoastalShoreTile(terrain, tile) && !isFreshwaterShoreTile(terrain, tile)) {
         continue;
       }
-      const dist = Math.hypot(tile.x - entity.position.x, tile.z - entity.position.z);
+      const dist = Math.hypot(
+        wrapSimDelta(tile.x - entity.position.x, terrain.patchSize),
+        wrapSimDelta(tile.z - entity.position.z, terrain.patchSize),
+      );
       if (dist < bestDist) {
         bestDist = dist;
         best = tile;
@@ -967,7 +974,10 @@ function findNearestSafeTileForSpecies(
         if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
         const tile = getTileByGrid(terrain, gx + dx, gy + dy);
         if (!tile || !isSafeForSpecies(speciesId, domain, tile, terrain)) continue;
-        const d = Math.hypot(tile.x - x, tile.z - z);
+        const d = Math.hypot(
+          wrapSimDelta(tile.x - x, terrain.patchSize),
+          wrapSimDelta(tile.z - z, terrain.patchSize),
+        );
         if (d < bestDist) {
           bestDist = d;
           best = tile;
@@ -994,8 +1004,8 @@ function computeHazardAvoidance(
       const tile = getTileByGrid(terrain, gx + dx, gy + dy);
       if (!tile) continue;
 
-      const ox = entity.position.x - tile.x;
-      const oz = entity.position.z - tile.z;
+      const ox = wrapSimDelta(entity.position.x - tile.x, terrain.patchSize);
+      const oz = wrapSimDelta(entity.position.z - tile.z, terrain.patchSize);
       const dist = Math.max(0.35, Math.hypot(ox, oz));
       const ux = ox / dist;
       const uz = oz / dist;
@@ -1024,17 +1034,13 @@ function computeHazardAvoidance(
     }
   }
 
-  // Keep coastal seagulls over coastal/marine zones rather than deep inland mountains.
-  if (entity.speciesId === 'seagull' && entity.position.x < 4.5) {
-    ax += (4.5 - entity.position.x) * 0.35;
+  // Keep coastal seagulls steered toward the periodic ocean basin rather than deep inland peaks.
+  if (entity.speciesId === 'seagull') {
+    const seaDx = wrapSimDelta(19.2 - entity.position.x, terrain.patchSize);
+    if (Math.abs(seaDx) > 10.5) {
+      ax += Math.sign(seaDx) * (Math.abs(seaDx) - 10.5) * 0.35;
+    }
   }
-
-  // Soft patch-border inward steer so agents stay inside the spherical patch.
-  const margin = PATCH_HALF_SIZE - 1.8;
-  if (entity.position.x > margin) ax -= (entity.position.x - margin) * 2.4;
-  if (entity.position.x < -margin) ax += (-margin - entity.position.x) * 2.4;
-  if (entity.position.z > margin) az -= (entity.position.z - margin) * 2.4;
-  if (entity.position.z < -margin) az += (-margin - entity.position.z) * 2.4;
 
   return { ax, az, nearLava };
 }
@@ -1201,8 +1207,8 @@ export function step(session: GameSession): GameSession {
         terrain,
       );
       if (escapeTile) {
-        goalX = escapeTile.x - prev.position.x;
-        goalZ = escapeTile.z - prev.position.z;
+        goalX = wrapSimDelta(escapeTile.x - prev.position.x, terrain.patchSize);
+        goalZ = wrapSimDelta(escapeTile.z - prev.position.z, terrain.patchSize);
       }
       state = health <= 0.4 ? 'dying' : 'flee';
       desiredSpeedScale = 1.25;
@@ -1229,8 +1235,8 @@ export function step(session: GameSession): GameSession {
 
       if (nearestThreat) {
         state = 'flee';
-        goalX = prev.position.x - nearestThreat.position.x;
-        goalZ = prev.position.z - nearestThreat.position.z;
+        goalX = wrapSimDelta(prev.position.x - nearestThreat.position.x, terrain.patchSize);
+        goalZ = wrapSimDelta(prev.position.z - nearestThreat.position.z, terrain.patchSize);
         desiredSpeedScale = energy > 0.15 ? 1.28 : 0.95;
         energy = Math.max(0, energy - 0.08 * dt);
       } else if (def.domain === 'terrestrial' && thirst > 0.65 && thirst > hunger) {
@@ -1238,15 +1244,17 @@ export function step(session: GameSession): GameSession {
         seekingShore = true;
         const shoreTile = findNearestShoreTile(prev, terrain);
         if (shoreTile) {
-          const d = Math.hypot(shoreTile.x - prev.position.x, shoreTile.z - prev.position.z);
+          const sx = wrapSimDelta(shoreTile.x - prev.position.x, terrain.patchSize);
+          const sz = wrapSimDelta(shoreTile.z - prev.position.z, terrain.patchSize);
+          const d = Math.hypot(sx, sz);
           if (d <= terrain.tileSize * 0.9) {
             state = 'eat';
             thirst = Math.max(0, thirst - 0.45 * dt);
             desiredSpeedScale = 0.05;
           } else {
             state = 'forage';
-            goalX = shoreTile.x - prev.position.x;
-            goalZ = shoreTile.z - prev.position.z;
+            goalX = sx;
+            goalZ = sz;
             desiredSpeedScale = 0.95;
           }
         }
@@ -1268,15 +1276,15 @@ export function step(session: GameSession): GameSession {
           if (prey) {
             actedOnFood = true;
             targetEntityId = prey.id;
-            const dx = prey.position.x - prev.position.x;
-            const dz = prey.position.z - prev.position.z;
+            const dx = wrapSimDelta(prey.position.x - prev.position.x, terrain.patchSize);
+            const dz = wrapSimDelta(prey.position.z - prev.position.z, terrain.patchSize);
             const dist = Math.hypot(dx, dz);
             const catchDist =
               prev.speciesId === 'bear' && prey.speciesId === 'fish'
                 ? 2.2
                 : prev.domain === 'aerial'
-                  ? 1.55
-                  : 1.35;
+                  ? 1.6
+                  : 1.62;
 
             if (dist <= catchDist) {
               eatenIds.add(prey.id);
@@ -1340,8 +1348,8 @@ export function step(session: GameSession): GameSession {
             if (forageTile) {
               actedOnFood = true;
               state = def.domain === 'aerial' ? 'fly' : 'forage';
-              goalX = forageTile.x - prev.position.x;
-              goalZ = forageTile.z - prev.position.z;
+              goalX = wrapSimDelta(forageTile.x - prev.position.x, terrain.patchSize);
+              goalZ = wrapSimDelta(forageTile.z - prev.position.z, terrain.patchSize);
               desiredSpeedScale = 0.95;
             }
           }
@@ -1382,8 +1390,8 @@ export function step(session: GameSession): GameSession {
 
           if (mate) {
             targetEntityId = mate.id;
-            const dx = mate.position.x - prev.position.x;
-            const dz = mate.position.z - prev.position.z;
+            const dx = wrapSimDelta(mate.position.x - prev.position.x, terrain.patchSize);
+            const dz = wrapSimDelta(mate.position.z - prev.position.z, terrain.patchSize);
             const dist = Math.hypot(dx, dz);
 
             if (dist <= 2.2) {
@@ -1393,15 +1401,13 @@ export function step(session: GameSession): GameSession {
               hunger = Math.min(0.85, hunger + 0.14);
 
               const spawnAngle = nextRng(rng) * Math.PI * 2;
-              const candX = clamp(
+              const candX = wrapSimCoord(
                 prev.position.x + Math.cos(spawnAngle) * 0.8,
-                -PATCH_HALF_SIZE + 0.8,
-                PATCH_HALF_SIZE - 0.8,
+                terrain.patchSize,
               );
-              const candZ = clamp(
+              const candZ = wrapSimCoord(
                 prev.position.z + Math.sin(spawnAngle) * 0.8,
-                -PATCH_HALF_SIZE + 0.8,
-                PATCH_HALF_SIZE - 0.8,
+                terrain.patchSize,
               );
               const candTile = getTileAt(terrain, candX, candZ);
               const spawnPos = isSafeForSpecies(prev.speciesId, def.domain, candTile, terrain)
@@ -1580,7 +1586,7 @@ export function step(session: GameSession): GameSession {
     const yawErr = Math.abs(wrapAngleSigned(desiredHeading - turnKinematics.heading));
     const turnAlignment =
       state === 'hunt' || state === 'flee'
-        ? Math.max(0.55, 0.55 + 0.45 * Math.cos(yawErr))
+        ? Math.max(0.65, 0.65 + 0.35 * Math.cos(yawErr))
         : Math.max(0.2, 0.55 + 0.45 * Math.cos(yawErr));
 
     const effectiveSpeed =
@@ -1590,8 +1596,8 @@ export function step(session: GameSession): GameSession {
 
     let vx = Math.sin(turnKinematics.heading) * effectiveSpeed;
     let vz = Math.cos(turnKinematics.heading) * effectiveSpeed;
-    let nextX = clamp(prev.position.x + vx * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
-    let nextZ = clamp(prev.position.z + vz * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
+    let nextX = wrapSimCoord(prev.position.x + vx * dt, terrain.patchSize);
+    let nextZ = wrapSimCoord(prev.position.z + vz * dt, terrain.patchSize);
 
     // Enforce strict domain, salinity & lava boundary when stepping from a safe tile.
     let destTile = getTileAt(terrain, nextX, nextZ);
@@ -1610,8 +1616,8 @@ export function step(session: GameSession): GameSession {
       } else {
         vx = -vx * 0.7;
         vz = -vz * 0.7;
-        nextX = clamp(prev.position.x + vx * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
-        nextZ = clamp(prev.position.z + vz * dt, -PATCH_HALF_SIZE + 0.4, PATCH_HALF_SIZE - 0.4);
+        nextX = wrapSimCoord(prev.position.x + vx * dt, terrain.patchSize);
+        nextZ = wrapSimCoord(prev.position.z + vz * dt, terrain.patchSize);
         destTile = getTileAt(terrain, nextX, nextZ);
         if (!isSafeForSpecies(prev.speciesId, def.domain, destTile, terrain)) {
           nextX = prev.position.x;

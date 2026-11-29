@@ -2,10 +2,19 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import { DEFAULT_POND_WATER_STATE } from '../sim/flora';
-import { DEFAULT_MARINE_WATER_STATE } from '../sim/marineWater';
+import { DEFAULT_MARINE_WATER_STATE, isMarineBiome } from '../sim/marineWater';
 import type { MarineWaterState, PondWaterState, TerrainGrid } from '../sim/types';
+import {
+  computeSculptedFacetColor,
+  createMountainFormations,
+} from './mountains';
 import { Palette, RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
 import type { LandCoverFractions } from './simAdapter';
+import {
+  buildClosedIcosphereTopology,
+  directionToSpherePoint,
+  orientOnSphere,
+} from './sphereMath';
 import { createTerrainField, type TerrainField } from './terrain';
 
 export type WaterVisualState = {
@@ -34,8 +43,11 @@ export type BiomeSystem = {
 };
 
 type PropPlacement = {
-  x: number;
-  z: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  rx: number;
+  rz: number;
   baseY: number;
   scale: number;
   rotY: number;
@@ -54,14 +66,7 @@ const DEFAULT_COVER: LandCoverFractions = {
   grass: 0.26,
 };
 
-/**
- * Rich spherical low-poly terrain & biome props driven directly by `session.state.terrain`:
- * - Faceted displaced mountain ranges (rocky granite cliffs + snow caps)
- * - Rolling forest hills (multi-tier pine + broadleaf + dead snag trees scaled by `tile.treeDensity`)
- * - Flower meadows + edible grass tufts that visibly thin/regrow per tile (`tile.grassBiomass`)
- * - Sandy shores + crystalline translucent animated water (`water_shallow` turquoise -> `water_deep` sapphire)
- * - Glowing cracked volcanic caldera & dynamic `lava` tiles + rising low-poly smoke/ember plumes
- */
+/** Closed, watertight 360° low-poly icosphere terrain, water shell, sculpted mountains & biome props. */
 export function createBiome(seed = 20261128, existingTerrain?: TerrainField): BiomeSystem {
   const terrain =
     existingTerrain ?? createTerrainField(seed, undefined, WORLD.sphereRadius, WORLD.worldRadius);
@@ -70,54 +75,34 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
   const rng = mulberry32(seed);
   const scratchPos = new THREE.Vector3();
-  const scratchNormal = new THREE.Vector3();
-  const upAxis = new THREE.Vector3(0, 1, 0);
   const dummy = new THREE.Object3D();
   const tmpQuat = new THREE.Quaternion();
-  const spinQuat = new THREE.Quaternion();
+  const tiltQuat = new THREE.Quaternion();
   const hideMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
-  // --- 1. Faceted Non-Indexed Spherical Terrain Mesh (1 draw call) ---
-  const gridSegs = 104;
-  const extent = terrain.worldRadius;
-  const basePlane = new THREE.PlaneGeometry(extent * 2, extent * 2, gridSegs, gridSegs);
-  basePlane.rotateX(-Math.PI / 2);
-  const terrainGeo = basePlane.toNonIndexed();
-  basePlane.dispose();
+  // --- 1. Closed Watertight Subdivided Icosphere Terrain Mesh (1 draw call, 0 seams/pinch) ---
+  const ico = buildClosedIcosphereTopology(54);
+  const { uniqueCount, faceCount, uniqueDirs, cornerToUnique, faceDirs } = ico;
+  const vertCount = faceCount * 3;
 
-  const posAttr = terrainGeo.getAttribute('position') as THREE.BufferAttribute;
-  const vertCount = posAttr.count;
-  const vertBaseXZ = new Float32Array(vertCount * 2);
+  const posArray = new Float32Array(vertCount * 3);
+  const normArray = new Float32Array(vertCount * 3);
   const colorArray = new Float32Array(vertCount * 3);
-
-  const faceCount = vertCount / 3;
-  const faceMeta = new Array<{
-    cx: number;
-    cz: number;
-    jitter: number;
-  }>(faceCount);
+  const uniquePos = new Float32Array(uniqueCount * 3);
+  const faceJitter = new Float32Array(faceCount);
+  const faceSteepness = new Float32Array(faceCount);
 
   for (let f = 0; f < faceCount; f += 1) {
-    const i0 = f * 3;
-    let cx = 0;
-    let cz = 0;
-    for (let k = 0; k < 3; k += 1) {
-      const vi = i0 + k;
-      const vx = posAttr.getX(vi);
-      const vz = posAttr.getZ(vi);
-      vertBaseXZ[vi * 2] = vx;
-      vertBaseXZ[vi * 2 + 1] = vz;
-      cx += vx / 3;
-      cz += vz / 3;
-    }
-    faceMeta[f] = {
-      cx,
-      cz,
-      jitter: (rng() - 0.5) * 0.08,
-    };
+    faceJitter[f] = (rng() - 0.5) * 0.075;
   }
 
-  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
+  const terrainGeo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(posArray, 3);
+  const normAttr = new THREE.BufferAttribute(normArray, 3);
+  const colorAttr = new THREE.BufferAttribute(colorArray, 3);
+  terrainGeo.setAttribute('position', posAttr);
+  terrainGeo.setAttribute('normal', normAttr);
+  terrainGeo.setAttribute('color', colorAttr);
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -127,17 +112,13 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   });
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.name = 'terrain';
+  terrainMesh.frustumCulled = false;
   group.add(terrainMesh);
 
-  // --- 2. Translucent Crystalline Faceted Water Surface (1 draw call) ---
-  const waterSegs = 72;
-  const waterPlane = new THREE.PlaneGeometry(extent * 1.85, extent * 1.85, waterSegs, waterSegs);
-  waterPlane.rotateX(-Math.PI / 2);
-
-  const wpPos = waterPlane.getAttribute('position') as THREE.BufferAttribute;
-  const wpIndex = waterPlane.getIndex()!;
+  // --- 2. Closed 360° Spherical Faceted Water Shell (Freshwater Ponds + Marine Oceans, 1 draw call) ---
+  const waterIco = buildClosedIcosphereTopology(40);
   const waterPositions: number[] = [];
-  const waterBaseXZ: number[] = [];
+  const waterCornerDirs: number[] = [];
   const waterColors: number[] = [];
   const waterDepths: number[] = [];
 
@@ -145,52 +126,52 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const cShallow = new THREE.Color(Palette.waterShallow);
   const cMid = new THREE.Color(Palette.water);
   const cDeep = new THREE.Color(Palette.deep);
+  const cReefSea = new THREE.Color(0x38a8ad);
+  const cAbyssSea = new THREE.Color(0x164158);
   const cTmp = new THREE.Color();
 
-  for (let t = 0; t < wpIndex.count; t += 3) {
-    const ia = wpIndex.getX(t);
-    const ib = wpIndex.getX(t + 1);
-    const ic = wpIndex.getX(t + 2);
+  for (let f = 0; f < waterIco.faceCount; f += 1) {
+    const i0 = waterIco.cornerToUnique[f * 3]!;
+    const i1 = waterIco.cornerToUnique[f * 3 + 1]!;
+    const i2 = waterIco.cornerToUnique[f * 3 + 2]!;
 
-    const ax = wpPos.getX(ia);
-    const az = wpPos.getZ(ia);
-    const bx = wpPos.getX(ib);
-    const bz = wpPos.getZ(ib);
-    const cx = wpPos.getX(ic);
-    const cz = wpPos.getZ(ic);
+    const aUx = waterIco.uniqueDirs[i0 * 3]!, aUy = waterIco.uniqueDirs[i0 * 3 + 1]!, aUz = waterIco.uniqueDirs[i0 * 3 + 2]!;
+    const bUx = waterIco.uniqueDirs[i1 * 3]!, bUy = waterIco.uniqueDirs[i1 * 3 + 1]!, bUz = waterIco.uniqueDirs[i1 * 3 + 2]!;
+    const cUx = waterIco.uniqueDirs[i2 * 3]!, cUy = waterIco.uniqueDirs[i2 * 3 + 1]!, cUz = waterIco.uniqueDirs[i2 * 3 + 2]!;
 
-    const ha = terrain.heightAt(ax, az);
-    const hb = terrain.heightAt(bx, bz);
-    const hc = terrain.heightAt(cx, cz);
-    // Include shallow margin so dynamic water-level shifts stay covered cleanly.
+    const ha = terrain.heightAtDirection(aUx, aUy, aUz);
+    const hb = terrain.heightAtDirection(bUx, bUy, bUz);
+    const hc = terrain.heightAtDirection(cUx, cUy, cUz);
     if (Math.min(ha, hb, hc) > WORLD.waterLevel + 0.95) continue;
 
+    const mUx = waterIco.faceDirs[f * 3]!, mUy = waterIco.faceDirs[f * 3 + 1]!, mUz = waterIco.faceDirs[f * 3 + 2]!;
+    const midSample = terrain.sampleAtDirection(mUx, mUy, mUz);
     const avgDepth = Math.max(0, WORLD.waterLevel - (ha + hb + hc) / 3);
-    const facetTint = (rng() - 0.5) * 0.06;
+    const facetTint = (rng() - 0.5) * 0.055;
+    const marine = isMarineBiome(midSample.biome);
 
     if (avgDepth < 0.35) {
-      cTmp.copy(cFoam).lerp(cShallow, avgDepth / 0.35);
-    } else if (avgDepth < 1.65) {
-      cTmp.copy(cShallow).lerp(cMid, (avgDepth - 0.35) / 1.3);
+      cTmp.copy(cFoam).lerp(marine ? cReefSea : cShallow, avgDepth / 0.35);
+    } else if (avgDepth < 1.8) {
+      cTmp.copy(marine ? cReefSea : cShallow).lerp(cMid, (avgDepth - 0.35) / 1.45);
     } else {
-      cTmp.copy(cMid).lerp(cDeep, Math.min(1, (avgDepth - 1.65) / 2.4));
+      cTmp.copy(cMid).lerp(marine ? cAbyssSea : cDeep, Math.min(1, (avgDepth - 1.8) / 3.0));
     }
     cTmp.offsetHSL(0, 0, facetTint);
 
-    const coords: [number, number][] = [
-      [ax, az],
-      [bx, bz],
-      [cx, cz],
+    const triDirs: [number, number, number][] = [
+      [aUx, aUy, aUz],
+      [bUx, bUy, bUz],
+      [cUx, cUy, cUz],
     ];
-    for (const [vx, vz] of coords) {
-      terrain.spherePoint(vx, vz, WORLD.waterLevel + 0.02, scratchPos);
+    for (const [ux, uy, uz] of triDirs) {
+      directionToSpherePoint(ux, uy, uz, terrain.sphereRadius, WORLD.waterLevel + 0.02, scratchPos);
       waterPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
-      waterBaseXZ.push(vx, vz);
+      waterCornerDirs.push(ux, uy, uz);
       waterColors.push(cTmp.r, cTmp.g, cTmp.b);
       waterDepths.push(avgDepth);
     }
   }
-  waterPlane.dispose();
 
   const waterGeo = new THREE.BufferGeometry();
   waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(waterPositions, 3));
@@ -209,9 +190,19 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.name = 'water';
   waterMesh.renderOrder = 2;
+  waterMesh.frustumCulled = false;
   group.add(waterMesh);
 
-  // --- 3. Glowing Volcanic Caldera & Dynamic Lava Fissure Mesh (1 draw call) ---
+  // --- 3. Sculpted Low-Poly Alpine Spires & Talus Clusters (2 draw calls) ---
+  const mountainFormations = createMountainFormations(
+    seed,
+    terrain.sphereRadius,
+    (ux, uy, uz) => terrain.sampleAtDirection(ux, uy, uz),
+  );
+  group.add(mountainFormations.spires);
+  group.add(mountainFormations.talus);
+
+  // --- 4. Glowing Volcanic Caldera & Dynamic Lava Fissure Mesh (1 draw call) ---
   const lavaGeo = new THREE.BufferGeometry();
   const lavaMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -222,6 +213,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   });
   const lavaMesh = new THREE.Mesh(lavaGeo, lavaMat);
   lavaMesh.name = 'lava';
+  lavaMesh.frustumCulled = false;
   group.add(lavaMesh);
 
   const cLavaEdge = new THREE.Color(Palette.lava);
@@ -240,31 +232,19 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         const z0 = -half + gz * step;
         const x1 = x0 + step;
         const z1 = z0 + step;
-
-        const mx = (x0 + x1) * 0.5;
-        const mz = (z0 + z1) * 0.5;
-        const s = terrain.sample(mx, mz);
+        const s = terrain.sample((x0 + x1) * 0.5, (z0 + z1) * 0.5);
         if (s.lavaIntensity < 0.44) continue;
 
         const glow = THREE.MathUtils.clamp((s.lavaIntensity - 0.42) * 1.9, 0.15, 1);
         cTmp.copy(cLavaEdge).lerp(cLavaHot, glow);
 
         const tris: [number, number][][] = [
-          [
-            [x0, z0],
-            [x0, z1],
-            [x1, z1],
-          ],
-          [
-            [x0, z0],
-            [x1, z1],
-            [x1, z0],
-          ],
+          [[x0, z0], [x0, z1], [x1, z1]],
+          [[x0, z0], [x1, z1], [x1, z0]],
         ];
         for (const tri of tris) {
           for (const [vx, vz] of tri) {
-            const vh = terrain.heightAt(vx, vz) + 0.045;
-            terrain.spherePoint(vx, vz, vh, scratchPos);
+            terrain.spherePoint(vx, vz, terrain.heightAt(vx, vz) + 0.045, scratchPos);
             lavaPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
             lavaColors.push(cTmp.r, cTmp.g, cTmp.b);
           }
@@ -277,9 +257,9 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     lavaGeo.computeVertexNormals();
   }
 
-  // Volcanic smoke & ember puffs rising from the SW caldera vent (-13.5, +12.5 in sim -> -32.4, +30.0).
-  const calderaRX = -13.5 * RENDER_HORIZONTAL_SCALE;
-  const calderaRZ = 12.5 * RENDER_HORIZONTAL_SCALE;
+  // Volcanic smoke & ember puffs rising from the SW caldera vent.
+  const calderaRX = -13.2 * RENDER_HORIZONTAL_SCALE;
+  const calderaRZ = 12.2 * RENDER_HORIZONTAL_SCALE;
   const smokeCount = 16;
   const smokeGeo = new THREE.DodecahedronGeometry(0.55, 0);
   const smokeMat = new THREE.MeshStandardMaterial({
@@ -291,10 +271,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   });
   const smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, smokeCount);
   smokeMesh.name = 'volcano-smoke';
+  smokeMesh.frustumCulled = false;
   group.add(smokeMesh);
 
-  // --- 4. Burned-Scar Dead Snags, Subtle Turf Blades & Boulders ---
-  // (All live trees, shrubs, flowers, bamboo, reeds & aquatics render via `floraSystem.ts`.)
+  // --- 5. Global Spherical Dead Snags, Edible Turf Blades & Boulders ---
   const snagMain = new THREE.CylinderGeometry(0.06, 0.17, 1.7, 5);
   snagMain.translate(0, 0.85, 0);
   const snagBranchL = new THREE.CylinderGeometry(0.03, 0.07, 0.72, 4);
@@ -319,20 +299,33 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const grassPlacements: PropPlacement[] = [];
   const rockPlacements: PropPlacement[] = [];
 
-  for (let i = 0; i < 650 && deadPlacements.length < 28; i += 1) {
-    const rad = Math.sqrt(rng()) * (extent - 8);
-    const ang = rng() * Math.PI * 2;
-    const x = Math.cos(ang) * rad;
-    const z = Math.sin(ang) * rad;
-    if (Math.hypot(x - 1.5, z - 5) < 5.5) continue;
+  const sampleCandidateDir = (idx: number, total: number, homeBiased: boolean): {
+    ux: number; uy: number; uz: number; rx: number; rz: number;
+  } => {
+    if (homeBiased) {
+      const rad = Math.sqrt(rng()) * 68;
+      const ang = rng() * Math.PI * 2;
+      const rx = Math.cos(ang) * rad;
+      const rz = Math.sin(ang) * rad;
+      const dir = terrain.directionFromCoords(rx, rz);
+      return { ux: dir.x, uy: dir.y, uz: dir.z, rx, rz };
+    }
+    const uy = 1 - (2 * (idx + 0.5)) / total;
+    const rr = Math.sqrt(Math.max(0, 1 - uy * uy));
+    const phi = idx * 2.39996323 + rng() * 0.18;
+    const ux = Math.cos(phi) * rr;
+    const uz = Math.sin(phi) * rr;
+    const { x: rx, z: rz } = terrain.coordsFromDirection(ux, uy, uz);
+    return { ux, uy, uz, rx, rz };
+  };
 
-    const s = terrain.sample(x, z);
+  for (let i = 0; i < 900 && deadPlacements.length < 36; i += 1) {
+    const c = sampleCandidateDir(i, 900, i < 550);
+    const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
     if (s.height < 0.35 || s.slope > 0.62 || s.biome === 'snow_peak') continue;
-
     if (s.biome === 'dirt' || (s.biome === 'lava' && s.lavaIntensity < 0.18)) {
       deadPlacements.push({
-        x,
-        z,
+        ...c,
         baseY: s.height - 0.05,
         scale: 0.75 + rng() * 0.55,
         rotY: rng() * Math.PI * 2,
@@ -343,24 +336,14 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     }
   }
 
-  for (let i = 0; i < 900 && grassPlacements.length < 320; i += 1) {
-    const rad = Math.sqrt(rng()) * (extent - 10);
-    const ang = rng() * Math.PI * 2;
-    const x = Math.cos(ang) * rad;
-    const z = Math.sin(ang) * rad;
-    const s = terrain.sample(x, z);
-    if (
-      s.height < 0.18 ||
-      s.height > 5.8 ||
-      s.biome === 'lava' ||
-      s.biome === 'snow_peak' ||
-      s.slope > 0.55
-    ) {
+  for (let i = 0; i < 1800 && grassPlacements.length < 520; i += 1) {
+    const c = sampleCandidateDir(i, 1800, i < 950);
+    const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
+    if (s.height < 0.18 || s.height > 5.8 || s.biome === 'lava' || s.biome === 'snow_peak' || s.slope > 0.55) {
       continue;
     }
     grassPlacements.push({
-      x,
-      z,
+      ...c,
       baseY: s.height - 0.02,
       scale: 0.58 + rng() * 0.45,
       rotY: rng() * Math.PI * 2,
@@ -370,28 +353,20 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     });
   }
 
-  for (let i = 0; i < 500 && rockPlacements.length < 105; i += 1) {
-    const rad = Math.sqrt(rng()) * (extent - 8);
-    const ang = rng() * Math.PI * 2;
-    const x = Math.cos(ang) * rad;
-    const z = Math.sin(ang) * rad;
-    const s = terrain.sample(x, z);
+  for (let i = 0; i < 1100 && rockPlacements.length < 180; i += 1) {
+    const c = sampleCandidateDir(i, 1100, i < 550);
+    const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
     if (s.height < -0.2) continue;
     const wantRock =
-      s.biome === 'mountain' ||
-      s.biome === 'lava' ||
-      s.biome === 'dirt' ||
-      s.biome === 'shore' ||
-      rng() < 0.2;
+      s.biome === 'mountain' || s.biome === 'lava' || s.biome === 'dirt' || s.biome === 'shore' || rng() < 0.2;
     if (!wantRock) continue;
     rockPlacements.push({
-      x,
-      z,
+      ...c,
       baseY: s.height - 0.08,
       scale: 0.45 + rng() * 0.95,
       rotY: rng() * Math.PI * 2,
-      tiltX: rng() * 0.6,
-      tiltZ: rng() * 0.6,
+      tiltX: rng() * 0.55,
+      tiltZ: rng() * 0.55,
       priority: rng(),
     });
   }
@@ -402,12 +377,12 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     scaleMul = 1,
     yScaleMul = 1,
   ): THREE.Matrix4 {
-    terrain.spherePoint(p.x, p.z, liveBaseY, scratchPos);
-    terrain.sphereNormal(p.x, p.z, scratchNormal);
-    tmpQuat.setFromUnitVectors(upAxis, scratchNormal);
-    spinQuat.setFromEuler(new THREE.Euler(p.tiltX, p.rotY, p.tiltZ));
-    tmpQuat.multiply(spinQuat);
-
+    directionToSpherePoint(p.ux, p.uy, p.uz, terrain.sphereRadius, liveBaseY, scratchPos);
+    orientOnSphere(p.rx, p.rz, terrain.sphereRadius, p.rotY, tmpQuat);
+    if (p.tiltX !== 0 || p.tiltZ !== 0) {
+      tiltQuat.setFromEuler(new THREE.Euler(p.tiltX, 0, p.tiltZ));
+      tmpQuat.multiply(tiltQuat);
+    }
     dummy.position.copy(scratchPos);
     dummy.quaternion.copy(tmpQuat);
     const s = p.scale * scaleMul;
@@ -418,28 +393,21 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
   const deadTrees = new THREE.InstancedMesh(deadTreeGeo, deadTreeMat, Math.max(1, deadPlacements.length));
   deadTrees.name = 'dead-trees';
+  deadTrees.frustumCulled = false;
   deadPlacements.forEach((p, idx) => {
     deadTrees.setMatrixAt(idx, applySphericalMatrix(p, p.baseY));
   });
   deadTrees.instanceMatrix.needsUpdate = true;
   group.add(deadTrees);
 
-  // Subtle ground turf blades responding to `tile.grassBiomass`.
   const blade1 = new THREE.ConeGeometry(0.07, 0.36, 3);
-  blade1.translate(0, 0.17, 0);
-  blade1.rotateZ(0.18);
+  blade1.translate(0, 0.17, 0); blade1.rotateZ(0.18);
   const blade2 = new THREE.ConeGeometry(0.065, 0.4, 3);
-  blade2.translate(0, 0.19, 0);
-  blade2.rotateZ(-0.16);
-  blade2.rotateY(2.1);
+  blade2.translate(0, 0.19, 0); blade2.rotateZ(-0.16); blade2.rotateY(2.1);
   const blade3 = new THREE.ConeGeometry(0.06, 0.32, 3);
-  blade3.translate(0, 0.15, 0);
-  blade3.rotateX(0.2);
-  blade3.rotateY(-2.0);
+  blade3.translate(0, 0.15, 0); blade3.rotateX(0.2); blade3.rotateY(-2.0);
   const grassTuftGeo = mergeGeometries([blade1, blade2, blade3])!;
-  blade1.dispose();
-  blade2.dispose();
-  blade3.dispose();
+  blade1.dispose(); blade2.dispose(); blade3.dispose();
 
   const grassMat = new THREE.MeshStandardMaterial({
     color: Palette.meadowLush,
@@ -448,6 +416,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   });
   const grassMesh = new THREE.InstancedMesh(grassTuftGeo, grassMat, Math.max(1, grassPlacements.length));
   grassMesh.name = 'edible-grass';
+  grassMesh.frustumCulled = false;
   grassPlacements.forEach((p, idx) => {
     grassMesh.setMatrixAt(idx, applySphericalMatrix(p, p.baseY));
   });
@@ -462,33 +431,26 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   });
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, rockPlacements.length));
   rocks.name = 'boulders';
+  rocks.frustumCulled = false;
   rockPlacements.forEach((p, idx) => {
     rocks.setMatrixAt(idx, applySphericalMatrix(p, p.baseY, 1, 0.72));
-    const s = terrain.sample(p.x, p.z);
-    const hex =
-      s.biome === 'lava'
-        ? Palette.basalt
-        : s.biome === 'mountain'
-          ? Palette.mountainSlate
-          : Palette.rock;
-    cTmp.setHex(hex);
-    cTmp.offsetHSL(0, 0, ((idx * 7) % 5 - 2) * 0.018);
+    const s = terrain.sampleAtDirection(p.ux, p.uy, p.uz);
+    const hex = s.biome === 'lava' ? Palette.basalt : s.biome === 'mountain' ? Palette.mountainSlate : Palette.rock;
+    cTmp.setHex(hex).offsetHSL(0, 0, ((idx * 7) % 5 - 2) * 0.018);
     rocks.setColorAt(idx, cTmp);
   });
   rocks.instanceMatrix.needsUpdate = true;
   if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
   group.add(rocks);
 
-  // Drifting Low-Poly Sky Clouds.
+  // Drifting Low-Poly Sky Clouds distributed around the entire 360° atmosphere.
   const cloudLobeA = new THREE.IcosahedronGeometry(2.6, 0);
   const cloudLobeB = new THREE.IcosahedronGeometry(1.9, 0);
   cloudLobeB.translate(2.3, -0.25, 0.4);
   const cloudLobeC = new THREE.IcosahedronGeometry(1.7, 0);
   cloudLobeC.translate(-2.1, -0.35, -0.3);
   const cloudGeo = mergeGeometries([cloudLobeA, cloudLobeB, cloudLobeC])!;
-  cloudLobeA.dispose();
-  cloudLobeB.dispose();
-  cloudLobeC.dispose();
+  cloudLobeA.dispose(); cloudLobeB.dispose(); cloudLobeC.dispose();
 
   const cloudMat = new THREE.MeshStandardMaterial({
     color: Palette.cloud,
@@ -499,15 +461,16 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     transparent: true,
     opacity: 0.88,
   });
-  const cloudCount = 14;
+  const cloudCount = 32;
   const clouds = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudCount);
   clouds.name = 'clouds';
+  clouds.frustumCulled = false;
   const cloudSeeds = Array.from({ length: cloudCount }, (_, idx) => ({
     angle: (idx / cloudCount) * Math.PI * 2 + rng() * 0.4,
-    radius: 34 + rng() * 48,
-    altitude: 24 + rng() * 11,
+    arcRadius: idx < 12 ? 32 + rng() * 48 : 85 + rng() * (Math.PI * terrain.sphereRadius - 105),
+    altitude: 23 + rng() * 11,
     scale: 0.8 + rng() * 0.75,
-    speed: 0.012 + rng() * 0.01,
+    speed: 0.01 + rng() * 0.01,
   }));
   group.add(clouds);
 
@@ -517,62 +480,86 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   let terrainDirty = true;
   let surfaceMorphing = false;
 
-  const currentVertHeights = new Float32Array(vertCount);
-  const targetVertHeights = new Float32Array(vertCount);
+  const currentUniqueHeights = new Float32Array(uniqueCount);
+  const targetUniqueHeights = new Float32Array(uniqueCount);
   const currentFaceColors = new Float32Array(faceCount * 3);
   const targetFaceColors = new Float32Array(faceCount * 3);
   const currentDeadScale = new Float32Array(deadPlacements.length);
   const targetDeadScale = new Float32Array(deadPlacements.length);
   const currentGrassBio = new Float32Array(grassPlacements.length);
   const targetGrassBio = new Float32Array(grassPlacements.length);
-
-  const colSnow = new THREE.Color(Palette.snow);
-  const colSnowShade = new THREE.Color(Palette.snowShadow);
-  const colSlate = new THREE.Color(Palette.mountainSlate);
-  const colCliff = new THREE.Color(Palette.cliffRock);
-  const colForest = new THREE.Color(Palette.moss);
-  const colMeadow = new THREE.Color(Palette.meadow);
   const colMeadowLush = new THREE.Color(Palette.meadowLush);
-  const colDry = new THREE.Color(Palette.earth);
-  const colSand = new THREE.Color(Palette.sand);
-  const colSeabed = new THREE.Color(0x4c777e);
-  const colCoastalShelf = new THREE.Color(0x78bbb4);
-  const colCoralReef = new THREE.Color(0x9bc4b6);
-  const colKelpBed = new THREE.Color(0x36625c);
-  const colAbyss = new THREE.Color(0x1f495c);
-  const colBasalt = new THREE.Color(Palette.basalt);
-  const colAsh = new THREE.Color(Palette.ash);
-  const colLava = new THREE.Color(Palette.lavaCore);
 
-  function flushSurfaceBuffers(): void {
-    for (let v = 0; v < vertCount; v += 1) {
-      const vx = vertBaseXZ[v * 2]!;
-      const vz = vertBaseXZ[v * 2 + 1]!;
-      terrain.spherePoint(vx, vz, currentVertHeights[v]!, scratchPos);
-      posAttr.setXYZ(v, scratchPos.x, scratchPos.y, scratchPos.z);
+  function writePositionsAndNormals(heights: Float32Array, updateSteepness: boolean): void {
+    const rad = terrain.sphereRadius;
+    for (let u = 0; u < uniqueCount; u += 1) {
+      const r = rad + heights[u]!;
+      const u3 = u * 3;
+      uniquePos[u3] = uniqueDirs[u3]! * r;
+      uniquePos[u3 + 1] = uniqueDirs[u3 + 1]! * r - rad;
+      uniquePos[u3 + 2] = uniqueDirs[u3 + 2]! * r;
+    }
+
+    for (let f = 0; f < faceCount; f += 1) {
+      const f3 = f * 3;
+      const u0 = cornerToUnique[f3]! * 3;
+      const u1 = cornerToUnique[f3 + 1]! * 3;
+      const u2 = cornerToUnique[f3 + 2]! * 3;
+
+      const ax = uniquePos[u0]!, ay = uniquePos[u0 + 1]!, az = uniquePos[u0 + 2]!;
+      const bx = uniquePos[u1]!, by = uniquePos[u1 + 1]!, bz = uniquePos[u1 + 2]!;
+      const cx = uniquePos[u2]!, cy = uniquePos[u2 + 1]!, cz = uniquePos[u2 + 2]!;
+
+      const vBase = f3 * 3;
+      posArray[vBase] = ax; posArray[vBase + 1] = ay; posArray[vBase + 2] = az;
+      posArray[vBase + 3] = bx; posArray[vBase + 4] = by; posArray[vBase + 5] = bz;
+      posArray[vBase + 6] = cx; posArray[vBase + 7] = cy; posArray[vBase + 8] = cz;
+
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const invN = 1 / (Math.hypot(nx, ny, nz) || 1);
+      nx *= invN; ny *= invN; nz *= invN;
+
+      normArray[vBase] = nx; normArray[vBase + 1] = ny; normArray[vBase + 2] = nz;
+      normArray[vBase + 3] = nx; normArray[vBase + 4] = ny; normArray[vBase + 5] = nz;
+      normArray[vBase + 6] = nx; normArray[vBase + 7] = ny; normArray[vBase + 8] = nz;
+
+      if (updateSteepness) {
+        const dotUp = Math.abs(nx * faceDirs[f3]! + ny * faceDirs[f3 + 1]! + nz * faceDirs[f3 + 2]!);
+        faceSteepness[f] = 1 - Math.min(1, dotUp);
+      }
     }
     posAttr.needsUpdate = true;
-    terrainGeo.computeVertexNormals();
+    normAttr.needsUpdate = true;
+  }
 
-    const colorAttr = terrainGeo.getAttribute('color') as THREE.BufferAttribute;
+  function flushSurfaceBuffers(): void {
+    writePositionsAndNormals(currentUniqueHeights, false);
+
     for (let f = 0; f < faceCount; f += 1) {
-      const cr = currentFaceColors[f * 3]!;
-      const cg = currentFaceColors[f * 3 + 1]!;
-      const cb = currentFaceColors[f * 3 + 2]!;
-      const base = f * 3;
-      colorAttr.setXYZ(base, cr, cg, cb);
-      colorAttr.setXYZ(base + 1, cr, cg, cb);
-      colorAttr.setXYZ(base + 2, cr, cg, cb);
+      const f3 = f * 3;
+      const cr = currentFaceColors[f3]!;
+      const cg = currentFaceColors[f3 + 1]!;
+      const cb = currentFaceColors[f3 + 2]!;
+      const vBase = f3 * 3;
+      colorArray[vBase] = cr; colorArray[vBase + 1] = cg; colorArray[vBase + 2] = cb;
+      colorArray[vBase + 3] = cr; colorArray[vBase + 4] = cg; colorArray[vBase + 5] = cb;
+      colorArray[vBase + 6] = cr; colorArray[vBase + 7] = cg; colorArray[vBase + 8] = cb;
     }
     colorAttr.needsUpdate = true;
 
+    mountainFormations.syncHeights(
+      (ux, uy, uz) => terrain.heightAtDirection(ux, uy, uz),
+      terrain.sphereRadius,
+    );
+
     deadPlacements.forEach((p, idx) => {
       const ds = currentDeadScale[idx]!;
-      const liveH = terrain.heightAt(p.x, p.z) - 0.05;
-      deadTrees.setMatrixAt(
-        idx,
-        ds > 0.03 ? applySphericalMatrix(p, liveH, ds, ds) : hideMatrix,
-      );
+      const liveH = terrain.heightAtDirection(p.ux, p.uy, p.uz) - 0.05;
+      deadTrees.setMatrixAt(idx, ds > 0.03 ? applySphericalMatrix(p, liveH, ds, ds) : hideMatrix);
     });
     deadTrees.instanceMatrix.needsUpdate = true;
 
@@ -582,114 +569,77 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       meanGrass += bio;
       if (bio > 0.05 && p.priority <= bio * 1.1) {
         const bladeHeight = 0.3 + bio * 0.72;
-        const liveH = terrain.heightAt(p.x, p.z) - 0.02;
-        grassMesh.setMatrixAt(
-          idx,
-          applySphericalMatrix(p, liveH, 0.72 + bio * 0.28, bladeHeight),
-        );
+        const liveH = terrain.heightAtDirection(p.ux, p.uy, p.uz) - 0.02;
+        grassMesh.setMatrixAt(idx, applySphericalMatrix(p, liveH, 0.72 + bio * 0.28, bladeHeight));
       } else {
         grassMesh.setMatrixAt(idx, hideMatrix);
       }
     });
     meanGrass /= Math.max(1, grassPlacements.length);
-    grassMat.color
-      .setHex(Palette.grassDry)
-      .lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
+    grassMat.color.setHex(Palette.grassDry).lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
     grassMesh.instanceMatrix.needsUpdate = true;
   }
 
   function computeTerrainTargets(snapImmediately: boolean): void {
-    for (let v = 0; v < vertCount; v += 1) {
-      const vx = vertBaseXZ[v * 2]!;
-      const vz = vertBaseXZ[v * 2 + 1]!;
-      const h = terrain.heightAt(vx, vz);
-      targetVertHeights[v] = h;
-      if (snapImmediately) {
-        currentVertHeights[v] = h;
-      }
+    for (let u = 0; u < uniqueCount; u += 1) {
+      const u3 = u * 3;
+      const h = terrain.heightAtDirection(uniqueDirs[u3]!, uniqueDirs[u3 + 1]!, uniqueDirs[u3 + 2]!);
+      targetUniqueHeights[u] = h;
+      if (snapImmediately) currentUniqueHeights[u] = h;
     }
 
+    // Compute target facet steepness from targetUniqueHeights without mutating live posAttr when !snapImmediately!
+    const rad = terrain.sphereRadius;
     for (let f = 0; f < faceCount; f += 1) {
-      const m = faceMeta[f]!;
-      const s = terrain.sample(m.cx, m.cz);
-      switch (s.biome) {
-        case 'snow_peak':
-          cTmp.copy(colSnowShade).lerp(colSnow, smoothstep(8.4, 11.5, s.height));
-          break;
-        case 'mountain':
-          cTmp.copy(colCliff).lerp(colSlate, smoothstep(4.8, 8.6, s.height));
-          break;
-        case 'forest':
-          cTmp.copy(colForest).lerp(colDry, Math.max(0, 0.5 - s.treeDensity) * 0.7);
-          break;
-        case 'flower_meadow':
-          cTmp.copy(colMeadowLush).lerp(colDry, (1 - s.grassBiomass) * 0.55);
-          break;
-        case 'grass':
-          cTmp.copy(colMeadow).lerp(colMeadowLush, s.grassBiomass * 0.55).lerp(colDry, (1 - s.grassBiomass) * 0.6);
-          break;
-        case 'shore':
-          cTmp.copy(colSand);
-          break;
-        case 'coastal_shelf':
-          cTmp.copy(colSand).lerp(colCoastalShelf, smoothstep(0, -1.8, s.height));
-          break;
-        case 'coral_reef':
-          cTmp.copy(colCoralReef).lerp(colCoastalShelf, (1 - s.grassBiomass) * 0.45);
-          break;
-        case 'kelp_forest':
-          cTmp.copy(colKelpBed).lerp(colSeabed, (1 - s.grassBiomass) * 0.4);
-          break;
-        case 'open_ocean':
-          cTmp.copy(colSeabed).lerp(colAbyss, smoothstep(-1.5, -5.5, s.height));
-          break;
-        case 'water_shallow':
-        case 'water_deep':
-          cTmp.copy(colSand).lerp(colSeabed, smoothstep(0, -2.5, s.height));
-          break;
-        case 'dirt':
-          cTmp.copy(colDry).lerp(colAsh, 0.42);
-          break;
-        case 'lava': {
-          const crackGlow = smoothstep(0.48, 0.85, s.lavaIntensity);
-          cTmp.copy(colBasalt).lerp(colAsh, 0.22).lerp(colLava, crackGlow * 0.88);
-          break;
-        }
-      }
-      cTmp.offsetHSL(0, 0, m.jitter);
-      targetFaceColors[f * 3] = cTmp.r;
-      targetFaceColors[f * 3 + 1] = cTmp.g;
-      targetFaceColors[f * 3 + 2] = cTmp.b;
+      const f3 = f * 3;
+      const i0 = cornerToUnique[f3]!, i1 = cornerToUnique[f3 + 1]!, i2 = cornerToUnique[f3 + 2]!;
+      const r0 = rad + targetUniqueHeights[i0]!, r1 = rad + targetUniqueHeights[i1]!, r2 = rad + targetUniqueHeights[i2]!;
+      const ax = uniqueDirs[i0 * 3]! * r0, ay = uniqueDirs[i0 * 3 + 1]! * r0, az = uniqueDirs[i0 * 3 + 2]! * r0;
+      const bx = uniqueDirs[i1 * 3]! * r1, by = uniqueDirs[i1 * 3 + 1]! * r1, bz = uniqueDirs[i1 * 3 + 2]! * r1;
+      const cx = uniqueDirs[i2 * 3]! * r2, cy = uniqueDirs[i2 * 3 + 1]! * r2, cz = uniqueDirs[i2 * 3 + 2]! * r2;
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+      const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      const steep = 1 - Math.min(1, Math.abs((nx * faceDirs[f3]! + ny * faceDirs[f3 + 1]! + nz * faceDirs[f3 + 2]!) / len));
+      faceSteepness[f] = steep;
+
+      const s = terrain.sampleAtDirection(faceDirs[f3]!, faceDirs[f3 + 1]!, faceDirs[f3 + 2]!);
+      computeSculptedFacetColor(
+        s.biome,
+        s.height,
+        s.grassBiomass,
+        s.treeDensity,
+        s.lavaIntensity,
+        steep,
+        faceJitter[f]!,
+        cTmp,
+      );
+      targetFaceColors[f3] = cTmp.r;
+      targetFaceColors[f3 + 1] = cTmp.g;
+      targetFaceColors[f3 + 2] = cTmp.b;
       if (snapImmediately) {
-        currentFaceColors[f * 3] = cTmp.r;
-        currentFaceColors[f * 3 + 1] = cTmp.g;
-        currentFaceColors[f * 3 + 2] = cTmp.b;
+        currentFaceColors[f3] = cTmp.r;
+        currentFaceColors[f3 + 1] = cTmp.g;
+        currentFaceColors[f3 + 2] = cTmp.b;
       }
     }
 
     rebuildLavaFissures();
 
-    const stressRatio = THREE.MathUtils.clamp(
-      0.3 + (targetCover.dirt + targetCover.lava * 2.2) * 1.3,
-      0.18,
-      1,
-    );
+    const stressRatio = THREE.MathUtils.clamp(0.3 + (targetCover.dirt + targetCover.lava * 2.2) * 1.3, 0.18, 1);
     deadPlacements.forEach((p, idx) => {
-      const s = terrain.sample(p.x, p.z);
+      const s = terrain.sampleAtDirection(p.ux, p.uy, p.uz);
       const show = s.height > 0.15 && s.lavaIntensity < 0.4 && p.priority <= stressRatio;
       targetDeadScale[idx] = show ? 1 : 0;
-      if (snapImmediately) {
-        currentDeadScale[idx] = targetDeadScale[idx]!;
-      }
+      if (snapImmediately) currentDeadScale[idx] = targetDeadScale[idx]!;
     });
 
     grassPlacements.forEach((p, idx) => {
-      const s = terrain.sample(p.x, p.z);
+      const s = terrain.sampleAtDirection(p.ux, p.uy, p.uz);
       const localBio = s.biome === 'lava' || s.height < 0.12 ? 0 : s.grassBiomass;
       targetGrassBio[idx] = localBio;
-      if (snapImmediately) {
-        currentGrassBio[idx] = localBio;
-      }
+      if (snapImmediately) currentGrassBio[idx] = localBio;
     });
 
     terrainDirty = false;
@@ -724,31 +674,19 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     const cover = THREE.MathUtils.clamp(pond.floatingCover, 0, 1);
     const seaClarity = THREE.MathUtils.clamp(1 - marine.turbidity, 0, 1);
 
-    const pondClarity = THREE.MathUtils.clamp(
-      oxygen * 0.48 + light * 0.37 + (1 - cover) * 0.15,
-      0,
-      1,
-    );
+    const pondClarity = THREE.MathUtils.clamp(oxygen * 0.48 + light * 0.37 + (1 - cover) * 0.15, 0, 1);
     const clarity = THREE.MathUtils.clamp(pondClarity * 0.65 + seaClarity * 0.35, 0, 1);
     const baseOpacity = THREE.MathUtils.lerp(0.92, 0.78, clarity);
     const roughness = THREE.MathUtils.lerp(0.42, 0.21, clarity);
 
-    const eutrophicMix = THREE.MathUtils.clamp(
-      cover * 0.5 + (1 - light) * 0.22 + marine.nitrateLoad * 0.22,
-      0,
-      0.82,
-    );
+    const eutrophicMix = THREE.MathUtils.clamp(cover * 0.5 + (1 - light) * 0.22 + marine.nitrateLoad * 0.22, 0, 0.82);
     const hypoxicMix = THREE.MathUtils.clamp(
       (0.48 - oxygen) * 1.2 + Math.max(0, (4.2 - marine.dissolvedOxygenMgL) / 4.2) * 0.28,
       0,
       0.75,
     );
 
-    const tint = colClearTint
-      .clone()
-      .lerp(colEutrophicTint, eutrophicMix)
-      .lerp(colHypoxicTint, hypoxicMix);
-
+    const tint = colClearTint.clone().lerp(colEutrophicTint, eutrophicMix).lerp(colHypoxicTint, hypoxicMix);
     return { clarity, baseOpacity, roughness, tint };
   }
 
@@ -780,8 +718,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   };
 
   applyPondState(currentPond, { immediate: true });
-
-  // Initial build so first rendered frame has full terrain & props.
   computeTerrainTargets(true);
 
   const applyLandCover = (
@@ -811,7 +747,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
   let lastTime = 0;
   let refreshAccum = 0;
-  let normalAccum = 0;
 
   const update = (time: number, reduceMotion: boolean) => {
     const dt = Math.min(Math.max(0, time - lastTime), 0.1);
@@ -833,7 +768,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
     if (surfaceMorphing) {
       if (reduceMotion) {
-        currentVertHeights.set(targetVertHeights);
+        currentUniqueHeights.set(targetUniqueHeights);
         currentFaceColors.set(targetFaceColors);
         currentDeadScale.set(targetDeadScale);
         currentGrassBio.set(targetGrassBio);
@@ -844,24 +779,14 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         const cAlpha = 1 - Math.exp(-dt * 2.2);
         let maxDiff = 0;
 
-        for (let v = 0; v < vertCount; v += 1) {
-          const diff = targetVertHeights[v]! - currentVertHeights[v]!;
+        for (let u = 0; u < uniqueCount; u += 1) {
+          const diff = targetUniqueHeights[u]! - currentUniqueHeights[u]!;
           const absD = Math.abs(diff);
           if (absD > maxDiff) maxDiff = absD;
-          currentVertHeights[v] += diff * hAlpha;
-          const vx = vertBaseXZ[v * 2]!;
-          const vz = vertBaseXZ[v * 2 + 1]!;
-          terrain.spherePoint(vx, vz, currentVertHeights[v]!, scratchPos);
-          posAttr.setXYZ(v, scratchPos.x, scratchPos.y, scratchPos.z);
+          currentUniqueHeights[u] += diff * hAlpha;
         }
-        posAttr.needsUpdate = true;
-        normalAccum += dt;
-        if (normalAccum >= 0.08 || maxDiff <= 3e-4) {
-          normalAccum = 0;
-          terrainGeo.computeVertexNormals();
-        }
+        writePositionsAndNormals(currentUniqueHeights, false);
 
-        const colorAttr = terrainGeo.getAttribute('color') as THREE.BufferAttribute;
         for (let f = 0; f < faceCount; f += 1) {
           const idx3 = f * 3;
           const dr = targetFaceColors[idx3]! - currentFaceColors[idx3]!;
@@ -873,10 +798,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
           const nr = (currentFaceColors[idx3] += dr * cAlpha);
           const ng = (currentFaceColors[idx3 + 1] += dg * cAlpha);
           const nb = (currentFaceColors[idx3 + 2] += db * cAlpha);
-
-          colorAttr.setXYZ(idx3, nr, ng, nb);
-          colorAttr.setXYZ(idx3 + 1, nr, ng, nb);
-          colorAttr.setXYZ(idx3 + 2, nr, ng, nb);
+          const vBase = idx3 * 3;
+          colorArray[vBase] = nr; colorArray[vBase + 1] = ng; colorArray[vBase + 2] = nb;
+          colorArray[vBase + 3] = nr; colorArray[vBase + 4] = ng; colorArray[vBase + 5] = nb;
+          colorArray[vBase + 6] = nr; colorArray[vBase + 7] = ng; colorArray[vBase + 8] = nb;
         }
         colorAttr.needsUpdate = true;
 
@@ -886,11 +811,8 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
           currentDeadScale[i] += d * cAlpha;
           const p = deadPlacements[i]!;
           const ds = currentDeadScale[i]!;
-          const liveH = terrain.heightAt(p.x, p.z) - 0.05;
-          deadTrees.setMatrixAt(
-            i,
-            ds > 0.03 ? applySphericalMatrix(p, liveH, ds, ds) : hideMatrix,
-          );
+          const liveH = terrain.heightAtDirection(p.ux, p.uy, p.uz) - 0.05;
+          deadTrees.setMatrixAt(i, ds > 0.03 ? applySphericalMatrix(p, liveH, ds, ds) : hideMatrix);
         }
         deadTrees.instanceMatrix.needsUpdate = true;
 
@@ -904,23 +826,22 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
           const p = grassPlacements[i]!;
           if (bio > 0.05 && p.priority <= bio * 1.1) {
             const bladeHeight = 0.3 + bio * 0.72;
-            const liveH = terrain.heightAt(p.x, p.z) - 0.02;
-            grassMesh.setMatrixAt(
-              i,
-              applySphericalMatrix(p, liveH, 0.72 + bio * 0.28, bladeHeight),
-            );
+            const liveH = terrain.heightAtDirection(p.ux, p.uy, p.uz) - 0.02;
+            grassMesh.setMatrixAt(i, applySphericalMatrix(p, liveH, 0.72 + bio * 0.28, bladeHeight));
           } else {
             grassMesh.setMatrixAt(i, hideMatrix);
           }
         }
         meanGrass /= Math.max(1, grassPlacements.length);
-        grassMat.color
-          .setHex(Palette.grassDry)
-          .lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
+        grassMat.color.setHex(Palette.grassDry).lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
         grassMesh.instanceMatrix.needsUpdate = true;
 
         if (maxDiff <= 2.5e-4) {
           surfaceMorphing = false;
+          mountainFormations.syncHeights(
+            (ux, uy, uz) => terrain.heightAtDirection(ux, uy, uz),
+            terrain.sphereRadius,
+          );
         }
       }
     }
@@ -933,27 +854,14 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       } else {
         const pAlpha = 1 - Math.exp(-dt * 2.4);
         let maxPDiff = 0;
-        for (const k of [
-          'dissolvedOxygen',
-          'floatingCover',
-          'submergedBiomass',
-          'plantDetritus',
-          'underwaterLight',
-        ] as const) {
+        for (const k of ['dissolvedOxygen', 'floatingCover', 'submergedBiomass', 'plantDetritus', 'underwaterLight'] as const) {
           const d = targetPond[k] - currentPond[k];
           if (Math.abs(d) > maxPDiff) maxPDiff = Math.abs(d);
           currentPond[k] += d * pAlpha;
         }
         for (const mk of [
-          'temperatureC',
-          'pH',
-          'dissolvedOxygenMgL',
-          'salinityPsu',
-          'nitrateLoad',
-          'turbidity',
-          'plasticLoad',
-          'carbonateSaturation',
-          'acousticDisturbance',
+          'temperatureC', 'pH', 'dissolvedOxygenMgL', 'salinityPsu', 'nitrateLoad',
+          'turbidity', 'plasticLoad', 'carbonateSaturation', 'acousticDisturbance',
         ] as const) {
           const md = targetMarine[mk] - currentMarine[mk];
           if (Math.abs(md) > maxPDiff) maxPDiff = Math.abs(md);
@@ -968,17 +876,14 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       syncWaterMaterialFromCurrentPond();
     }
 
-    // Drifting sky clouds.
+    // Drifting sky clouds oriented along local sphere radial normal around the whole globe.
     for (let i = 0; i < cloudCount; i += 1) {
       const cs = cloudSeeds[i]!;
       const ang = cs.angle + (reduceMotion ? 0 : time * cs.speed);
-      const cx = Math.cos(ang) * cs.radius;
-      const cz = Math.sin(ang) * cs.radius;
+      const cx = Math.cos(ang) * cs.arcRadius;
+      const cz = Math.sin(ang) * cs.arcRadius;
       terrain.spherePoint(cx, cz, cs.altitude, scratchPos);
-      terrain.sphereNormal(cx, cz, scratchNormal);
-      tmpQuat.setFromUnitVectors(upAxis, scratchNormal);
-      spinQuat.setFromAxisAngle(upAxis, ang);
-      tmpQuat.multiply(spinQuat);
+      orientOnSphere(cx, cz, terrain.sphereRadius, ang, tmpQuat);
       dummy.position.copy(scratchPos);
       dummy.quaternion.copy(tmpQuat);
       dummy.scale.set(cs.scale * 1.35, cs.scale * 0.55, cs.scale);
@@ -1013,19 +918,19 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       return;
     }
 
-    // Crystalline water facet wave shimmer (damped slightly under dense floating duckweed/pads).
+    // Seamless 3D radial water-shell wave shimmer across all freshwater & marine basins.
     const waveCoverDamp = 1 - THREE.MathUtils.clamp(currentPond.floatingCover, 0, 1) * 0.55;
     const wPos = waterGeo.getAttribute('position') as THREE.BufferAttribute;
     const wVertCount = wPos.count;
+    const rad = terrain.sphereRadius;
+    const wLvl = terrain.waterLevel + 0.02;
     for (let v = 0; v < wVertCount; v += 1) {
-      const vx = waterBaseXZ[v * 2]!;
-      const vz = waterBaseXZ[v * 2 + 1]!;
-      const depth = waterDepths[v]!;
-      const amp = Math.min(0.065, 0.015 + depth * 0.02) * waveCoverDamp;
-      const wave =
-        Math.sin(vx * 0.42 + time * 1.85) * Math.cos(vz * 0.38 - time * 1.45) * amp;
-      terrain.spherePoint(vx, vz, terrain.waterLevel + 0.02 + wave, scratchPos);
-      wPos.setXYZ(v, scratchPos.x, scratchPos.y, scratchPos.z);
+      const v3 = v * 3;
+      const ux = waterCornerDirs[v3]!, uy = waterCornerDirs[v3 + 1]!, uz = waterCornerDirs[v3 + 2]!;
+      const amp = Math.min(0.065, 0.015 + waterDepths[v]! * 0.02) * waveCoverDamp;
+      const wave = Math.sin(ux * 92 + uy * 48 + time * 1.85) * Math.cos(uz * 88 - time * 1.45) * amp;
+      const r = rad + wLvl + wave;
+      wPos.setXYZ(v, ux * r, uy * r - rad, uz * r);
     }
     wPos.needsUpdate = true;
 
@@ -1067,11 +972,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     update,
     dispose,
   };
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
 }
 
 function mulberry32(seed: number): () => number {

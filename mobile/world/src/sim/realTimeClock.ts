@@ -48,8 +48,8 @@ import {
   isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
-  PATCH_HALF_SIZE,
   stepTerrainGrid,
+  wrapSimCoord,
 } from './terrain';
 import type {
   AnimalEntity,
@@ -872,8 +872,8 @@ function stepCoarseEcologicalSubstep(
         // Generational turnover: senescent elder gives way to a young successor in viable habitat.
         const jitterX = (nextRng(rng) - 0.5) * terrain.tileSize * 0.6;
         const jitterZ = (nextRng(rng) - 0.5) * terrain.tileSize * 0.6;
-        const sx = clamp(safeTile.x + jitterX, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
-        const sz = clamp(safeTile.z + jitterZ, -PATCH_HALF_SIZE + 0.6, PATCH_HALF_SIZE - 0.6);
+        const sx = wrapSimCoord(safeTile.x + jitterX, terrain.patchSize);
+        const sz = wrapSimCoord(safeTile.z + jitterZ, terrain.patchSize);
         kept.push(
           createAnimalEntity({
             id: `${speciesId}-${nextSeq}`,
@@ -900,15 +900,13 @@ function stepCoarseEcologicalSubstep(
       // Gently drift position within safe habitat so creatures have moved naturally while away.
       const driftHeading = prev.heading + (nextRng(rng) - 0.5) * 1.4;
       const driftStep = Math.min(terrain.tileSize * 1.4, substepDt * 0.18);
-      const candX = clamp(
+      const candX = wrapSimCoord(
         safeTile.x + Math.sin(driftHeading) * driftStep,
-        -PATCH_HALF_SIZE + 0.5,
-        PATCH_HALF_SIZE - 0.5,
+        terrain.patchSize,
       );
-      const candZ = clamp(
+      const candZ = wrapSimCoord(
         safeTile.z + Math.cos(driftHeading) * driftStep,
-        -PATCH_HALF_SIZE + 0.5,
-        PATCH_HALF_SIZE - 0.5,
+        terrain.patchSize,
       );
       const candTile = getTileAt(terrain, candX, candZ);
       const finalTile = isSafeForSpecies(prev.speciesId, prev.domain, candTile, terrain)

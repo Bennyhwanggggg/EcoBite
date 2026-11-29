@@ -248,6 +248,8 @@ function start(): void {
       enabled?: boolean;
       mode?: string;
       action?: string;
+      preset?: string;
+      target?: string;
       biome?: BiomeFocusTarget;
     };
 
@@ -366,8 +368,9 @@ function start(): void {
       world.setMode(message.enabled ? 'preview' : 'play');
     }
 
-    if (message.type === 'shell:camera' && message.action) {
-      world.handleCameraCommand(message.action, message.biome);
+    const camAction = message.action ?? message.preset ?? message.target;
+    if (message.type === 'shell:camera' && camAction) {
+      world.handleCameraCommand(camAction, message.biome);
     }
 
     if (message.type === 'shell:pause') {

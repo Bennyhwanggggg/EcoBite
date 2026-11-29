@@ -17,6 +17,8 @@ import {
   isWaterBiome,
   patchToSpherical,
   SPHERE_RADIUS,
+  wrapGridIndex,
+  wrapSimCoord,
 } from './terrain';
 import {
   ASIAN_TREE_SPECIES,
@@ -204,32 +206,34 @@ function computeWaterDistances(grid: TerrainGrid): Float32Array {
   }
 
   const diag = tileSize * Math.SQRT2;
-  for (let gy = 0; gy < height; gy += 1) {
-    for (let gx = 0; gx < width; gx += 1) {
-      const idx = gy * width + gx;
-      let best = dist[idx]!;
-      if (gx > 0) best = Math.min(best, dist[idx - 1]! + tileSize);
-      if (gy > 0) best = Math.min(best, dist[idx - width]! + tileSize);
-      if (gx > 0 && gy > 0) best = Math.min(best, dist[idx - width - 1]! + diag);
-      if (gx + 1 < width && gy > 0) {
-        best = Math.min(best, dist[idx - width + 1]! + diag);
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let gy = 0; gy < height; gy += 1) {
+      for (let gx = 0; gx < width; gx += 1) {
+        const idx = gy * width + gx;
+        let best = dist[idx]!;
+        const gxL = wrapGridIndex(gx - 1, width);
+        const gxR = wrapGridIndex(gx + 1, width);
+        const gyU = wrapGridIndex(gy - 1, height);
+        best = Math.min(best, dist[gy * width + gxL]! + tileSize);
+        best = Math.min(best, dist[gyU * width + gx]! + tileSize);
+        best = Math.min(best, dist[gyU * width + gxL]! + diag);
+        best = Math.min(best, dist[gyU * width + gxR]! + diag);
+        dist[idx] = best;
       }
-      dist[idx] = best;
     }
-  }
-  for (let gy = height - 1; gy >= 0; gy -= 1) {
-    for (let gx = width - 1; gx >= 0; gx -= 1) {
-      const idx = gy * width + gx;
-      let best = dist[idx]!;
-      if (gx + 1 < width) best = Math.min(best, dist[idx + 1]! + tileSize);
-      if (gy + 1 < height) best = Math.min(best, dist[idx + width]! + tileSize);
-      if (gx + 1 < width && gy + 1 < height) {
-        best = Math.min(best, dist[idx + width + 1]! + diag);
+    for (let gy = height - 1; gy >= 0; gy -= 1) {
+      for (let gx = width - 1; gx >= 0; gx -= 1) {
+        const idx = gy * width + gx;
+        let best = dist[idx]!;
+        const gxL = wrapGridIndex(gx - 1, width);
+        const gxR = wrapGridIndex(gx + 1, width);
+        const gyD = wrapGridIndex(gy + 1, height);
+        best = Math.min(best, dist[gy * width + gxR]! + tileSize);
+        best = Math.min(best, dist[gyD * width + gx]! + tileSize);
+        best = Math.min(best, dist[gyD * width + gxR]! + diag);
+        best = Math.min(best, dist[gyD * width + gxL]! + diag);
+        dist[idx] = best;
       }
-      if (gx > 0 && gy + 1 < height) {
-        best = Math.min(best, dist[idx + width - 1]! + diag);
-      }
-      dist[idx] = best;
     }
   }
   return dist;
@@ -292,9 +296,8 @@ export function computeTileMicroclimates(
     if (spec.nursePlant && vigor >= 0.2) {
       for (let dy = -1; dy <= 1; dy += 1) {
         for (let dx = -1; dx <= 1; dx += 1) {
-          const nx = stand.gridX + dx;
-          const ny = stand.gridY + dy;
-          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+          const nx = wrapGridIndex(stand.gridX + dx, width);
+          const ny = wrapGridIndex(stand.gridY + dy, height);
           const weight = dx === 0 && dy === 0 ? 0.85 : 0.5;
           const nIdx = ny * width + nx;
           nurseGrid[nIdx] = Math.max(nurseGrid[nIdx]!, clamp01(vigor * weight));
@@ -792,8 +795,8 @@ export function createFloraStand(opts: {
 }): FloraStand {
   const spec = FLORA_SPECIES_SPECS[opts.speciesId];
   const radius = opts.sphereRadius ?? SPHERE_RADIUS;
-  const x = opts.tile.x + (opts.offsetX ?? 0);
-  const z = opts.tile.z + (opts.offsetZ ?? 0);
+  const x = wrapSimCoord(opts.tile.x + (opts.offsetX ?? 0));
+  const z = wrapSimCoord(opts.tile.z + (opts.offsetZ ?? 0));
   const y =
     spec.layer === 'submerged_aquatic' || spec.layer === 'marine_foundation'
       ? Math.min(-0.12, opts.tile.elevation * 0.5)
