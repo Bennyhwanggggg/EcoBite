@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-11-29 — Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files) (PR #22)
+
+- **What:** Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files)
+- **Why:** Implements researched 23-species wild life expectancies, multi-tier trophic foraging, strict collision-only predation, starvation/attack-only health loss, and a 60fps 3D tap-to-inspect creature health & lifespan overlay in `mobile/world/`:
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Simplify HUD top status pill, live local clock, and +/- zoom controls (8 files) (PR #21)
 
 - **What:** Simplify HUD top status pill, live local clock, and +/- zoom controls (8 files)
