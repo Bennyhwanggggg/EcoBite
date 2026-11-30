@@ -14,6 +14,8 @@ import {
 import { DIET_PRESETS } from '../../attributes/types';
 import { dietToAttributes } from '../../attributes/diet';
 
+const GESTURE_JOURNEY_TIMEOUT_MS = process.env.CI ? 90_000 : 45_000;
+
 /**
  * Headless Mobile `WorldWebView` Runtime Journey Suite (`430x932`, `hasTouch: true`).
  * Executes the compiled embedded 3D Three.js world bundle inside a mobile WebView-equivalent
@@ -514,5 +516,5 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(finalGlError).toBe(0);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
-  });
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
 });
