@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-01 — Add one-command local mobile start (9 files) (PR #25)
+
+- **What:** Add one-command local mobile start (9 files)
+- **Why:** Add root `npm start` that bootstraps missing `mobile/` dependencies and delegates to the existing Expo mobile startup path.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5), README.md (1), docs (1), package.json (1), scripts (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-11-29 — Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files) (PR #23)
 
 - **What:** Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files)
