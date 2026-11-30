@@ -1,0 +1,12 @@
+{
+  "name": "ecobite",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EcoBite mobile app workspace",
+  "scripts": {
+    "start": "node scripts/start-mobile.mjs",
+    "mobile:start": "npm --prefix mobile start",
+    "mobile:install": "npm --prefix mobile install",
+    "mobile:ci": "npm --prefix mobile run ci"
+  }
+}

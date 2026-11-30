@@ -11,3 +11,22 @@ By combining immersive gameplay, ecological simulation, and interactive learning
 ## Mobile
 
 The playable client lives in [`mobile/`](./mobile/) — an Expo app that hosts a Three.js world (see `mobile/README.md` for architecture).
+
+### Local start
+
+Prerequisites:
+
+- Node.js with npm.
+- To open the mobile app, use either Expo Go on an iOS/Android device, an Android emulator, or the iOS Simulator on macOS with Xcode installed.
+
+From a fresh clone, run one command from the repo root:
+
+```bash
+npm start
+```
+
+The command installs `mobile/` dependencies when they are missing, builds the embedded Three.js world, and starts Expo/Metro for the mobile app. Scan the Expo QR code with Expo Go, or press the Expo CLI shortcuts to open an available Android emulator or iOS Simulator.
+
+EcoBite is mobile-only. Any browser URL printed by Expo is a development-tooling surface, not the product client.
+
+See [`docs/development.md`](./docs/development.md) for component-specific local development, testing, and backend/API/env-var status.
