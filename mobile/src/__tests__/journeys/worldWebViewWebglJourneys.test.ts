@@ -156,37 +156,20 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(catchUpDiag.cpuDurationMs).toBeLessThan(80);
     expect(catchUpDiag.integratedSubsteps).toBeGreaterThan(0);
 
-    // 3. Verify gradual ecological inertia (zero frame-0 snap, progressive shift over 20s)
+    // 3. Verify gradual ecological inertia (exact frame-0 delta === 0, progressive shift over 18s)
     const extractiveAttrs = dietToAttributes(DIET_PRESETS.extractive.shares);
-    const beforeShift = await page.evaluate(() => {
-      const dbg = (
-        window as unknown as {
-          __ecobiteDebug: {
-            getSession: () => {
-              effectiveAttributes: { pollution: number };
-              state: { landCover: { lavaArea: number } };
-            };
-          };
-        }
-      ).__ecobiteDebug;
-      const s = dbg.getSession();
-      return {
-        effPollution: s.effectiveAttributes.pollution,
-        lava: s.state.landCover.lavaArea,
-      };
-    });
-
-    await postFromShell({
+    const dispatchExtractiveScript = buildShellDispatchScript({
       type: 'shell:setAttributes',
       attributes: extractiveAttrs,
       source: 'diet',
     });
 
-    const frameZeroShift = await page.evaluate(() => {
+    const inertiaDiag = await page.evaluate((script) => {
       const dbg = (
         window as unknown as {
           __ecobiteDebug: {
             getSession: () => {
+              attributes: { pollution: number };
               effectiveAttributes: { pollution: number };
               state: { landCover: { lavaArea: number } };
             };
@@ -194,24 +177,42 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
           };
         }
       ).__ecobiteDebug;
+
+      const before = dbg.getSession();
+      const beforePollution = before.effectiveAttributes.pollution;
+      const beforeLava = before.state.landCover.lavaArea;
+
+      // Dispatch `shell:setAttributes` and inspect frame-0 state synchronously (zero IPC lag).
+      (0, eval)(script);
+
       const s0 = dbg.getSession();
-      const frame0Delta = Math.abs(s0.effectiveAttributes.pollution);
+      const frame0Pollution = s0.effectiveAttributes.pollution;
+      const frame0Target = s0.attributes.pollution;
+      const frame0Lava = s0.state.landCover.lavaArea;
+
       dbg.advanceSeconds(18);
       const s18 = dbg.getSession();
       return {
-        frame0Pollution: frame0Delta,
-        frame0Lava: s0.state.landCover.lavaArea,
+        beforePollution,
+        beforeLava,
+        frame0Target,
+        frame0Pollution,
+        frame0Lava,
         after18sPollution: s18.effectiveAttributes.pollution,
       };
-    });
+    }, dispatchExtractiveScript);
 
-    // Zero frame-0 snap: effectiveAttributes.pollution did not jump to extractive target on frame 0,
+    // Zero frame-0 snap: target attributes updated immediately, while effectiveAttributes & landCover stayed unchanged at t=0,
     // then moved smoothly upward over 18s of simulation!
-    expect(Math.abs(frameZeroShift.frame0Pollution - beforeShift.effPollution)).toBeLessThan(
-      0.02,
+    expect(inertiaDiag.frame0Target).toBeCloseTo(extractiveAttrs.pollution, 4);
+    expect(Math.abs(inertiaDiag.frame0Pollution - inertiaDiag.beforePollution)).toBeLessThan(
+      1e-5,
     );
-    expect(frameZeroShift.after18sPollution).toBeGreaterThan(
-      frameZeroShift.frame0Pollution + 0.08,
+    expect(Math.abs(inertiaDiag.frame0Lava - inertiaDiag.beforeLava)).toBeLessThan(
+      1e-5,
+    );
+    expect(inertiaDiag.after18sPollution).toBeGreaterThan(
+      inertiaDiag.frame0Pollution + 0.08,
     );
 
     expect(consoleErrors).toEqual([]);
