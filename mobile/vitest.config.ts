@@ -2,8 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    include: ['src/**/*.test.ts', 'world/src/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'world/src/**/*.test.{ts,tsx}'],
     environment: 'node',
-    testTimeout: 15000,
+    testTimeout: 30000,
   },
 });

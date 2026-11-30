@@ -55,12 +55,15 @@ export class TapGestureTracker {
       this.peakPointers = Math.max(this.peakPointers, activePointerCount, 2);
       return;
     }
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+      return;
+    }
     this.activePointerId = pointerId;
     this.startX = clientX;
     this.startY = clientY;
     this.lastX = clientX;
     this.lastY = clientY;
-    this.startTimeMs = timeMs;
+    this.startTimeMs = Number.isFinite(timeMs) ? timeMs : 0;
     this.maxTravelPx = 0;
     this.peakPointers = Math.max(1, activePointerCount);
     this.primaryButton = button === 0;
@@ -76,6 +79,7 @@ export class TapGestureTracker {
       this.peakPointers = Math.max(this.peakPointers, activePointerCount);
     }
     if (this.activePointerId !== pointerId) return;
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
     this.lastX = clientX;
     this.lastY = clientY;
     const dist = Math.hypot(clientX - this.startX, clientY - this.startY);
@@ -252,8 +256,9 @@ export function pickCreatureAtScreenPoint(options: {
     animalsGroup,
     sphereRadius = WORLD.sphereRadius,
   } = options;
-  const width = Math.max(1, options.viewportWidth);
-  const height = Math.max(1, options.viewportHeight);
+  if (!Number.isFinite(tapX) || !Number.isFinite(tapY)) return null;
+  const width = Math.max(1, options.viewportWidth || 1);
+  const height = Math.max(1, options.viewportHeight || 1);
 
   camera.updateMatrixWorld(true);
   camera.updateProjectionMatrix();
@@ -931,6 +936,7 @@ export function createCreatureInspector(options: {
     clientY: number,
   ): InspectorCardViewModel | null => {
     if (getMode() !== 'play') return null;
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
     const rect = getViewportRect();
     const localX = clientX - rect.left;
     const localY = clientY - rect.top;

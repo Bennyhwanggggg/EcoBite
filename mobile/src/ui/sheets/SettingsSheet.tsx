@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Switch, StyleSheet, Text, View } from 'react-native';
 
 import type { AppSettings } from '../../persistence/types';
@@ -10,6 +11,7 @@ type Props = {
   settings: AppSettings;
   onClose: () => void;
   onChange: (next: AppSettings) => void;
+  onReplayTour?: () => void;
   onResetWorld: () => void;
 };
 
@@ -18,14 +20,30 @@ export function SettingsSheet({
   settings,
   onClose,
   onChange,
+  onReplayTour,
   onResetWorld,
 }: Props) {
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const resettingRef = useRef(false);
+
+  useEffect(() => {
+    if (!visible) {
+      resettingRef.current = false;
+    }
+  }, [visible]);
+
+  const handleClose = () => {
+    setConfirmingReset(false);
+    resettingRef.current = false;
+    onClose();
+  };
+
   return (
     <BottomSheet
       visible={visible}
       title="Settings"
       subtitle="Audio, motion accessibility, scientific disclaimer, and world reset."
-      onClose={onClose}
+      onClose={handleClose}
     >
       <View style={styles.card}>
         <View style={styles.row}>
@@ -63,6 +81,15 @@ export function SettingsSheet({
         </View>
       </View>
 
+      {onReplayTour ? (
+        <PrimaryButton
+          label="Replay Field Guide"
+          variant="secondary"
+          onPress={onReplayTour}
+          accessibilityHint="Replays the 3-step interactive onboarding tour over the live world"
+        />
+      ) : null}
+
       <View style={styles.card}>
         <Text style={styles.sectionCaps}>SCIENTIFIC DISCLAIMER</Text>
         <Text style={styles.body}>
@@ -80,12 +107,40 @@ export function SettingsSheet({
         </Text>
       </View>
 
-      <PrimaryButton
-        label="Reset World & Autosave"
-        variant="danger"
-        onPress={onResetWorld}
-        accessibilityHint="Clears the single autosave and starts a brand-new ecosystem"
-      />
+      {!confirmingReset ? (
+        <PrimaryButton
+          label="Reset World & Autosave"
+          variant="danger"
+          onPress={() => setConfirmingReset(true)}
+          accessibilityHint="Opens confirmation before clearing the single autosave"
+        />
+      ) : (
+        <View style={styles.confirmCard} accessibilityRole="alert">
+          <Text style={styles.confirmTitle}>Reset living biosphere?</Text>
+          <Text style={styles.body}>
+            This clears your single local autosave and reseeds a fresh planet.
+          </Text>
+          <View style={styles.confirmActions}>
+            <PrimaryButton
+              label="Cancel"
+              variant="secondary"
+              style={styles.confirmBtn}
+              onPress={() => setConfirmingReset(false)}
+            />
+            <PrimaryButton
+              label="Confirm Reset"
+              variant="danger"
+              style={styles.confirmBtn}
+              onPress={() => {
+                if (resettingRef.current) return;
+                resettingRef.current = true;
+                setConfirmingReset(false);
+                onResetWorld();
+              }}
+            />
+          </View>
+        </View>
+      )}
     </BottomSheet>
   );
 }
@@ -134,5 +189,26 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     lineHeight: 20,
     color: colors.deep,
+  },
+  confirmCard: {
+    backgroundColor: 'rgba(224, 122, 95, 0.09)',
+    borderRadius: radii.lg,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(224, 122, 95, 0.36)',
+    gap: 10,
+  },
+  confirmTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15.5,
+    color: colors.ink,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  confirmBtn: {
+    flex: 1,
+    paddingHorizontal: 12,
   },
 });

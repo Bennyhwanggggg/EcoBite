@@ -15,15 +15,65 @@ const DIET_KEYS = [
   'processed',
 ] as const satisfies readonly (keyof DietShares)[];
 
-export function normalizeDiet(shares: DietShares): DietShares {
-  const cleaned = { ...shares };
+export type MealCategoryId =
+  | 'plant-rich'
+  | 'mediterranean'
+  | 'balanced'
+  | 'meat-heavy'
+  | 'extractive'
+  | 'custom';
+
+export function sanitizeMealLabel(raw: unknown, maxCodePoints = 120): string {
+  if (typeof raw !== 'string') return '';
+  // Strip ASCII control characters while preserving valid Unicode & emoji code points.
+  const withoutControls = raw.replace(/[\u0000-\u001F\u007F]/g, ' ');
+  const collapsed = withoutControls.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+  const points = Array.from(collapsed);
+  return points.length > maxCodePoints
+    ? points.slice(0, maxCodePoints).join('')
+    : collapsed;
+}
+
+export function mealCategoryToDiet(
+  category: MealCategoryId,
+  customShares?: Partial<DietShares> | null,
+): DietShares {
+  switch (category) {
+    case 'plant-rich':
+      return normalizeDiet(DIET_PRESETS['plant-forward'].shares);
+    case 'mediterranean':
+      return normalizeDiet(DIET_PRESETS.mediterranean.shares);
+    case 'balanced':
+      return normalizeDiet(DIET_PRESETS.balanced.shares);
+    case 'meat-heavy':
+      return normalizeDiet(DIET_PRESETS['livestock-heavy'].shares);
+    case 'extractive':
+      return normalizeDiet(DIET_PRESETS.extractive.shares);
+    case 'custom':
+      return normalizeDiet(customShares);
+    default:
+      return normalizeDiet(DIET_PRESETS.balanced.shares);
+  }
+}
+
+export function normalizeDiet(shares: Partial<DietShares> | null | undefined): DietShares {
+  const src = shares && typeof shares === 'object' ? shares : {};
+  const cleaned: DietShares = {
+    plants: 0,
+    meat: 0,
+    dairy: 0,
+    seafood: 0,
+    processed: 0,
+  };
   let total = 0;
   for (const key of DIET_KEYS) {
-    const value = Number.isFinite(cleaned[key]) ? Math.max(0, cleaned[key]) : 0;
+    const rawVal = src[key];
+    const value = typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.max(0, rawVal) : 0;
     cleaned[key] = value;
     total += value;
   }
-  if (total <= 0) {
+  if (total <= 0 || !Number.isFinite(total)) {
     const even = 1 / DIET_KEYS.length;
     for (const key of DIET_KEYS) cleaned[key] = even;
     return cleaned;
@@ -42,6 +92,9 @@ export function setFoodGroupShare(
   targetShare: number,
 ): DietShares {
   const normalized = normalizeDiet(current);
+  if (!DIET_KEYS.includes(targetKey) || !Number.isFinite(targetShare)) {
+    return normalized;
+  }
   const clampedTarget = Math.min(0.92, Math.max(0.02, targetShare));
   const remainingBudget = 1 - clampedTarget;
   const others = DIET_KEYS.filter((k) => k !== targetKey);

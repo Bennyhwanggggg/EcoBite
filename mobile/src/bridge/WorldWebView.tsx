@@ -12,14 +12,24 @@ import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 import { WORLD_HTML } from './generatedWorldHtml';
 import {
   parseWorldMessage,
-  type BiomeFocusId,
-  type CameraAction,
   type ShellToWorldMessage,
   type WorldToShellMessage,
 } from './messages';
+import {
+  buildCameraFallbackScript,
+  buildShellDispatchScript,
+  WORLD_WEBVIEW_BOOTSTRAP_JS,
+} from './worldBridgeScripts';
+
+export {
+  buildCameraFallbackScript,
+  buildShellDispatchScript,
+  WORLD_WEBVIEW_BOOTSTRAP_JS,
+};
 
 type WebViewHost = {
   injectJavaScript: (script: string) => void;
+  reload?: () => void;
 };
 
 export type WorldBridgeHandle = {
@@ -30,161 +40,92 @@ type Props = {
   onWorldMessage?: (message: WorldToShellMessage) => void;
 };
 
-/**
- * Injected before WebView content runs so:
- * 1. Single-finger orbit drag & two-finger pinch-zoom reach Three.js <canvas>
- *    without iOS WKWebView / Android WebView page-scroll, callout, or zoom hijacking.
- * 2. The internal greybox debug #hud text stays hidden under the polished RN HUD.
- * 3. Shell camera helper chips (reset / zoom +/- / biome quick-jumps) work both
- *    natively if world listens to `shell:camera` AND via gentle pointer/wheel
- *    fallback on <canvas> if world has not registered `__ecobiteHandlesCamera`.
- */
-export const WORLD_WEBVIEW_BOOTSTRAP_JS = `
-(function() {
-  try {
-    var style = document.createElement('style');
-    style.textContent = [
-      'html, body, #app, canvas {',
-      '  touch-action: none !important;',
-      '  -webkit-touch-callout: none !important;',
-      '  -webkit-user-select: none !important;',
-      '  user-select: none !important;',
-      '  overscroll-behavior: none !important;',
-      '  -webkit-tap-highlight-color: transparent !important;',
-      '}',
-      '#hud { display: none !important; }'
-    ].join('\\n');
-    (document.head || document.documentElement).appendChild(style);
-
-    var blockBrowserZoom = function(e) {
-      if (e && typeof e.preventDefault === 'function') {
-        e.preventDefault();
-      }
-    };
-    document.addEventListener('gesturestart', blockBrowserZoom, { passive: false });
-    document.addEventListener('gesturechange', blockBrowserZoom, { passive: false });
-    document.addEventListener('gestureend', blockBrowserZoom, { passive: false });
-    document.addEventListener('contextmenu', blockBrowserZoom, { passive: false });
-
-    var origSetCapture = Element.prototype.setPointerCapture;
-    if (origSetCapture) {
-      Element.prototype.setPointerCapture = function(id) {
-        if (id === 9991 || id === 9992) return;
-        try { origSetCapture.call(this, id); } catch (_) {}
-      };
-    }
-
-    var camState = { yawPx: 0, pitchPx: 0, zoomSteps: 0 };
-    var dispatchOrbitDelta = function(canvas, dx, dy) {
-      if (!canvas || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) return;
-      var rect = canvas.getBoundingClientRect();
-      var cx = rect.left + rect.width * 0.5;
-      var cy = rect.top + rect.height * 0.5;
-      var steps = 6;
-      canvas.dispatchEvent(new PointerEvent('pointerdown', {
-        pointerId: 9991, clientX: cx, clientY: cy, bubbles: true
-      }));
-      for (var i = 1; i <= steps; i++) {
-        canvas.dispatchEvent(new PointerEvent('pointermove', {
-          pointerId: 9991,
-          clientX: cx + (dx * i) / steps,
-          clientY: cy + (dy * i) / steps,
-          bubbles: true
-        }));
-      }
-      canvas.dispatchEvent(new PointerEvent('pointerup', {
-        pointerId: 9991, clientX: cx + dx, clientY: cy + dy, bubbles: true
-      }));
-      camState.yawPx += dx;
-      camState.pitchPx += dy;
-    };
-
-    var dispatchWheelSteps = function(canvas, steps) {
-      if (!canvas || steps === 0) return;
-      canvas.dispatchEvent(new WheelEvent('wheel', {
-        deltaY: steps * 95,
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true
-      }));
-      camState.zoomSteps += steps;
-    };
-
-    window.__ecobiteShellCameraFallback = function(action, biome) {
-      if (window.__ecobiteHandlesCamera) return;
-      var canvas = document.querySelector('canvas');
-      if (!canvas) return;
-      if (action === 'zoomIn') {
-        dispatchWheelSteps(canvas, -1);
-        return;
-      }
-      if (action === 'zoomOut') {
-        dispatchWheelSteps(canvas, 1);
-        return;
-      }
-      if (action === 'reset') {
-        dispatchOrbitDelta(canvas, -camState.yawPx, -camState.pitchPx);
-        dispatchWheelSteps(canvas, -camState.zoomSteps);
-        camState.yawPx = 0;
-        camState.pitchPx = 0;
-        camState.zoomSteps = 0;
-        return;
-      }
-      if (action === 'focusBiome') {
-        var targets = {
-          forest: { yawPx: 36, pitchPx: -8, zoom: 0 },
-          lake: { yawPx: -150, pitchPx: 14, zoom: -1 },
-          mountains: { yawPx: 195, pitchPx: -32, zoom: 1 },
-          volcano: { yawPx: 135, pitchPx: 18, zoom: -1 }
-        };
-        var t = targets[biome || 'forest'] || targets.forest;
-        dispatchOrbitDelta(canvas, t.yawPx - camState.yawPx, t.pitchPx - camState.pitchPx);
-        dispatchWheelSteps(canvas, t.zoom - camState.zoomSteps);
-      }
-    };
-  } catch (_) {}
-})();
-true;
-`;
-
-export function buildCameraFallbackScript(action: CameraAction, biome?: BiomeFocusId): string {
-  return `if (window.__ecobiteShellCameraFallback) { window.__ecobiteShellCameraFallback(${JSON.stringify(
-    action,
-  )}, ${JSON.stringify(biome ?? null)}); } true;`;
-}
+const MAX_PRELOAD_QUEUE = 32;
 
 export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldWebView(
   { onWorldMessage },
   ref,
 ) {
   const webRef = useRef<WebViewHost | null>(null);
+  const preloadQueueRef = useRef<ShellToWorldMessage[]>([]);
 
-  const postToWorld = useCallback((message: ShellToWorldMessage) => {
-    const dispatchJs = `window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(
-      JSON.stringify(message),
-    )} }));`;
-    const extraJs =
-      message.type === 'shell:camera'
-        ? buildCameraFallbackScript(message.action, message.biome)
-        : 'true;';
-    webRef.current?.injectJavaScript(`${dispatchJs} ${extraJs}`);
+  const injectSafely = useCallback((script: string): boolean => {
+    const host = webRef.current;
+    if (!host || typeof host.injectJavaScript !== 'function') {
+      return false;
+    }
+    try {
+      host.injectJavaScript(script);
+      return true;
+    } catch {
+      return false;
+    }
   }, []);
+
+  const postToWorld = useCallback(
+    (message: ShellToWorldMessage) => {
+      if (!message || typeof message !== 'object' || typeof message.type !== 'string') {
+        return;
+      }
+      let script: string;
+      try {
+        script = buildShellDispatchScript(message);
+      } catch {
+        return;
+      }
+      if (!injectSafely(script)) {
+        const q = preloadQueueRef.current;
+        q.push(message);
+        if (q.length > MAX_PRELOAD_QUEUE) {
+          q.splice(0, q.length - MAX_PRELOAD_QUEUE);
+        }
+      }
+    },
+    [injectSafely],
+  );
 
   useImperativeHandle(ref, () => ({ post: postToWorld }), [postToWorld]);
 
   const onMessage = useCallback(
     (event: WebViewMessageEvent) => {
-      const message = parseWorldMessage(event.nativeEvent.data);
-      if (!message) return;
-      onWorldMessage?.(message);
+      try {
+        const raw = event?.nativeEvent?.data;
+        const message = parseWorldMessage(raw);
+        if (!message) return;
+        onWorldMessage?.(message);
+      } catch {
+        // Never allow malformed WebView messages to crash the RN shell.
+      }
     },
     [onWorldMessage],
   );
 
   const onLoadEnd = useCallback(() => {
-    webRef.current?.injectJavaScript(WORLD_WEBVIEW_BOOTSTRAP_JS);
+    injectSafely(WORLD_WEBVIEW_BOOTSTRAP_JS);
     postToWorld({ type: 'shell:ready' });
-  }, [postToWorld]);
+    if (preloadQueueRef.current.length > 0) {
+      const queued = preloadQueueRef.current.splice(0);
+      for (const msg of queued) {
+        try {
+          injectSafely(buildShellDispatchScript(msg));
+        } catch {
+          // Ignore individual malformed preload items.
+        }
+      }
+    }
+  }, [injectSafely, postToWorld]);
+
+  const onWebViewProcessTerminated = useCallback(() => {
+    try {
+      webRef.current?.reload?.();
+    } catch {
+      // Safe no-op if WebView already unmounted.
+    }
+  }, []);
+
+  const onWebViewError = useCallback(() => {
+    console.warn('[EcoBite] Embedded world view reported a transient load issue.');
+  }, []);
 
   useEffect(() => {
     postToWorld({ type: 'shell:ready' });
@@ -200,6 +141,9 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
     style?: object;
     onMessage?: (event: WebViewMessageEvent) => void;
     onLoadEnd?: () => void;
+    onError?: () => void;
+    onContentProcessDidTerminate?: () => void;
+    onRenderProcessGone?: () => void;
     injectedJavaScriptBeforeContentLoaded?: string;
     injectedJavaScript?: string;
     allowFileAccess?: boolean;
@@ -227,6 +171,9 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
       style={styles.webview}
       onMessage={onMessage}
       onLoadEnd={onLoadEnd}
+      onError={onWebViewError}
+      onContentProcessDidTerminate={onWebViewProcessTerminated}
+      onRenderProcessGone={onWebViewProcessTerminated}
       injectedJavaScriptBeforeContentLoaded={WORLD_WEBVIEW_BOOTSTRAP_JS}
       injectedJavaScript={WORLD_WEBVIEW_BOOTSTRAP_JS}
       allowFileAccess

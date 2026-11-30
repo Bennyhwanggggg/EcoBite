@@ -3,6 +3,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type GestureResponderEvent,
 } from 'react-native';
@@ -11,6 +12,7 @@ import {
   buildDietImpactPreview,
   findMatchingPreset,
   normalizeDiet,
+  sanitizeMealLabel,
   setFoodGroupShare,
 } from '../../attributes/diet';
 import {
@@ -34,8 +36,9 @@ import { BottomSheet } from './BottomSheet';
 type Props = {
   visible: boolean;
   diet: DietShares;
+  initialMealNote?: string;
   onClose: () => void;
-  onApply: (diet: DietShares) => void;
+  onApply: (diet: DietShares, mealNote?: string) => void;
 };
 
 type TrackSliderProps = {
@@ -47,10 +50,12 @@ type TrackSliderProps = {
 
 function DietTrackSlider({ value, accent, label, onChange }: TrackSliderProps) {
   const widthRef = useRef(240);
-  const pct = Math.round(value * 100);
+  const safeVal = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.2;
+  const pct = Math.round(safeVal * 100);
 
   const handleTouch = (evt: GestureResponderEvent) => {
-    const x = evt.nativeEvent.locationX;
+    const x = evt?.nativeEvent?.locationX;
+    if (typeof x !== 'number' || !Number.isFinite(x)) return;
     const w = Math.max(widthRef.current, 1);
     const ratio = Math.min(0.92, Math.max(0.02, x / w));
     onChange(ratio);
@@ -59,7 +64,7 @@ function DietTrackSlider({ value, accent, label, onChange }: TrackSliderProps) {
   return (
     <View style={styles.sliderRow}>
       <Pressable
-        onPress={() => onChange(value - 0.05)}
+        onPress={() => onChange(safeVal - 0.05)}
         style={({ pressed }) => [styles.stepBtn, pressed && styles.stepPressed]}
         accessibilityRole="button"
         accessibilityLabel={`Decrease ${label}`}
@@ -70,7 +75,11 @@ function DietTrackSlider({ value, accent, label, onChange }: TrackSliderProps) {
       <View
         style={styles.trackTouchArea}
         onLayout={(e) => {
-          widthRef.current = e.nativeEvent.layout.width || 240;
+          const layoutW = e?.nativeEvent?.layout?.width;
+          widthRef.current =
+            typeof layoutW === 'number' && Number.isFinite(layoutW) && layoutW > 0
+              ? layoutW
+              : 240;
         }}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
@@ -103,7 +112,7 @@ function DietTrackSlider({ value, accent, label, onChange }: TrackSliderProps) {
       </View>
 
       <Pressable
-        onPress={() => onChange(value + 0.05)}
+        onPress={() => onChange(safeVal + 0.05)}
         style={({ pressed }) => [styles.stepBtn, pressed && styles.stepPressed]}
         accessibilityRole="button"
         accessibilityLabel={`Increase ${label}`}
@@ -114,8 +123,18 @@ function DietTrackSlider({ value, accent, label, onChange }: TrackSliderProps) {
   );
 }
 
-export function DietSheet({ visible, diet, onClose, onApply }: Props) {
+export function DietSheet({
+  visible,
+  diet,
+  initialMealNote = '',
+  onClose,
+  onApply,
+}: Props) {
   const [draft, setDraft] = useState<DietShares>(() => normalizeDiet(diet));
+  const [mealNote, setMealNote] = useState<string>(() =>
+    sanitizeMealLabel(initialMealNote),
+  );
+  const appliedRef = useRef(false);
 
   const activePreset = findMatchingPreset(draft);
   const impactBadges = buildDietImpactPreview(draft);
@@ -139,7 +158,9 @@ export function DietSheet({ visible, diet, onClose, onApply }: Props) {
           label="Apply Diet"
           leadingIcon={<LeafPairIcon size={18} color={colors.mist} />}
           onPress={() => {
-            onApply(normalizeDiet(draft));
+            if (appliedRef.current) return;
+            appliedRef.current = true;
+            onApply(normalizeDiet(draft), sanitizeMealLabel(mealNote));
             onClose();
           }}
         />
@@ -253,11 +274,45 @@ export function DietSheet({ visible, diet, onClose, onApply }: Props) {
           );
         })}
       </View>
+
+      {/* Optional custom meal note */}
+      <View style={styles.noteCard}>
+        <Text style={styles.sectionCaps}>CUSTOM MEAL NOTE (OPTIONAL)</Text>
+        <TextInput
+          value={mealNote}
+          onChangeText={(txt) => setMealNote(txt.slice(0, 200))}
+          placeholder="e.g. Roasted chickpea & greens bowl"
+          placeholderTextColor={colors.ash}
+          maxLength={200}
+          accessibilityLabel="Custom meal note"
+          style={styles.noteInput}
+        />
+      </View>
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
+  noteCard: {
+    backgroundColor: colors.card,
+    borderRadius: radii.lg,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    gap: 6,
+  },
+  noteInput: {
+    minHeight: touch.min,
+    borderRadius: radii.sm,
+    backgroundColor: colors.mist,
+    borderWidth: 1,
+    borderColor: 'rgba(47, 107, 79, 0.2)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.ink,
+  },
   sectionBlock: {
     gap: 8,
   },

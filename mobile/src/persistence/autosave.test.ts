@@ -20,6 +20,7 @@ const {
   createEmptyShellSave,
   loadSession,
   loadShellSave,
+  resetAutosaveStateForTests,
   saveSession,
   saveShellSave,
 } = await import('./autosave');
@@ -53,6 +54,7 @@ const sampleSession = {
 describe('single-slot autosave', () => {
   beforeEach(() => {
     store.clear();
+    resetAutosaveStateForTests();
   });
 
   it('round-trips one serializeSession-shaped blob', async () => {

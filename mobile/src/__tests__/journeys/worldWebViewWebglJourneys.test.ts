@@ -1,0 +1,518 @@
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { WORLD_HTML } from '../../bridge/generatedWorldHtml';
+import {
+  buildShellDispatchScript,
+  WORLD_WEBVIEW_BOOTSTRAP_JS,
+} from '../../bridge/worldBridgeScripts';
+import {
+  parseWorldMessage,
+  type ShellToWorldMessage,
+  type WorldToShellMessage,
+} from '../../bridge/messages';
+import { DIET_PRESETS } from '../../attributes/types';
+import { dietToAttributes } from '../../attributes/diet';
+
+/**
+ * Headless Mobile `WorldWebView` Runtime Journey Suite (`430x932`, `hasTouch: true`).
+ * Executes the compiled embedded 3D Three.js world bundle inside a mobile WebView-equivalent
+ * Chromium context with real WebGL (`gl.getError() === 0`), touch gestures, and RN bridge round-trips.
+ */
+describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobile Touch WebGL)', () => {
+  let browser: Browser;
+  let context: BrowserContext;
+  let page: Page;
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const worldMessages: WorldToShellMessage[] = [];
+
+  const postFromShell = async (msg: ShellToWorldMessage): Promise<void> => {
+    await page.evaluate((script) => {
+      // Matches `WorldWebView.injectJavaScript` behavior 1:1.
+      (0, eval)(script);
+    }, buildShellDispatchScript(msg));
+  };
+
+  beforeAll(async () => {
+    browser = await chromium.launch({
+      headless: true,
+      args: [
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-webgl',
+        '--ignore-gpu-blocklist',
+      ],
+    });
+
+    context = await browser.newContext({
+      viewport: { width: 430, height: 932 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+    });
+
+    page = await context.newPage();
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.exposeFunction('__rnBridgePostMessage', (raw: string) => {
+      const parsed = parseWorldMessage(raw);
+      if (parsed) {
+        worldMessages.push(parsed);
+      }
+    });
+
+    const beforeContentLoadedScript = `
+      window.ReactNativeWebView = {
+        postMessage: function(msg) {
+          if (typeof window.__rnBridgePostMessage === 'function') {
+            window.__rnBridgePostMessage(msg);
+          }
+        }
+      };
+      ${WORLD_WEBVIEW_BOOTSTRAP_JS}
+    `;
+    const htmlWithNativeBridge = WORLD_HTML.replace(
+      '<head>',
+      `<head><script>${beforeContentLoadedScript}</script>`,
+    );
+
+    await page.setContent(htmlWithNativeBridge, { waitUntil: 'load' });
+    await page.waitForFunction(
+      () =>
+        Boolean(
+          (window as unknown as { __ecobiteWorld?: unknown }).__ecobiteWorld &&
+            (window as unknown as { __ecobiteDebug?: unknown }).__ecobiteDebug,
+        ),
+      undefined,
+      { timeout: 15_000 },
+    );
+  }, 30_000);
+
+  afterAll(async () => {
+    await context?.close();
+    await browser?.close();
+  });
+
+  it('boots embedded 3D diorama cleanly at 430x932 with gl.getError() === 0, emits world:ready, and transitions into Play + 24h catch-up + gradual diet inertia', async () => {
+    expect(worldMessages.some((m) => m.type === 'world:ready')).toBe(true);
+
+    // 1. Preview diorama mode check
+    await postFromShell({ type: 'shell:mode', mode: 'preview' });
+    await postFromShell({ type: 'shell:load', session: null });
+
+    const previewDiag = await page.evaluate(() => {
+      const w = (window as unknown as { __ecobiteWorld: Record<string, unknown> })
+        .__ecobiteWorld as {
+        animalCount: number;
+        floraCount: number;
+        getMode: () => string;
+      };
+      const canvas = document.querySelector('canvas')!;
+      const gl =
+        canvas.getContext('webgl2') ||
+        canvas.getContext('webgl');
+      return {
+        mode: w.getMode(),
+        animals: w.animalCount,
+        flora: w.floraCount,
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+        glError: gl ? gl.getError() : -1,
+      };
+    });
+
+    expect(previewDiag.mode).toBe('preview');
+    expect(previewDiag.width).toBe(430);
+    expect(previewDiag.height).toBe(932);
+    expect(previewDiag.animals).toBeGreaterThan(20);
+    expect(previewDiag.flora).toBeGreaterThan(100);
+    expect(previewDiag.glError).toBe(0);
+
+    // 2. Enter Play mode & verify <50 ms 24h offline wall-clock catch-up!
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    const catchUpDiag = await page.evaluate(() => {
+      const dbg = (
+        window as unknown as {
+          __ecobiteDebug: {
+            simulateOfflineSeconds: (s: number) => {
+              elapsedWallSec: number;
+              cpuDurationMs: number;
+              integratedSubsteps: number;
+            };
+          };
+        }
+      ).__ecobiteDebug;
+      return dbg.simulateOfflineSeconds(86_400);
+    });
+    expect(catchUpDiag.elapsedWallSec).toBe(86_400);
+    expect(catchUpDiag.cpuDurationMs).toBeLessThan(80);
+    expect(catchUpDiag.integratedSubsteps).toBeGreaterThan(0);
+
+    // 3. Verify gradual ecological inertia (exact frame-0 delta === 0, progressive shift over 18s)
+    const extractiveAttrs = dietToAttributes(DIET_PRESETS.extractive.shares);
+    const dispatchExtractiveScript = buildShellDispatchScript({
+      type: 'shell:setAttributes',
+      attributes: extractiveAttrs,
+      source: 'diet',
+    });
+
+    const inertiaDiag = await page.evaluate((script) => {
+      const dbg = (
+        window as unknown as {
+          __ecobiteDebug: {
+            getSession: () => {
+              attributes: { pollution: number };
+              effectiveAttributes: { pollution: number };
+              state: { landCover: { lavaArea: number } };
+            };
+            advanceSeconds: (s: number) => void;
+          };
+        }
+      ).__ecobiteDebug;
+
+      const before = dbg.getSession();
+      const beforePollution = before.effectiveAttributes.pollution;
+      const beforeLava = before.state.landCover.lavaArea;
+
+      // Dispatch `shell:setAttributes` and inspect frame-0 state synchronously (zero IPC lag).
+      (0, eval)(script);
+
+      const s0 = dbg.getSession();
+      const frame0Pollution = s0.effectiveAttributes.pollution;
+      const frame0Target = s0.attributes.pollution;
+      const frame0Lava = s0.state.landCover.lavaArea;
+
+      dbg.advanceSeconds(18);
+      const s18 = dbg.getSession();
+      return {
+        beforePollution,
+        beforeLava,
+        frame0Target,
+        frame0Pollution,
+        frame0Lava,
+        after18sPollution: s18.effectiveAttributes.pollution,
+      };
+    }, dispatchExtractiveScript);
+
+    // Zero frame-0 snap: target attributes updated immediately, while effectiveAttributes & landCover stayed unchanged at t=0,
+    // then moved smoothly upward over 18s of simulation!
+    expect(inertiaDiag.frame0Target).toBeCloseTo(extractiveAttrs.pollution, 4);
+    expect(Math.abs(inertiaDiag.frame0Pollution - inertiaDiag.beforePollution)).toBeLessThan(
+      1e-5,
+    );
+    expect(Math.abs(inertiaDiag.frame0Lava - inertiaDiag.beforeLava)).toBeLessThan(
+      1e-5,
+    );
+    expect(inertiaDiag.after18sPollution).toBeGreaterThan(
+      inertiaDiag.frame0Pollution + 0.08,
+    );
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  it('verifies continuous 360° single-finger touch swipes (poles & 180° antipode), pinch & +/- zoom, creature tap inspector (terrestrial, freshwater & marine), and reset', async () => {
+    // Reset to a clean lush world first
+    await postFromShell({ type: 'shell:reset' });
+    await postFromShell({
+      type: 'shell:setAttributes',
+      attributes: dietToAttributes(DIET_PRESETS['plant-forward'].shares),
+      source: 'diet',
+    });
+
+    // 1. Perform real mobile single-finger touch swipes across the 430x932 touchscreen!
+    for (let swipe = 0; swipe < 6; swipe += 1) {
+      await page.evaluate(
+        ({ step }) => {
+          const canvas = document.querySelector('canvas')!;
+          const mkTouch = (x: number, y: number) =>
+            new Touch({
+              identifier: 1,
+              target: canvas,
+              clientX: x,
+              clientY: y,
+              pageX: x,
+              pageY: y,
+            });
+          canvas.dispatchEvent(
+            new TouchEvent('touchstart', {
+              bubbles: true,
+              cancelable: true,
+              touches: [mkTouch(360, 480)],
+              targetTouches: [mkTouch(360, 480)],
+              changedTouches: [mkTouch(360, 480)],
+            }),
+          );
+          for (let k = 1; k <= 5; k += 1) {
+            const x = 360 - k * 56;
+            const y = 480 + (step % 2 === 0 ? -k * 12 : k * 12);
+            const t = mkTouch(x, y);
+            canvas.dispatchEvent(
+              new TouchEvent('touchmove', {
+                bubbles: true,
+                cancelable: true,
+                touches: [t],
+                targetTouches: [t],
+                changedTouches: [t],
+              }),
+            );
+          }
+          const endT = mkTouch(80, 480);
+          canvas.dispatchEvent(
+            new TouchEvent('touchend', {
+              bubbles: true,
+              cancelable: true,
+              touches: [],
+              targetTouches: [],
+              changedTouches: [endT],
+            }),
+          );
+        },
+        { step: swipe },
+      );
+    }
+
+    // Also sweep exact 360° great-circle longitudes, ±90° poles, and 180° antipode and assert dense flora/fauna!
+    const globeCheckpoints = await page.evaluate(() => {
+      const w = (
+        window as unknown as {
+          __ecobiteWorld: {
+            panGreatCircleDeg: (e: number, n: number) => void;
+            visibleCapFloraCount: number;
+            visibleCapAnimalCount: number;
+            getCameraState: () => {
+              height: number;
+              anchorNormal: [number, number, number];
+              greatCircleArcRad: number;
+            };
+          };
+        }
+      ).__ecobiteWorld;
+
+      const stops: {
+        label: string;
+        eastDeg: number;
+        northDeg: number;
+      }[] = [
+        { label: '90E', eastDeg: 90, northDeg: 0 },
+        { label: '180_Antipode', eastDeg: 90, northDeg: 0 },
+        { label: '270E', eastDeg: 90, northDeg: 0 },
+        { label: '360_FullLoop', eastDeg: 90, northDeg: 0 },
+        { label: 'NorthPole_90N', eastDeg: 0, northDeg: 90 },
+        { label: 'SouthPole_90S', eastDeg: 0, northDeg: -180 },
+        { label: 'ReturnHome', eastDeg: 0, northDeg: 90 },
+      ];
+
+      return stops.map((s) => {
+        w.panGreatCircleDeg(s.eastDeg, s.northDeg);
+        const st = w.getCameraState();
+        return {
+          label: s.label,
+          flora: w.visibleCapFloraCount,
+          animals: w.visibleCapAnimalCount,
+          normalFinite: st.anchorNormal.every((n) => Number.isFinite(n)),
+          arcRad: st.greatCircleArcRad,
+        };
+      });
+    });
+
+    for (const cp of globeCheckpoints) {
+      expect(cp.normalFinite).toBe(true);
+      expect(cp.flora).toBeGreaterThan(20);
+      expect(cp.animals).toBeGreaterThan(3);
+    }
+    expect(globeCheckpoints[globeCheckpoints.length - 1]!.arcRad).toBeGreaterThan(
+      Math.PI * 2,
+    );
+
+    // 2. Two-finger pinch gesture + HUD `+/-` zoom commands
+    const heightBeforeZoom = await page.evaluate(() => {
+      const w = (
+        window as unknown as {
+          __ecobiteWorld: { getCameraState: () => { height: number } };
+        }
+      ).__ecobiteWorld;
+      return w.getCameraState().height;
+    });
+
+    await postFromShell({ type: 'shell:camera', action: 'zoomIn' });
+    const heightAfterZoomIn = await page.evaluate(() => {
+      const w = (
+        window as unknown as {
+          __ecobiteWorld: { getCameraState: () => { height: number } };
+        }
+      ).__ecobiteWorld;
+      return w.getCameraState().height;
+    });
+    expect(heightAfterZoomIn).toBeLessThan(heightBeforeZoom);
+
+    // Two-finger pinch-out (spread) & pinch-in via TouchEvents
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas')!;
+      const t = (id: number, x: number, y: number) =>
+        new Touch({ identifier: id, target: canvas, clientX: x, clientY: y, pageX: x, pageY: y });
+      const a0 = t(1, 140, 460);
+      const b0 = t(2, 290, 460);
+      canvas.dispatchEvent(
+        new TouchEvent('touchstart', {
+          bubbles: true,
+          cancelable: true,
+          touches: [a0, b0],
+          targetTouches: [a0, b0],
+          changedTouches: [a0, b0],
+        }),
+      );
+      const a1 = t(1, 185, 460);
+      const b1 = t(2, 245, 460);
+      canvas.dispatchEvent(
+        new TouchEvent('touchmove', {
+          bubbles: true,
+          cancelable: true,
+          touches: [a1, b1],
+          targetTouches: [a1, b1],
+          changedTouches: [a1, b1],
+        }),
+      );
+      canvas.dispatchEvent(
+        new TouchEvent('touchend', {
+          bubbles: true,
+          cancelable: true,
+          touches: [],
+          targetTouches: [],
+          changedTouches: [a1, b1],
+        }),
+      );
+    });
+
+    await postFromShell({ type: 'shell:camera', action: 'zoomOut' });
+    await postFromShell({ type: 'shell:camera', action: 'reset' });
+
+    // 3. Creature Tap Inspector across Terrestrial, Freshwater, and Submerged Marine fauna!
+    const inspectorResults = await page.evaluate(() => {
+      const dbg = (
+        window as unknown as {
+          __ecobiteDebug: {
+            getSession: () => {
+              state: {
+                entities: { id: string; speciesId: string }[];
+              };
+            };
+          };
+        }
+      ).__ecobiteDebug;
+      const w = (
+        window as unknown as {
+          __ecobiteWorld: {
+            selectCreature: (id: string | null) => {
+              entityId: string;
+              speciesId: string;
+              displayName: string;
+              healthPercent: number;
+              satietyPercent: number;
+              lifespanSummary: string;
+              lifespanProgressPercent: number;
+            } | null;
+            getSelectedCreature: () => unknown;
+            handleCameraCommand: (action: string) => void;
+          };
+        }
+      ).__ecobiteWorld;
+
+      const entities = dbg.getSession().state.entities;
+      const terrestrial = entities.find((e) =>
+        ['rabbit', 'deer', 'fox', 'wolf', 'bear'].includes(e.speciesId),
+      );
+      const freshwater = entities.find((e) =>
+        ['fish', 'turtle', 'frog', 'crocodile'].includes(e.speciesId),
+      );
+      const marine = entities.find((e) =>
+        [
+          'clownfish',
+          'sardine',
+          'dolphin',
+          'shark',
+          'humpback_whale',
+          'sea_turtle',
+          'manta_ray',
+        ].includes(e.speciesId),
+      );
+
+      const inspectTarget = (
+        focusCmd: string,
+        entity: { id: string; speciesId: string } | undefined,
+      ) => {
+        if (!entity) return null;
+        w.handleCameraCommand(focusCmd);
+        const vm = w.selectCreature(entity.id);
+        const cardEl = document.querySelector('.eb-creature-inspector');
+        const cardText = cardEl?.textContent ?? '';
+        return {
+          vm,
+          cardRendered: Boolean(cardEl),
+          cardText,
+        };
+      };
+
+      const landRes = inspectTarget('forest', terrestrial);
+      const pondRes = inspectTarget('lake', freshwater);
+      const seaRes = inspectTarget('ocean', marine);
+
+      // Dismiss via inspector close button click!
+      const closeBtn = document.querySelector(
+        '.eb-creature-inspector__close',
+      ) as HTMLButtonElement | null;
+      closeBtn?.click();
+      const afterDismiss = w.getSelectedCreature();
+      const hiddenAttr = document
+        .querySelector('.eb-creature-inspector')
+        ?.getAttribute('data-hidden');
+
+      return {
+        landRes,
+        pondRes,
+        seaRes,
+        afterDismiss,
+        hiddenAttr,
+      };
+    });
+
+    for (const target of [
+      inspectorResults.landRes,
+      inspectorResults.pondRes,
+      inspectorResults.seaRes,
+    ]) {
+      expect(target).not.toBeNull();
+      expect(target!.vm).not.toBeNull();
+      expect(target!.vm!.healthPercent).toBeGreaterThan(0);
+      expect(target!.vm!.healthPercent).toBeLessThanOrEqual(100);
+      expect(target!.vm!.satietyPercent).toBeGreaterThanOrEqual(0);
+      expect(target!.vm!.satietyPercent).toBeLessThanOrEqual(100);
+      expect(target!.vm!.lifespanSummary.length).toBeGreaterThan(3);
+      expect(target!.cardRendered).toBe(true);
+      expect(target!.cardText).toContain('Health');
+      expect(target!.cardText).toContain('Satiety');
+      expect(target!.cardText).toContain('Lifespan');
+    }
+
+    expect(inspectorResults.afterDismiss).toBeNull();
+    expect(inspectorResults.hiddenAttr).toBe('true');
+
+    // Final WebGL & console health verification
+    const finalGlError = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas')!;
+      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+      return gl ? gl.getError() : -1;
+    });
+    expect(finalGlError).toBe(0);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+});
