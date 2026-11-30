@@ -1,24 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Ellipse, Path, Polygon } from 'react-native-svg';
 
 import {
-  formatAttributeLabel,
-  RandomAttributeProvider,
-  randomFoodChips,
-} from '../../attributes/random';
+  defaultFoodScanAdapter,
+  runFoodScanSafely,
+  type FoodScanAdapter,
+  type FoodScanSource,
+} from '../../adapters/foodScanAdapter';
+import { formatAttributeLabel } from '../../attributes/random';
 import type { AttributeVector } from '../../attributes/types';
 import { colors, fonts, radii, spacing } from '../../theme/tokens';
 import { ArrowRightIcon, CameraShutterIcon, SproutCrestIcon } from '../Icons';
 import { PrimaryButton } from '../PrimaryButton';
 import { BottomSheet } from './BottomSheet';
 
-type Phase = 'idle' | 'analyzing' | 'result';
+type Phase = 'idle' | 'analyzing' | 'result' | 'permission_denied' | 'error';
 
 type Props = {
   visible: boolean;
   onClose: () => void;
   onApply: (attrs: AttributeVector, chips: string[]) => void;
+  adapter?: FoodScanAdapter;
 };
 
 const CHIP_DESCRIPTIONS: Record<string, { detail: string; accent: string }> = {
@@ -46,20 +49,15 @@ const ATTRIBUTE_ORDER: (keyof AttributeVector)[] = [
 function MealViewfinderArt() {
   return (
     <Svg width="100%" height={138} viewBox="0 0 320 138">
-      {/* Warm wooden table backdrop */}
       <Ellipse cx={160} cy={72} rx={94} ry={54} fill="#E4ECE6" />
       <Ellipse cx={160} cy={70} rx={82} ry={46} fill="#FFFFFF" />
-      {/* Low-poly greens & avocado */}
       <Polygon points="108,68 130,44 156,56 144,82" fill="#5FA86B" />
       <Polygon points="122,80 148,66 164,90 132,96" fill="#2F6B4F" />
-      {/* Tortilla / grain wedges */}
       <Polygon points="164,40 198,48 182,72" fill="#E6B86A" />
       <Polygon points="184,58 216,68 192,90" fill="#D49B4B" />
-      {/* Beans & salsa accents */}
       <Circle cx={162} cy={78} r={14} fill="#5C4438" />
       <Circle cx={175} cy={88} r={9} fill="#E07A5F" />
       <Circle cx={148} cy={52} r={7} fill="#A8C96B" />
-      {/* Viewfinder corner brackets */}
       <Path
         d="M22 32V16H38M282 16H298V32M298 106V122H282M38 122H22V106"
         stroke="#2F6B4F"
@@ -71,37 +69,103 @@ function MealViewfinderArt() {
   );
 }
 
-export function FoodSheet({ visible, onClose, onApply }: Props) {
+export function FoodSheet({
+  visible,
+  onClose,
+  onApply,
+  adapter = defaultFoodScanAdapter,
+}: Props) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [progress, setProgress] = useState(0);
   const [chips, setChips] = useState<string[]>([]);
   const [attrs, setAttrs] = useState<AttributeVector | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const mountedRef = useRef(true);
+  const scanSeqRef = useRef(0);
+  const appliedRef = useRef(false);
 
-  useEffect(() => {
-    return () => {
-      timersRef.current.forEach(clearTimeout);
-    };
-  }, []);
-
-  const runMockAnalyze = () => {
+  const clearTimers = useCallback(() => {
     timersRef.current.forEach(clearTimeout);
     timersRef.current = [];
-    setPhase('analyzing');
-    setProgress(28);
+  }, []);
 
-    const seed = Date.now();
-    timersRef.current.push(
-      setTimeout(() => setProgress(72), 260),
-      setTimeout(() => {
-        const provider = new RandomAttributeProvider('food', seed);
-        setChips(randomFoodChips(seed));
-        setAttrs(provider.reroll());
-        setProgress(100);
-        setPhase('result');
-      }, 650),
-    );
-  };
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scanSeqRef.current += 1;
+      clearTimers();
+    };
+  }, [clearTimers]);
+
+  useEffect(() => {
+    if (!visible) {
+      scanSeqRef.current += 1;
+      clearTimers();
+    } else {
+      appliedRef.current = false;
+    }
+  }, [clearTimers, visible]);
+
+  const startScan = useCallback(
+    (source: FoodScanSource) => {
+      clearTimers();
+      scanSeqRef.current += 1;
+      const reqId = scanSeqRef.current;
+      appliedRef.current = false;
+      setStatusNotice(null);
+      setPhase('analyzing');
+      setProgress(28);
+
+      timersRef.current.push(
+        setTimeout(() => {
+          if (mountedRef.current && scanSeqRef.current === reqId) {
+            setProgress(72);
+          }
+        }, 120),
+      );
+
+      runFoodScanSafely(adapter, source, { seed: Date.now() + reqId * 31 })
+        .then((outcome) => {
+          if (!mountedRef.current || scanSeqRef.current !== reqId) return;
+          clearTimers();
+
+          if (outcome.status === 'ok') {
+            setChips(outcome.chips);
+            setAttrs(outcome.attrs);
+            setProgress(100);
+            setPhase('result');
+            return;
+          }
+
+          if (outcome.status === 'canceled') {
+            setProgress(0);
+            setPhase(attrs ? 'result' : 'idle');
+            return;
+          }
+
+          if (outcome.status === 'permission_denied') {
+            setProgress(0);
+            setStatusNotice(outcome.message);
+            setPhase('permission_denied');
+            return;
+          }
+
+          setProgress(0);
+          setStatusNotice(outcome.message);
+          setPhase('error');
+        })
+        .catch(() => {
+          if (!mountedRef.current || scanSeqRef.current !== reqId) return;
+          clearTimers();
+          setProgress(0);
+          setStatusNotice('Meal scan encountered an error. Try a Sample Meal Scan.');
+          setPhase('error');
+        });
+    },
+    [adapter, attrs, clearTimers],
+  );
 
   const estCalories = attrs ? Math.round(360 + attrs.energy * 340) : 0;
   const estProtein = attrs ? Math.round(12 + attrs.trophicPressure * 24) : 0;
@@ -121,6 +185,8 @@ export function FoodSheet({ visible, onClose, onApply }: Props) {
             label="Apply to Today"
             trailingIcon={<ArrowRightIcon size={17} color={colors.mist} />}
             onPress={() => {
+              if (appliedRef.current) return;
+              appliedRef.current = true;
               onApply(attrs, chips);
               onClose();
             }}
@@ -144,7 +210,7 @@ export function FoodSheet({ visible, onClose, onApply }: Props) {
           </View>
 
           <Pressable
-            onPress={runMockAnalyze}
+            onPress={() => startScan('camera')}
             accessibilityRole="button"
             accessibilityLabel="Capture or scan sample meal"
             style={({ pressed }) => [
@@ -161,15 +227,40 @@ export function FoodSheet({ visible, onClose, onApply }: Props) {
         <View style={styles.idleActions}>
           <PrimaryButton
             label="Scan Sample Meal"
-            onPress={runMockAnalyze}
+            onPress={() => startScan('sample')}
             accessibilityHint="Runs simulated meal scan via RandomAttributeProvider"
           />
           <PrimaryButton
             label="Pick Photo (Simulated)"
             variant="secondary"
-            onPress={runMockAnalyze}
+            onPress={() => startScan('library')}
             accessibilityHint="MVP simulated photo picker — no camera permission required"
           />
+        </View>
+      ) : null}
+
+      {phase === 'permission_denied' || phase === 'error' ? (
+        <View style={styles.noticeCard} accessibilityRole="alert">
+          <Text style={styles.noticeTitle}>
+            {phase === 'permission_denied'
+              ? 'Camera or Photo Access Needed'
+              : 'Could Not Read Meal Photo'}
+          </Text>
+          <Text style={styles.noticeBody}>
+            {statusNotice ??
+              'Use a Sample Meal Scan instead to keep shaping your biosphere.'}
+          </Text>
+          <View style={styles.idleActions}>
+            <PrimaryButton
+              label="Use Sample Meal Scan"
+              onPress={() => startScan('sample')}
+            />
+            <PrimaryButton
+              label="Try Photo Again"
+              variant="secondary"
+              onPress={() => startScan('library')}
+            />
+          </View>
         </View>
       ) : null}
 
@@ -252,7 +343,7 @@ export function FoodSheet({ visible, onClose, onApply }: Props) {
           <View style={styles.card}>
             <Text style={styles.sectionCaps}>BIOSPHERE ATTRIBUTE IMPACT</Text>
             {ATTRIBUTE_ORDER.map((key) => {
-              const val = attrs[key];
+              const val = Number.isFinite(attrs[key]) ? attrs[key] : 0;
               const pct = Math.round(val * 100);
               const positive = key === 'recovery' || key === 'energy';
               const barColor = positive
@@ -286,7 +377,7 @@ export function FoodSheet({ visible, onClose, onApply }: Props) {
           <PrimaryButton
             label="Scan Another Sample"
             variant="secondary"
-            onPress={runMockAnalyze}
+            onPress={() => startScan('sample')}
           />
         </View>
       ) : null}
@@ -338,6 +429,25 @@ const styles = StyleSheet.create({
   },
   idleActions: {
     gap: 10,
+  },
+  noticeCard: {
+    backgroundColor: colors.card,
+    borderRadius: radii.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(196, 90, 42, 0.28)',
+    gap: 10,
+  },
+  noticeTitle: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15,
+    color: colors.ink,
+  },
+  noticeBody: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    lineHeight: 18.5,
+    color: colors.ash,
   },
   progressCard: {
     backgroundColor: colors.card,

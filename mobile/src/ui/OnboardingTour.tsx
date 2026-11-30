@@ -34,8 +34,12 @@ export function OnboardingTour({ visible, step, onNext, onSkip }: Props) {
   const insets = useSafeAreaInsets();
   if (!visible) return null;
 
-  const current = STEPS[Math.min(step, STEPS.length - 1)]!;
-  const isLast = step >= STEPS.length - 1;
+  const safeStep =
+    typeof step === 'number' && Number.isFinite(step)
+      ? Math.max(0, Math.min(STEPS.length - 1, Math.floor(step)))
+      : 0;
+  const current = STEPS[safeStep]!;
+  const isLast = safeStep >= STEPS.length - 1;
 
   return (
     <View
@@ -47,20 +51,20 @@ export function OnboardingTour({ visible, step, onNext, onSkip }: Props) {
     >
       <View
         style={styles.card}
-        accessibilityLabel={`Onboarding step ${step + 1} of ${STEPS.length}`}
+        accessibilityLabel={`Onboarding step ${safeStep + 1} of ${STEPS.length}`}
       >
         <View style={styles.topRow}>
           <View style={styles.kickerPill}>
             <SproutCrestIcon size={14} color={colors.meadow} />
             <Text style={styles.kicker}>
-              FIELD GUIDE · {step + 1}/{STEPS.length}
+              FIELD GUIDE · {safeStep + 1}/{STEPS.length}
             </Text>
           </View>
           <View style={styles.dots}>
             {STEPS.map((s, idx) => (
               <View
                 key={s.title}
-                style={[styles.dot, idx === step && styles.dotActive]}
+                style={[styles.dot, idx === safeStep && styles.dotActive]}
               />
             ))}
           </View>

@@ -23,5 +23,17 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - run: npm ci
-      - run: npm run ci
+      - name: Install Mobile Dependencies
+        run: npm ci
+      - name: Install Headless Chromium for Embedded WorldWebView WebGL Journeys
+        run: npx playwright install --with-deps chromium
+      - name: Build Embedded 3D World Bundle
+        run: npm run world:build
+      - name: Lint & Typecheck
+        run: npm run lint && npm run typecheck
+      - name: Run Mobile Unit Tests
+        run: npm run test:unit
+      - name: Run Mobile Fuzz Test Suites
+        run: npm run test:fuzz
+      - name: Run Core Mobile User Journey & WebView WebGL Tests
+        run: npm run test:journeys

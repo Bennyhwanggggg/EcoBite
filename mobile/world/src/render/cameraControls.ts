@@ -294,8 +294,9 @@ export class PatchCameraControls {
   }
 
   private setFrameFromCoords(panX: number, panZ: number, outQuat: THREE.Quaternion): THREE.Quaternion {
+    if (!Number.isFinite(panX) || !Number.isFinite(panZ)) return outQuat;
     const d = Math.hypot(panX, panZ);
-    if (d < 1e-9) return outQuat.identity();
+    if (!Number.isFinite(d) || d < 1e-9) return outQuat.identity();
     const travel = this.scratchDir
       .set(0, 0, 0)
       .addScaledVector(this.homeEast, panX / d)
@@ -415,22 +416,24 @@ export class PatchCameraControls {
       yaw: this.yaw,
       pitch: this.pitch,
     };
-    if (typeof target.panX === 'number' || typeof target.panZ === 'number') {
+    const hasPanX = typeof target.panX === 'number' && Number.isFinite(target.panX);
+    const hasPanZ = typeof target.panZ === 'number' && Number.isFinite(target.panZ);
+    if (hasPanX || hasPanZ) {
       const cur = this.coordsFromQuat(this.frameQuat);
       this.setFrameFromCoords(
-        typeof target.panX === 'number' ? target.panX : cur.panX,
-        typeof target.panZ === 'number' ? target.panZ : cur.panZ,
+        hasPanX ? target.panX! : cur.panX,
+        hasPanZ ? target.panZ! : cur.panZ,
         this.frameQuat,
       );
     }
-    if (typeof target.height === 'number') {
+    if (typeof target.height === 'number' && Number.isFinite(target.height)) {
       this.targetHeight = THREE.MathUtils.clamp(target.height, this.minZoom, this.maxZoom);
       if (immediate) this.height = this.targetHeight;
     }
-    if (typeof target.yaw === 'number') {
+    if (typeof target.yaw === 'number' && Number.isFinite(target.yaw)) {
       this.yaw = this.transitionFrom.yaw + wrapAngleDelta(target.yaw - this.transitionFrom.yaw);
     }
-    if (typeof target.pitch === 'number') {
+    if (typeof target.pitch === 'number' && Number.isFinite(target.pitch)) {
       this.pitch = THREE.MathUtils.clamp(target.pitch, this.minPitch, this.maxPitch);
     }
     this.velEast = 0;
@@ -447,10 +450,12 @@ export class PatchCameraControls {
     biome?: BiomeFocusTarget | string,
     immediate = false,
   ): void {
+    if (typeof action !== 'string') return;
     if (this.mode !== 'play') {
       this.setMode('play', true);
     }
     const act = action.trim();
+    if (!act) return;
     const actLower = act.toLowerCase();
 
     if (act === 'zoomIn' || actLower === 'zoom_in' || actLower === 'zoomin') {
@@ -522,20 +527,25 @@ export class PatchCameraControls {
   }
 
   setPose(partial: Partial<Pick<CameraPoseState, 'panX' | 'panZ' | 'height' | 'yaw' | 'pitch'>>): void {
-    if (typeof partial.panX === 'number' || typeof partial.panZ === 'number') {
+    if (!partial || typeof partial !== 'object') return;
+    const hasPanX = typeof partial.panX === 'number' && Number.isFinite(partial.panX);
+    const hasPanZ = typeof partial.panZ === 'number' && Number.isFinite(partial.panZ);
+    if (hasPanX || hasPanZ) {
       const cur = this.coordsFromQuat(this.frameQuat);
       this.setFrameFromCoords(
-        typeof partial.panX === 'number' ? partial.panX : cur.panX,
-        typeof partial.panZ === 'number' ? partial.panZ : cur.panZ,
+        hasPanX ? partial.panX! : cur.panX,
+        hasPanZ ? partial.panZ! : cur.panZ,
         this.frameQuat,
       );
     }
-    if (typeof partial.height === 'number') {
+    if (typeof partial.height === 'number' && Number.isFinite(partial.height)) {
       this.targetHeight = THREE.MathUtils.clamp(partial.height, this.minZoom, this.maxZoom);
       this.height = this.targetHeight;
     }
-    if (typeof partial.yaw === 'number') this.yaw = partial.yaw;
-    if (typeof partial.pitch === 'number') {
+    if (typeof partial.yaw === 'number' && Number.isFinite(partial.yaw)) {
+      this.yaw = wrapAngleDelta(partial.yaw);
+    }
+    if (typeof partial.pitch === 'number' && Number.isFinite(partial.pitch)) {
       this.pitch = THREE.MathUtils.clamp(partial.pitch, this.minPitch, this.maxPitch);
     }
     this.velEast = 0;
@@ -663,7 +673,8 @@ export class PatchCameraControls {
 
   /** Orbit camera yaw and pitch in radians. */
   orbitBy(deltaYaw: number, deltaPitch: number): void {
-    this.yaw += deltaYaw;
+    if (!Number.isFinite(deltaYaw) || !Number.isFinite(deltaPitch)) return;
+    this.yaw = wrapAngleDelta(this.yaw + deltaYaw);
     this.pitch = THREE.MathUtils.clamp(
       this.pitch + deltaPitch,
       this.minPitch,
@@ -674,7 +685,7 @@ export class PatchCameraControls {
 
   /** Advance smooth great-circle pan inertia, damped pinch-zoom, preview scenic orbit, or transitions. */
   update(dt: number, reduceMotion = false): void {
-    const safeDt = Math.min(Math.max(0, dt), 0.1);
+    const safeDt = Number.isFinite(dt) ? Math.min(Math.max(0, dt), 0.1) : 0;
 
     if (this.mode === 'preview') {
       if (!reduceMotion) {
@@ -952,6 +963,7 @@ export class PatchCameraControls {
     this.touchPoints.clear();
     for (let i = 0; i < touches.length; i += 1) {
       const t = touches[i]!;
+      if (!Number.isFinite(t.clientX) || !Number.isFinite(t.clientY)) continue;
       this.touchPoints.set(t.identifier, { x: t.clientX, y: t.clientY });
     }
     if (resetMultiBaseline) {
@@ -962,6 +974,7 @@ export class PatchCameraControls {
   private handleMultiTouchMove(touches: TouchList, nowMs: number): void {
     if (touches.length === 1) {
       const t = touches[0]!;
+      if (!Number.isFinite(t.clientX) || !Number.isFinite(t.clientY)) return;
       const prev = this.touchPoints.get(t.identifier);
       if (prev) {
         const dx = t.clientX - prev.x;
@@ -976,6 +989,14 @@ export class PatchCameraControls {
     if (touches.length >= 2) {
       const a = touches[0]!;
       const b = touches[1]!;
+      if (
+        !Number.isFinite(a.clientX) ||
+        !Number.isFinite(a.clientY) ||
+        !Number.isFinite(b.clientX) ||
+        !Number.isFinite(b.clientY)
+      ) {
+        return;
+      }
       this.touchPoints.set(a.identifier, { x: a.clientX, y: a.clientY });
       this.touchPoints.set(b.identifier, { x: b.clientX, y: b.clientY });
       this.applyTwoPointStep(a.clientX, a.clientY, b.clientX, b.clientY);
@@ -996,6 +1017,14 @@ export class PatchCameraControls {
   }
 
   private applyTwoPointStep(ax: number, ay: number, bx: number, by: number): void {
+    if (
+      !Number.isFinite(ax) ||
+      !Number.isFinite(ay) ||
+      !Number.isFinite(bx) ||
+      !Number.isFinite(by)
+    ) {
+      return;
+    }
     const dist = Math.hypot(bx - ax, by - ay);
     const angle = Math.atan2(by - ay, bx - ax);
     const midX = (ax + bx) * 0.5;
@@ -1065,6 +1094,10 @@ export class PatchCameraControls {
       event.altKey ||
       event.ctrlKey;
 
+    if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) {
+      return;
+    }
+
     this.mousePointers.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY,
@@ -1088,6 +1121,9 @@ export class PatchCameraControls {
 
     const prev = this.mousePointers.get(event.pointerId);
     if (!prev) return;
+    if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) {
+      return;
+    }
 
     const next: ActivePoint = {
       x: event.clientX,

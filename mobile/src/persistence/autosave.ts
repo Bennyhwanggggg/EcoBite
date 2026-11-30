@@ -1,15 +1,119 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { DEFAULT_DIET } from '../attributes/types';
-import type { GameSessionSnapshot } from '../bridge/messages';
-import { DEFAULT_SETTINGS, type ShellSave } from './types';
+import { normalizeDiet } from '../attributes/diet';
+import { DEFAULT_DIET, type DietShares } from '../attributes/types';
+import {
+  safeJsonParse,
+  sanitizeCallouts,
+  sanitizeGameSessionSnapshot,
+  sanitizeInsightsSnapshot,
+  sanitizeTimeSeriesSamples,
+  type GameSessionSnapshot,
+  type InsightsSnapshot,
+} from '../bridge/messages';
+import { DEFAULT_SETTINGS, type AppSettings, type ShellSave } from './types';
 
 /** Exactly one save slot per device. */
 export const SAVE_KEY = 'ecobite:single-autosave';
 
 export const AUTOSAVE_INTERVAL_MS = 5000;
 
-export function createEmptyShellSave(): ShellSave {
+/** Initial backoff after a disk-full / storage write failure (`Code=640`). */
+export const INITIAL_SAVE_BACKOFF_MS = 2_000;
+
+/** Maximum exponential backoff cap on repeated disk-full errors. */
+export const MAX_SAVE_BACKOFF_MS = 60_000;
+
+export type StorageErrorCode = 'OUT_OF_SPACE' | 'STORAGE_IO_ERROR';
+
+export type PersistenceWriteResult = {
+  ok: boolean;
+  skipped?: 'unchanged' | 'backoff' | 'superseded';
+  errorCode?: StorageErrorCode;
+  nextRetryAtMs?: number;
+};
+
+export type AutosaveStatus = {
+  storageDegraded: boolean;
+  consecutiveFailures: number;
+  lastErrorCode: StorageErrorCode | null;
+  nextRetryAtMs: number;
+  inFlight: boolean;
+};
+
+type DietLegacy = {
+  plants?: unknown;
+  grains?: unknown;
+  meat?: unknown;
+  dairy?: unknown;
+  seafood?: unknown;
+  processed?: unknown;
+};
+
+let storageEpoch = 0;
+let lastWrittenFingerprint: string | null = null;
+let consecutiveFailures = 0;
+let lastErrorCode: StorageErrorCode | null = null;
+let nextRetryAtMs = 0;
+let lastWarnedBackoffAtMs = -1;
+let lastReadWarnAtMs = -1;
+
+let activeDrainPromise: Promise<PersistenceWriteResult> | null = null;
+let pendingEntry: {
+  save: ShellSave;
+  epoch: number;
+  force: boolean;
+} | null = null;
+
+export function isOutOfSpaceError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? `${error.name} ${error.message}`
+      : typeof error === 'string'
+        ? error
+        : JSON.stringify(error ?? '');
+  return /Code\s*=\s*640|NSCocoaErrorDomain.*640|NSFileWriteOutOfSpaceError|out of space|No space left on device|ENOSPC|QuotaExceededError|SQLITE_FULL/i.test(
+    message,
+  );
+}
+
+export function classifyStorageError(error: unknown): StorageErrorCode {
+  return isOutOfSpaceError(error) ? 'OUT_OF_SPACE' : 'STORAGE_IO_ERROR';
+}
+
+export function getAutosaveStatus(): AutosaveStatus {
+  return {
+    storageDegraded: consecutiveFailures > 0,
+    consecutiveFailures,
+    lastErrorCode,
+    nextRetryAtMs,
+    inFlight: activeDrainPromise !== null,
+  };
+}
+
+export function resetAutosaveStateForTests(): void {
+  storageEpoch += 1;
+  lastWrittenFingerprint = null;
+  consecutiveFailures = 0;
+  lastErrorCode = null;
+  nextRetryAtMs = 0;
+  lastWarnedBackoffAtMs = -1;
+  lastReadWarnAtMs = -1;
+  pendingEntry = null;
+}
+
+export async function flushAutosaveQueue(): Promise<void> {
+  if (activeDrainPromise) {
+    try {
+      await activeDrainPromise;
+    } catch {
+      // Never reject callers.
+    }
+  }
+}
+
+export function createEmptyShellSave(nowMs = Date.now()): ShellSave {
+  const safeNow = Number.isFinite(nowMs) && nowMs >= 0 ? nowMs : Date.now();
   return {
     version: 1,
     onboardingComplete: false,
@@ -20,106 +124,399 @@ export function createEmptyShellSave(): ShellSave {
     insightsHistory: [],
     callouts: [],
     lastInsights: null,
-    savedAt: Date.now(),
+    savedAt: safeNow,
   };
 }
 
-function isShellSave(value: unknown): value is ShellSave {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Partial<ShellSave>;
-  return v.version === 1 && typeof v.onboardingComplete === 'boolean' && !!v.settings;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-function isSerializedSession(value: unknown): value is GameSessionSnapshot {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Partial<GameSessionSnapshot>;
+function sanitizeSettings(raw: unknown): AppSettings {
+  const src = isPlainRecord(raw) ? raw : {};
+  return {
+    audioEnabled:
+      typeof src.audioEnabled === 'boolean'
+        ? src.audioEnabled
+        : DEFAULT_SETTINGS.audioEnabled,
+    reduceMotion:
+      typeof src.reduceMotion === 'boolean'
+        ? src.reduceMotion
+        : DEFAULT_SETTINGS.reduceMotion,
+  };
+}
+
+function sanitizeDietEnvelope(raw: unknown): DietShares {
+  if (!isPlainRecord(raw)) {
+    return { ...DEFAULT_DIET };
+  }
+  const clampShare = (v: unknown, fb: number) =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? Math.min(1, Math.max(0, v))
+      : fb;
+
+  if ('grains' in raw) {
+    const old = raw as DietLegacy;
+    return {
+      plants: Math.min(1, clampShare(old.plants, 0) + clampShare(old.grains, 0) * 0.5),
+      meat: clampShare(old.meat, 0.2),
+      dairy: clampShare(old.dairy, 0.15),
+      seafood: clampShare(old.seafood, 0.1),
+      processed: clampShare(old.processed, 0.15),
+    };
+  }
+
+  const sanitized: DietShares = {
+    plants: clampShare(raw.plants, DEFAULT_DIET.plants),
+    meat: clampShare(raw.meat, DEFAULT_DIET.meat),
+    dairy: clampShare(raw.dairy, DEFAULT_DIET.dairy),
+    seafood: clampShare(raw.seafood, DEFAULT_DIET.seafood),
+    processed: clampShare(raw.processed, DEFAULT_DIET.processed),
+  };
+  const sum =
+    sanitized.plants +
+    sanitized.meat +
+    sanitized.dairy +
+    sanitized.seafood +
+    sanitized.processed;
+  return sum > 0 ? sanitized : normalizeDiet(sanitized);
+}
+
+function clampTimestamp(raw: unknown, nowMs: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    return nowMs;
+  }
+  // Guard against manual clock rollbacks / future-stamped saves so elapsed time never goes negative.
+  return Math.min(raw, nowMs);
+}
+
+function clampSessionClockToNow(
+  session: GameSessionSnapshot | null,
+  nowMs: number,
+): GameSessionSnapshot | null {
+  if (!session) return null;
+  if (
+    typeof session.lastSimulatedAtMs === 'number' &&
+    session.lastSimulatedAtMs > nowMs
+  ) {
+    return {
+      ...session,
+      lastSimulatedAtMs: nowMs,
+    };
+  }
+  return session;
+}
+
+function isShellSaveEnvelope(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) return false;
+  const ver = value.version;
+  if (ver !== 1 && ver !== 2) return false;
   return (
-    typeof v.worldSeed === 'number' &&
-    typeof v.simTime === 'number' &&
-    !!v.attributes &&
-    v.version === 1
+    'onboardingComplete' in value ||
+    'settings' in value ||
+    'diet' in value ||
+    'tourStep' in value
   );
 }
 
-/** Migrate legacy world-only snapshots into the shell envelope. */
-function coerce(raw: unknown): ShellSave | null {
-  if (!raw || typeof raw !== 'object') return null;
-  if (isShellSave(raw)) {
-    const save = raw as ShellSave;
-    // Migrate old 6-group diet if present.
-    if (save.diet && 'grains' in (save.diet as object)) {
-      const old = save.diet as DietLegacy;
-      save.diet = {
-        plants: (old.plants ?? 0) + (old.grains ?? 0) * 0.5,
-        meat: old.meat ?? 0.2,
-        dairy: old.dairy ?? 0.15,
-        seafood: old.seafood ?? 0.1,
-        processed: old.processed ?? 0.15,
-      };
+function isLegacySessionEnvelope(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return (
+    (value.version === 1 || value.version === 2 || value.version === undefined) &&
+    typeof value.worldSeed === 'number' &&
+    Number.isFinite(value.worldSeed) &&
+    typeof value.simTime === 'number' &&
+    Number.isFinite(value.simTime) &&
+    isPlainRecord(value.attributes)
+  );
+}
+
+/** Migrate & deeply sanitize shell saves and legacy world-only snapshots (M1/M2/M3/v2). */
+export function coerceShellSave(raw: unknown, nowMs = Date.now()): ShellSave | null {
+  const safeNow = Number.isFinite(nowMs) && nowMs >= 0 ? nowMs : Date.now();
+  if (!isPlainRecord(raw)) return null;
+
+  if (isShellSaveEnvelope(raw)) {
+    const rawTourStep =
+      typeof raw.tourStep === 'number' && Number.isFinite(raw.tourStep)
+        ? Math.max(0, Math.min(10, Math.floor(raw.tourStep)))
+        : 0;
+    const session = clampSessionClockToNow(
+      sanitizeGameSessionSnapshot(raw.session),
+      safeNow,
+    );
+    let insightsHistory = sanitizeTimeSeriesSamples(raw.insightsHistory);
+    if (insightsHistory.length === 0 && session?.samples && session.samples.length > 0) {
+      insightsHistory = sanitizeTimeSeriesSamples(
+        session.samples.map((s) => ({
+          t: s.simTime,
+          populations: s.populations,
+          land: s.landCover,
+        })),
+      );
     }
-    return save;
+    const callouts = sanitizeCallouts(raw.callouts);
+    let lastInsights: InsightsSnapshot | null = sanitizeInsightsSnapshot(raw.lastInsights);
+    if (lastInsights) {
+      if (lastInsights.timeSeries.length === 0 && insightsHistory.length > 0) {
+        lastInsights = {
+          ...lastInsights,
+          timeSeries: insightsHistory,
+        };
+      }
+      if (
+        typeof lastInsights.lastSimulatedAtMs === 'number' &&
+        lastInsights.lastSimulatedAtMs > safeNow
+      ) {
+        lastInsights = {
+          ...lastInsights,
+          lastSimulatedAtMs: safeNow,
+        };
+      }
+    }
+
+    return {
+      version: 1,
+      onboardingComplete:
+        typeof raw.onboardingComplete === 'boolean' ? raw.onboardingComplete : false,
+      tourStep: rawTourStep,
+      settings: sanitizeSettings(raw.settings),
+      diet: sanitizeDietEnvelope(raw.diet),
+      session,
+      insightsHistory,
+      callouts,
+      lastInsights,
+      savedAt: clampTimestamp(raw.savedAt, safeNow),
+    };
   }
 
-  if (isSerializedSession(raw)) {
-    const empty = createEmptyShellSave();
+  if (isLegacySessionEnvelope(raw)) {
+    const session = clampSessionClockToNow(
+      sanitizeGameSessionSnapshot(raw),
+      safeNow,
+    );
+    if (!session) return null;
+    const empty = createEmptyShellSave(safeNow);
     return {
       ...empty,
       onboardingComplete: true,
-      session: normalizeSession(raw),
+      session,
     };
   }
+
   return null;
 }
 
-type DietLegacy = {
-  plants?: number;
-  grains?: number;
-  meat?: number;
-  dairy?: number;
-  seafood?: number;
-  processed?: number;
-};
+/** Round noisy IEEE-754 floats to 5 decimals while leaving integers & short decimals untouched. */
+function compactJsonStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, val) => {
+    if (typeof val === 'number') {
+      if (!Number.isFinite(val)) return 0;
+      const rounded = Math.round(val * 100_000) / 100_000;
+      return Object.is(rounded, -0) ? 0 : rounded;
+    }
+    return val;
+  });
+}
 
-function normalizeSession(raw: GameSessionSnapshot): GameSessionSnapshot {
+/**
+ * Prepare a lean, deduplicated disk envelope:
+ * - Caps `insightsHistory` (120) and `callouts` (20).
+ * - Avoids storing a 3rd redundant copy of `timeSeries` inside `lastInsights` when
+ *   `insightsHistory` or `session.samples` already carries it (`coerceShellSave` rehydrates it).
+ */
+function prepareDiskEnvelope(save: ShellSave, savedAt: number): ShellSave {
+  const sanitized = coerceShellSave({ ...save, savedAt }, Math.max(savedAt, Date.now())) ??
+    createEmptyShellSave(savedAt);
+
+  const hasExternalSeries =
+    sanitized.insightsHistory.length > 0 ||
+    Boolean(sanitized.session?.samples && sanitized.session.samples.length > 0);
+
+  const leanLastInsights: InsightsSnapshot | null = sanitized.lastInsights
+    ? {
+        ...sanitized.lastInsights,
+        timeSeries: hasExternalSeries
+          ? []
+          : sanitized.lastInsights.timeSeries.slice(-120),
+        callouts: sanitized.lastInsights.callouts.slice(-20),
+      }
+    : null;
+
   return {
-    worldSeed: raw.worldSeed,
-    simTime: raw.simTime,
-    attributes: raw.attributes,
-    version: 1,
-    state: raw.state ?? {
-      populations: [],
-      landCover: {
-        mountainArea: 0.12,
-        forestArea: 0.28,
-        grassArea: 0.2,
-        treeArea: 0.25,
-        waterArea: 0.2,
-        dirtArea: 0.15,
-        lavaArea: 0.05,
-        flowerArea: 0.08,
-      },
-    },
-    samples: raw.samples,
+    ...sanitized,
+    insightsHistory: sanitized.insightsHistory.slice(-120),
+    callouts: sanitized.callouts.slice(-20),
+    lastInsights: leanLastInsights,
+    savedAt,
   };
 }
 
-export async function loadShellSave(): Promise<ShellSave | null> {
-  const raw = await AsyncStorage.getItem(SAVE_KEY);
-  if (!raw) return null;
+export function computeSaveFingerprint(save: ShellSave): string {
+  const canonical = prepareDiskEnvelope(save, 0);
+  return compactJsonStringify(canonical);
+}
+
+function warnStorageFailureOncePerWindow(
+  code: StorageErrorCode,
+  retryWindowMs: number,
+  nextAllowedAtMs: number,
+): void {
+  if (lastWarnedBackoffAtMs === nextAllowedAtMs) return;
+  lastWarnedBackoffAtMs = nextAllowedAtMs;
+  const reason =
+    code === 'OUT_OF_SPACE'
+      ? 'device storage is full (NSCocoaErrorDomain Code=640 / QuotaExceeded)'
+      : 'local storage write failed';
+  // IMPORTANT: Always `console.warn` (never `console.error`, which triggers RN RedBox).
+  console.warn(
+    `[EcoBite] Autosave paused (${reason}); keeping biosphere live in memory and retrying in ${Math.round(
+      retryWindowMs / 1000,
+    )}s.`,
+  );
+}
+
+async function performSingleWrite(entry: {
+  save: ShellSave;
+  epoch: number;
+  force: boolean;
+}): Promise<PersistenceWriteResult> {
+  if (entry.epoch !== storageEpoch) {
+    return { ok: false, skipped: 'superseded' };
+  }
+
+  const now = Date.now();
+  if (!entry.force && consecutiveFailures > 0 && now < nextRetryAtMs) {
+    return {
+      ok: false,
+      skipped: 'backoff',
+      errorCode: lastErrorCode ?? 'STORAGE_IO_ERROR',
+      nextRetryAtMs,
+    };
+  }
+
+  const fingerprint = computeSaveFingerprint(entry.save);
+  if (!entry.force && fingerprint === lastWrittenFingerprint) {
+    return { ok: true, skipped: 'unchanged' };
+  }
+
+  const stampedAt =
+    typeof entry.save.savedAt === 'number' && Number.isFinite(entry.save.savedAt) && entry.save.savedAt > 0
+      ? entry.save.savedAt
+      : now;
+  const envelope = prepareDiskEnvelope(entry.save, stampedAt);
+  const serialized = compactJsonStringify(envelope);
+
   try {
-    return coerce(JSON.parse(raw));
-  } catch {
-    return null;
+    await AsyncStorage.setItem(SAVE_KEY, serialized);
+    if (entry.epoch !== storageEpoch) {
+      return { ok: false, skipped: 'superseded' };
+    }
+    lastWrittenFingerprint = fingerprint;
+    consecutiveFailures = 0;
+    lastErrorCode = null;
+    nextRetryAtMs = 0;
+    lastWarnedBackoffAtMs = -1;
+    return { ok: true };
+  } catch (error) {
+    const code = classifyStorageError(error);
+    consecutiveFailures += 1;
+    lastErrorCode = code;
+    const backoffMs = Math.min(
+      MAX_SAVE_BACKOFF_MS,
+      INITIAL_SAVE_BACKOFF_MS * Math.pow(2, Math.min(consecutiveFailures - 1, 6)),
+    );
+    nextRetryAtMs = Date.now() + backoffMs;
+    warnStorageFailureOncePerWindow(code, backoffMs, nextRetryAtMs);
+    return {
+      ok: false,
+      errorCode: code,
+      nextRetryAtMs,
+    };
   }
 }
 
-export async function saveShellSave(save: ShellSave): Promise<void> {
-  const payload: ShellSave = { ...save, savedAt: Date.now() };
-  await AsyncStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+async function drainSaveQueue(): Promise<PersistenceWriteResult> {
+  let lastResult: PersistenceWriteResult = { ok: true, skipped: 'unchanged' };
+  while (pendingEntry !== null) {
+    const current = pendingEntry;
+    pendingEntry = null;
+    lastResult = await performSingleWrite(current);
+  }
+  return lastResult;
 }
 
-export async function clearShellSave(): Promise<void> {
-  await AsyncStorage.removeItem(SAVE_KEY);
+export async function loadShellSave(nowMs = Date.now()): Promise<ShellSave | null> {
+  let raw: string | null = null;
+  try {
+    raw = await AsyncStorage.getItem(SAVE_KEY);
+  } catch {
+    if (nowMs - lastReadWarnAtMs > 30_000) {
+      lastReadWarnAtMs = nowMs;
+      console.warn(
+        '[EcoBite] Could not read saved biosphere from local storage; starting fresh in memory.',
+      );
+    }
+    return null;
+  }
+
+  if (!raw || typeof raw !== 'string') return null;
+  const parsed = safeJsonParse(raw);
+  if (!parsed) return null;
+  const coerced = coerceShellSave(parsed, nowMs);
+  if (coerced) {
+    lastWrittenFingerprint = computeSaveFingerprint(coerced);
+  }
+  return coerced;
+}
+
+/**
+ * Coalesced, single-flight, crash-proof autosave write.
+ * Never throws or rejects on `NSCocoaErrorDomain Code=640` out-of-space or I/O errors.
+ */
+export async function saveShellSave(
+  save: ShellSave,
+  options?: { force?: boolean },
+): Promise<PersistenceWriteResult> {
+  const stamped: ShellSave = {
+    ...save,
+    savedAt: Date.now(),
+  };
+
+  pendingEntry = {
+    save: stamped,
+    epoch: storageEpoch,
+    force: Boolean(options?.force),
+  };
+
+  if (!activeDrainPromise) {
+    activeDrainPromise = drainSaveQueue().finally(() => {
+      activeDrainPromise = null;
+    });
+  }
+
+  return activeDrainPromise;
+}
+
+export async function clearShellSave(): Promise<boolean> {
+  storageEpoch += 1;
+  pendingEntry = null;
+  lastWrittenFingerprint = null;
+  consecutiveFailures = 0;
+  lastErrorCode = null;
+  nextRetryAtMs = 0;
+  lastWarnedBackoffAtMs = -1;
+
+  try {
+    await AsyncStorage.removeItem(SAVE_KEY);
+    return true;
+  } catch (error) {
+    const code = classifyStorageError(error);
+    console.warn(
+      `[EcoBite] Could not clear autosave file (${code}); continuing with fresh in-memory world.`,
+    );
+    return false;
+  }
 }
 
 /** @deprecated Prefer loadShellSave — kept for tests/compat. */
@@ -129,11 +526,17 @@ export async function loadSession(): Promise<GameSessionSnapshot | null> {
 }
 
 /** @deprecated Prefer saveShellSave */
-export async function saveSession(session: GameSessionSnapshot): Promise<void> {
+export async function saveSession(
+  session: GameSessionSnapshot,
+): Promise<PersistenceWriteResult> {
   const existing = (await loadShellSave()) ?? createEmptyShellSave();
-  await saveShellSave({ ...existing, session: normalizeSession(session) });
+  const normalized = sanitizeGameSessionSnapshot(session);
+  return saveShellSave({
+    ...existing,
+    session: normalized,
+  });
 }
 
-export async function clearSession(): Promise<void> {
-  await clearShellSave();
+export async function clearSession(): Promise<boolean> {
+  return clearShellSave();
 }

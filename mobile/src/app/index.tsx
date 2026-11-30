@@ -21,6 +21,7 @@ export default function HomeScreen() {
     hasSavedWorld,
     tourStep,
     diet,
+    lastMealLabel,
     settings,
     sheet,
     setSheet,
@@ -33,6 +34,7 @@ export default function HomeScreen() {
     startPlay,
     finishTour,
     nextTourStep,
+    replayTour,
     applyDiet,
     applyMockAttributes,
     updateSettings,
@@ -74,9 +76,10 @@ export default function HomeScreen() {
 
         {sheet === 'diet' ? (
           <DietSheet
-            key={`diet-${JSON.stringify(diet)}`}
+            key={`diet-${JSON.stringify(diet)}-${lastMealLabel}`}
             visible
             diet={diet}
+            initialMealNote={lastMealLabel}
             onClose={() => setSheet(null)}
             onApply={applyDiet}
           />
@@ -114,8 +117,9 @@ export default function HomeScreen() {
             settings={settings}
             onClose={() => setSheet(null)}
             onChange={updateSettings}
+            onReplayTour={replayTour}
             onResetWorld={() => {
-              void resetWorld();
+              resetWorld().catch(() => undefined);
             }}
           />
         ) : null}

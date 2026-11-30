@@ -32,6 +32,8 @@
     "@types/three": "^0.182.0",
     "eslint": "^9.39.0",
     "eslint-config-expo": "^58.0.4",
+    "happy-dom": "^21.0.4",
+    "playwright": "^1.65.1",
     "typescript": "~5.9.2",
     "vite": "^6.3.5",
     "vitest": "^3.2.4"
@@ -46,6 +48,9 @@
     "lint": "eslint . --ext .ts,.tsx",
     "typecheck": "tsc --noEmit && tsc --noEmit -p world/tsconfig.json",
     "test": "vitest run",
-    "ci": "npm run world:build && npm run lint && npm run typecheck && npm run test"
+    "test:unit": "vitest run --exclude 'src/__tests__/fuzz/**' --exclude 'world/src/__tests__/fuzz/**' --exclude 'src/__tests__/journeys/**' --exclude 'world/src/__tests__/journeys/**'",
+    "test:fuzz": "vitest run src/__tests__/fuzz world/src/__tests__/fuzz",
+    "test:journeys": "vitest run src/__tests__/journeys world/src/__tests__/journeys",
+    "ci": "npm run world:build && npm run lint && npm run typecheck && npm run test:unit && npm run test:fuzz && npm run test:journeys"
   }
 }

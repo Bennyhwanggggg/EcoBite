@@ -1,4 +1,4 @@
-import type { AttributeVector } from './attributes/types';
+import { clampAttributeVector, type AttributeVector } from './attributes/types';
 import {
   buildWorldInsightsSnapshot,
   type InsightCallout,
@@ -58,8 +58,12 @@ declare global {
 }
 
 function postToShell(payload: unknown): void {
-  const serialized = JSON.stringify(payload);
-  window.ReactNativeWebView?.postMessage(serialized);
+  try {
+    const serialized = JSON.stringify(payload);
+    window.ReactNativeWebView?.postMessage(serialized);
+  } catch {
+    // Never allow bridge serialization/transport issues to interrupt the world loop.
+  }
 }
 
 function parseInitialParams(): { mode: CameraMode; debug: boolean } {
@@ -218,186 +222,204 @@ function start(): void {
   };
 
   const onShellMessage = (event: Event) => {
-    const msgEvent = event as MessageEvent;
-    if (
-      msgEvent.data === undefined ||
-      (msgEvent.data === lastHandledRaw && typeof msgEvent.data === 'object')
-    ) {
-      return;
-    }
-    lastHandledRaw = msgEvent.data;
-
-    let data: unknown = msgEvent.data;
-    if (typeof data === 'string') {
-      try {
-        data = JSON.parse(data);
-      } catch {
+    try {
+      const msgEvent = event as MessageEvent;
+      if (
+        msgEvent.data === undefined ||
+        (msgEvent.data === lastHandledRaw && typeof msgEvent.data === 'object')
+      ) {
         return;
       }
-    }
-    if (!data || typeof data !== 'object' || !('type' in data)) return;
-    const message = data as {
-      type: string;
-      session?: SerializedGameSession | null;
-      savedAtMs?: number;
-      nowMs?: number;
-      attributes?: AttributeVector;
-      source?: 'diet' | 'food' | 'health';
-      immediate?: boolean;
-      reduceMotion?: boolean;
-      enabled?: boolean;
-      mode?: string;
-      action?: string;
-      preset?: string;
-      target?: string;
-      biome?: BiomeFocusTarget;
-    };
+      lastHandledRaw = msgEvent.data;
 
-    if (message.type === 'shell:load') {
-      const nowMs =
-        typeof message.nowMs === 'number' && Number.isFinite(message.nowMs)
-          ? message.nowMs
-          : Date.now();
-      let caughtUpSec = 0;
-
-      if (message.session == null) {
-        loadedFromSavedSession = false;
-        session = stampSessionClock(
-          world.getMode() === 'preview'
-            ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
-            : createSession(),
-          nowMs,
-        );
-      } else {
-        loadedFromSavedSession = true;
-        let restored = deserializeSession(message.session);
-        const savedAnchorMs =
-          restored.lastSimulatedAtMs ??
-          (typeof message.savedAtMs === 'number' && Number.isFinite(message.savedAtMs)
-            ? message.savedAtMs
-            : undefined);
-
-        if (world.getMode() === 'play' && savedAnchorMs !== undefined) {
-          const catchUp = advanceSessionToWallClock(restored, {
-            lastSimulatedAtMs: savedAnchorMs,
-            nowMs,
-          });
-          restored = catchUp.session;
-          caughtUpSec = catchUp.elapsedWallSec;
+      let data: unknown = msgEvent.data;
+      if (typeof data === 'string') {
+        if (data.length === 0 || data.length > 8_000_000) return;
+        try {
+          data = JSON.parse(data);
+        } catch {
+          return;
         }
-        session = stampSessionClock(restored, nowMs);
       }
-
-      simClock.syncAnchor(nowMs);
-      prevAttrs = { ...session.attributes };
-      if (caughtUpSec >= 60) {
-        maybePushCallout(
-          `catchup-${Math.floor(session.simTime)}`,
-          'Ecosystem evolved while you were away — plants, water, and wildlife progressed in real time.',
-        );
+      if (!data || typeof data !== 'object' || Array.isArray(data) || !('type' in data)) {
+        return;
       }
-      syncVisual({ immediate: true });
-      emitInsights();
-      if (world.getMode() === 'play' && caughtUpSec >= 10) {
-        emitAutosave(nowMs);
-      }
-    }
+      const message = data as {
+        type: unknown;
+        session?: SerializedGameSession | null;
+        savedAtMs?: number;
+        nowMs?: number;
+        attributes?: AttributeVector;
+        source?: 'diet' | 'food' | 'health';
+        immediate?: boolean;
+        reduceMotion?: boolean;
+        enabled?: boolean;
+        mode?: string;
+        action?: unknown;
+        preset?: unknown;
+        target?: unknown;
+        biome?: BiomeFocusTarget;
+      };
+      if (typeof message.type !== 'string') return;
 
-    if (message.type === 'shell:setAttributes' && message.attributes) {
-      const immediate =
-        Boolean(message.immediate) ||
-        (world.getMode() === 'preview' && !loadedFromSavedSession && !message.source);
+      if (message.type === 'shell:load') {
+        const nowMs =
+          typeof message.nowMs === 'number' && Number.isFinite(message.nowMs) && message.nowMs > 0
+            ? message.nowMs
+            : Date.now();
+        let caughtUpSec = 0;
 
-      if (immediate && !loadedFromSavedSession && session.simTime < 0.25) {
-        session = createSession(session.worldSeed, message.attributes);
+        if (message.session == null) {
+          loadedFromSavedSession = false;
+          session = stampSessionClock(
+            world.getMode() === 'preview'
+              ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
+              : createSession(),
+            nowMs,
+          );
+        } else {
+          loadedFromSavedSession = true;
+          let restored = deserializeSession(message.session);
+          const savedAnchorMs =
+            restored.lastSimulatedAtMs ??
+            (typeof message.savedAtMs === 'number' && Number.isFinite(message.savedAtMs)
+              ? message.savedAtMs
+              : undefined);
+
+          if (world.getMode() === 'play' && savedAnchorMs !== undefined) {
+            const catchUp = advanceSessionToWallClock(restored, {
+              lastSimulatedAtMs: savedAnchorMs,
+              nowMs,
+            });
+            restored = catchUp.session;
+            caughtUpSec = catchUp.elapsedWallSec;
+          }
+          session = stampSessionClock(restored, nowMs);
+        }
+
+        simClock.syncAnchor(nowMs);
         prevAttrs = { ...session.attributes };
+        if (caughtUpSec >= 60) {
+          maybePushCallout(
+            `catchup-${Math.floor(session.simTime)}`,
+            'Ecosystem evolved while you were away — plants, water, and wildlife progressed in real time.',
+          );
+        }
         syncVisual({ immediate: true });
-      } else if (message.source === 'food') {
-        session = applyFood(session, message.attributes, { immediate });
-        syncVisual();
-      } else if (message.source === 'health') {
-        session = applyHealth(session, message.attributes, { immediate });
-        syncVisual();
-      } else if (message.source === 'diet') {
-        session = applyDiet(session, message.attributes, { immediate });
-        syncVisual();
-      } else {
-        session = setAttributes(session, message.attributes, { immediate });
-        syncVisual(immediate ? { immediate: true } : undefined);
+        emitInsights();
+        if (world.getMode() === 'play' && caughtUpSec >= 10) {
+          emitAutosave(nowMs);
+        }
       }
 
-      emitInsights();
-      if (world.getMode() === 'play') {
+      if (
+        message.type === 'shell:setAttributes' &&
+        message.attributes &&
+        typeof message.attributes === 'object' &&
+        !Array.isArray(message.attributes)
+      ) {
+        const safeAttrs = clampAttributeVector({
+          ...session.attributes,
+          ...message.attributes,
+        });
+        const immediate =
+          Boolean(message.immediate) ||
+          (world.getMode() === 'preview' && !loadedFromSavedSession && !message.source);
+
+        if (immediate && !loadedFromSavedSession && session.simTime < 0.25) {
+          session = createSession(session.worldSeed, safeAttrs);
+          prevAttrs = { ...session.attributes };
+          syncVisual({ immediate: true });
+        } else if (message.source === 'food') {
+          session = applyFood(session, safeAttrs, { immediate });
+          syncVisual();
+        } else if (message.source === 'health') {
+          session = applyHealth(session, safeAttrs, { immediate });
+          syncVisual();
+        } else if (message.source === 'diet') {
+          session = applyDiet(session, safeAttrs, { immediate });
+          syncVisual();
+        } else {
+          session = setAttributes(session, safeAttrs, { immediate });
+          syncVisual(immediate ? { immediate: true } : undefined);
+        }
+
+        emitInsights();
+        if (world.getMode() === 'play') {
+          emitAutosave();
+        }
+      }
+
+      if (message.type === 'shell:requestAutosave') {
         emitAutosave();
       }
-    }
 
-    if (message.type === 'shell:requestAutosave') {
-      emitAutosave();
-    }
-
-    if (message.type === 'shell:reset') {
-      const nowMs = Date.now();
-      loadedFromSavedSession = false;
-      session = stampSessionClock(createSession(nowMs % 1_000_000), nowMs);
-      simClock.syncAnchor(nowMs);
-      callouts.length = 0;
-      prevAttrs = { ...session.attributes };
-      syncVisual({ immediate: true });
-      emitInsights();
-      emitAutosave(nowMs);
-    }
-
-    if (
-      message.type === 'shell:reduceMotion' ||
-      message.type === 'shell:setReduceMotion'
-    ) {
-      const value =
-        typeof message.reduceMotion === 'boolean'
-          ? message.reduceMotion
-          : !!message.enabled;
-      world.setReduceMotion(value);
-    }
-
-    if (message.type === 'shell:mode' || message.type === 'shell:setMode') {
-      const nextMode: CameraMode = message.mode === 'preview' ? 'preview' : 'play';
-      world.setMode(nextMode);
-    }
-
-    if (message.type === 'shell:preview') {
-      world.setMode(message.enabled ? 'preview' : 'play');
-    }
-
-    const camAction = message.action ?? message.preset ?? message.target;
-    if (message.type === 'shell:camera' && camAction) {
-      world.handleCameraCommand(camAction, message.biome);
-    }
-
-    if (message.type === 'shell:pause') {
-      simPaused = true;
-      simClock.pause(Date.now());
-      world.setPaused(true);
-    }
-    if (message.type === 'shell:resume') {
-      const nowMs = Date.now();
-      const { elapsedOfflineSec } = simClock.resume(nowMs, {
-        catchUpBackgroundTime: world.getMode() === 'play',
-      });
-      if (world.getMode() === 'play' && elapsedOfflineSec >= MIN_OFFLINE_CATCHUP_SEC) {
-        const catchUp = advanceSessionToWallClock(session, {
-          lastSimulatedAtMs: simClock.getLastSimulatedAtMs(),
-          nowMs,
-        });
-        session = stampSessionClock(catchUp.session, nowMs);
+      if (message.type === 'shell:reset') {
+        const nowMs = Date.now();
+        loadedFromSavedSession = false;
+        session = stampSessionClock(createSession(nowMs % 1_000_000), nowMs);
         simClock.syncAnchor(nowMs);
-        syncVisual({ immediate: elapsedOfflineSec >= 8 });
+        callouts.length = 0;
+        prevAttrs = { ...session.attributes };
+        syncVisual({ immediate: true });
         emitInsights();
         emitAutosave(nowMs);
-      } else {
-        simClock.syncAnchor(nowMs);
       }
-      simPaused = false;
-      world.setPaused(false);
+
+      if (
+        message.type === 'shell:reduceMotion' ||
+        message.type === 'shell:setReduceMotion'
+      ) {
+        const value =
+          typeof message.reduceMotion === 'boolean'
+            ? message.reduceMotion
+            : !!message.enabled;
+        world.setReduceMotion(value);
+      }
+
+      if (message.type === 'shell:mode' || message.type === 'shell:setMode') {
+        const nextMode: CameraMode = message.mode === 'preview' ? 'preview' : 'play';
+        world.setMode(nextMode);
+      }
+
+      if (message.type === 'shell:preview') {
+        world.setMode(message.enabled ? 'preview' : 'play');
+      }
+
+      const camAction = message.action ?? message.preset ?? message.target;
+      if (message.type === 'shell:camera' && typeof camAction === 'string' && camAction.trim().length > 0) {
+        const safeBiome = typeof message.biome === 'string' ? message.biome : undefined;
+        world.handleCameraCommand(camAction, safeBiome);
+      }
+
+      if (message.type === 'shell:pause') {
+        simPaused = true;
+        simClock.pause(Date.now());
+        world.setPaused(true);
+      }
+      if (message.type === 'shell:resume') {
+        const nowMs = Date.now();
+        const { elapsedOfflineSec } = simClock.resume(nowMs, {
+          catchUpBackgroundTime: world.getMode() === 'play',
+        });
+        if (world.getMode() === 'play' && elapsedOfflineSec >= MIN_OFFLINE_CATCHUP_SEC) {
+          const catchUp = advanceSessionToWallClock(session, {
+            lastSimulatedAtMs: simClock.getLastSimulatedAtMs(),
+            nowMs,
+          });
+          session = stampSessionClock(catchUp.session, nowMs);
+          simClock.syncAnchor(nowMs);
+          syncVisual({ immediate: elapsedOfflineSec >= 8 });
+          emitInsights();
+          emitAutosave(nowMs);
+        } else {
+          simClock.syncAnchor(nowMs);
+        }
+        simPaused = false;
+        world.setPaused(false);
+      }
+    } catch {
+      // Never allow malformed bridge payloads to interrupt simulation or WebGL rendering.
     }
   };
 
@@ -462,8 +484,9 @@ function start(): void {
       emitInsights();
     },
     simulateOfflineSeconds: (seconds) => {
+      const safeSec = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
       const anchorMs = Date.now();
-      const futureMs = anchorMs + Math.max(0, seconds) * 1000;
+      const futureMs = anchorMs + safeSec * 1000;
       const res = advanceSessionToWallClock(session, {
         lastSimulatedAtMs: anchorMs,
         nowMs: futureMs,
@@ -479,7 +502,7 @@ function start(): void {
       };
     },
     applyDiet: (attrs) => {
-      session = applyDiet(session, attrs);
+      session = applyDiet(session, clampAttributeVector({ ...session.attributes, ...attrs }));
       syncVisual();
       emitInsights();
     },
@@ -494,7 +517,8 @@ function start(): void {
       emitInsights();
     },
     advanceSeconds: (seconds: number) => {
-      const steps = Math.max(0, Math.round(seconds / (1 / 30)));
+      const safeSec = Number.isFinite(seconds) ? Math.min(3600, Math.max(0, seconds)) : 0;
+      const steps = Math.max(0, Math.round(safeSec / (1 / 30)));
       for (let i = 0; i < steps; i += 1) {
         session = tick(session, 1 / 30);
       }

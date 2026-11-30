@@ -221,14 +221,430 @@ export type WorldToShellMessage =
   | { type: 'world:insights'; snapshot: InsightsSnapshot }
   | { type: 'world:error'; message: string };
 
-export function parseWorldMessage(raw: string): WorldToShellMessage | null {
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function safeJsonParse(raw: string): unknown {
+  if (typeof raw !== 'string' || raw.length === 0) return null;
   try {
-    const data = JSON.parse(raw) as WorldToShellMessage;
-    if (!data || typeof data !== 'object' || typeof data.type !== 'string') {
-      return null;
-    }
-    return data;
+    return JSON.parse(raw, (key, value) => {
+      if (DANGEROUS_OBJECT_KEYS.has(key)) return undefined;
+      return value;
+    });
   } catch {
     return null;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return true;
+}
+
+function clampUnit(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+export function sanitizeAttributeVector(
+  raw: unknown,
+  fallback: AttributeVector = {
+    landIntensity: 0.35,
+    waterDemand: 0.4,
+    trophicPressure: 0.3,
+    pollution: 0.15,
+    recovery: 0.45,
+    energy: 0.5,
+  },
+): AttributeVector {
+  const src = isPlainRecord(raw) ? raw : {};
+  return {
+    landIntensity: clampUnit(src.landIntensity, fallback.landIntensity),
+    waterDemand: clampUnit(src.waterDemand, fallback.waterDemand),
+    trophicPressure: clampUnit(src.trophicPressure, fallback.trophicPressure),
+    pollution: clampUnit(src.pollution, fallback.pollution),
+    recovery: clampUnit(src.recovery, fallback.recovery),
+    energy: clampUnit(src.energy, fallback.energy),
+  };
+}
+
+export function sanitizeLandCover(
+  raw: unknown,
+  options?: { preserveOptionalChannels?: boolean },
+): LandCover {
+  const src = isPlainRecord(raw) ? raw : {};
+  const base: LandCover = {
+    forestArea: clampUnit(src.forestArea, 0.28),
+    treeArea: clampUnit(src.treeArea, 0.25),
+    waterArea: clampUnit(src.waterArea, 0.2),
+    dirtArea: clampUnit(src.dirtArea, 0.15),
+    lavaArea: clampUnit(src.lavaArea, 0.05),
+    flowerArea: clampUnit(src.flowerArea, 0.08),
+  };
+  if (options?.preserveOptionalChannels !== false) {
+    if (typeof src.meadowArea === 'number' && Number.isFinite(src.meadowArea)) {
+      base.meadowArea = clampUnit(src.meadowArea, 0);
+    }
+    if (typeof src.grassArea === 'number' && Number.isFinite(src.grassArea)) {
+      base.grassArea = clampUnit(src.grassArea, 0);
+    }
+    if (typeof src.mountainArea === 'number' && Number.isFinite(src.mountainArea)) {
+      base.mountainArea = clampUnit(src.mountainArea, 0);
+    }
+    if (typeof src.rockArea === 'number' && Number.isFinite(src.rockArea)) {
+      base.rockArea = clampUnit(src.rockArea, 0);
+    }
+  }
+  return base;
+}
+
+export function sanitizePopulationStocks(raw: unknown): PopulationStock[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PopulationStock[] = [];
+  for (let i = 0; i < Math.min(raw.length, 256); i += 1) {
+    const item = raw[i];
+    if (!isPlainRecord(item) || typeof item.speciesId !== 'string') continue;
+    const speciesId = item.speciesId.trim();
+    if (!speciesId || DANGEROUS_OBJECT_KEYS.has(speciesId)) continue;
+    const count = Math.max(0, Math.min(100_000, finiteOr(item.count, 0)));
+    const entry: PopulationStock = { speciesId, count };
+    if (typeof item.hunger === 'number' && Number.isFinite(item.hunger)) {
+      entry.hunger = clampUnit(item.hunger, 0);
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+export function sanitizeCallouts(raw: unknown): InsightCallout[] {
+  if (!Array.isArray(raw)) return [];
+  const out: InsightCallout[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw[i];
+    if (!isPlainRecord(c)) continue;
+    if (typeof c.id !== 'string' || !c.id || typeof c.text !== 'string' || !c.text) {
+      continue;
+    }
+    out.push({
+      id: c.id.slice(0, 120),
+      at: Math.max(0, finiteOr(c.at, 0)),
+      text: c.text.slice(0, 400),
+    });
+  }
+  return out.slice(-20);
+}
+
+export function sanitizeTimeSeriesSamples(raw: unknown): TimeSeriesSample[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TimeSeriesSample[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const s = raw[i];
+    if (!isPlainRecord(s) || typeof s.t !== 'number' || !Number.isFinite(s.t)) {
+      continue;
+    }
+    const rawPops = isPlainRecord(s.populations) ? s.populations : {};
+    const populations: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rawPops)) {
+      if (DANGEROUS_OBJECT_KEYS.has(k)) continue;
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        populations[k] = Math.max(0, Math.min(100_000, v));
+      }
+    }
+    const rawLand = isPlainRecord(s.land) ? s.land : {};
+    const land: TimeSeriesLandSample = {
+      treeArea: clampUnit(rawLand.treeArea, 0),
+      waterArea: clampUnit(rawLand.waterArea, 0),
+      lavaArea: clampUnit(rawLand.lavaArea, 0),
+    };
+    for (const optKey of [
+      'forestArea',
+      'dirtArea',
+      'flowerArea',
+      'meadowArea',
+      'grassArea',
+      'mountainArea',
+      'rockArea',
+    ] as const) {
+      if (typeof rawLand[optKey] === 'number' && Number.isFinite(rawLand[optKey])) {
+        land[optKey] = clampUnit(rawLand[optKey], 0);
+      }
+    }
+    out.push({
+      t: Math.max(0, s.t),
+      populations,
+      land,
+    });
+  }
+  return out.slice(-120);
+}
+
+const VALID_DAY_PHASES = new Set<DayCyclePhaseId>([
+  'night',
+  'dawn',
+  'morning',
+  'midday',
+  'golden_hour',
+  'twilight',
+]);
+
+export function sanitizeInsightsSnapshot(raw: unknown): InsightsSnapshot | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.simTime !== 'number' || !Number.isFinite(raw.simTime)) {
+    return null;
+  }
+
+  let dayCycle: DayCycleTelemetry | undefined;
+  if (isPlainRecord(raw.dayCycle)) {
+    const dc = raw.dayCycle;
+    const phase =
+      typeof dc.phase === 'string' && VALID_DAY_PHASES.has(dc.phase as DayCyclePhaseId)
+        ? (dc.phase as DayCyclePhaseId)
+        : 'midday';
+    const localHour = ((finiteOr(dc.localHour, 12) % 24) + 24) % 24;
+    dayCycle = {
+      localHour,
+      formattedClock:
+        typeof dc.formattedClock === 'string' && dc.formattedClock.trim().length > 0
+          ? dc.formattedClock.slice(0, 32)
+          : '12:00 PM',
+      phase,
+      phaseLabel:
+        typeof dc.phaseLabel === 'string' && dc.phaseLabel.trim().length > 0
+          ? dc.phaseLabel.slice(0, 48)
+          : 'Midday Sun',
+      isNight: typeof dc.isNight === 'boolean' ? dc.isNight : phase === 'night',
+    };
+  }
+
+  let botanical: BotanicalTelemetry | undefined;
+  if (isPlainRecord(raw.botanical)) {
+    const b = raw.botanical;
+    botanical = {
+      totalStands: Math.max(0, Math.round(finiteOr(b.totalStands, 0))),
+      activeSpeciesCount: Math.max(0, Math.round(finiteOr(b.activeSpeciesCount, 0))),
+      ...(typeof b.catalogSpeciesTotal === 'number' && Number.isFinite(b.catalogSpeciesTotal)
+        ? { catalogSpeciesTotal: Math.max(1, Math.round(b.catalogSpeciesTotal)) }
+        : {}),
+      ...(typeof b.meanHealth === 'number' && Number.isFinite(b.meanHealth)
+        ? { meanHealth: clampUnit(b.meanHealth, 1) }
+        : {}),
+      ...(typeof b.floweringCount === 'number' && Number.isFinite(b.floweringCount)
+        ? { floweringCount: Math.max(0, Math.round(b.floweringCount)) }
+        : {}),
+      ...(typeof b.fruitingCount === 'number' && Number.isFinite(b.fruitingCount)
+        ? { fruitingCount: Math.max(0, Math.round(b.fruitingCount)) }
+        : {}),
+      ...(Array.isArray(b.groups)
+        ? {
+            groups: b.groups
+              .filter(isPlainRecord)
+              .map((g) => ({
+                id: (typeof g.id === 'string' ? g.id : 'canopy_trees') as BotanicalBucketId,
+                label: typeof g.label === 'string' ? g.label.slice(0, 64) : 'Flora',
+                standCount: Math.max(0, Math.round(finiteOr(g.standCount, 0))),
+                speciesCount: Math.max(0, Math.round(finiteOr(g.speciesCount, 0))),
+                ...(typeof g.catalogCount === 'number' && Number.isFinite(g.catalogCount)
+                  ? { catalogCount: Math.max(0, Math.round(g.catalogCount)) }
+                  : {}),
+              })),
+          }
+        : {}),
+    };
+  }
+
+  let pond: PondTelemetry | undefined;
+  if (isPlainRecord(raw.pond)) {
+    const p = raw.pond;
+    const risk =
+      p.hypoxiaRisk === 'none' || p.hypoxiaRisk === 'moderate' || p.hypoxiaRisk === 'severe'
+        ? p.hypoxiaRisk
+        : undefined;
+    pond = {
+      dissolvedOxygen: clampUnit(p.dissolvedOxygen, 0.8),
+      floatingCover: clampUnit(p.floatingCover, 0.15),
+      underwaterLight: clampUnit(p.underwaterLight, 0.7),
+      ...(typeof p.submergedBiomass === 'number' && Number.isFinite(p.submergedBiomass)
+        ? { submergedBiomass: clampUnit(p.submergedBiomass, 0.4) }
+        : {}),
+      ...(typeof p.plantDetritus === 'number' && Number.isFinite(p.plantDetritus)
+        ? { plantDetritus: clampUnit(p.plantDetritus, 0.1) }
+        : {}),
+      ...(risk ? { hypoxiaRisk: risk } : {}),
+    };
+  }
+
+  let marine: MarineTelemetry | undefined;
+  if (isPlainRecord(raw.marine)) {
+    const m = raw.marine;
+    const risk =
+      m.hypoxiaRisk === 'none' || m.hypoxiaRisk === 'moderate' || m.hypoxiaRisk === 'severe'
+        ? m.hypoxiaRisk
+        : undefined;
+    marine = {
+      temperatureC: finiteOr(m.temperatureC, 20.6),
+      pH: finiteOr(m.pH, 8.12),
+      dissolvedOxygenMgL: Math.max(0, finiteOr(m.dissolvedOxygenMgL, 7.6)),
+      salinityPsu: Math.max(0, finiteOr(m.salinityPsu, 34.8)),
+      nitrateLoad: clampUnit(m.nitrateLoad, 0.1),
+      turbidity: clampUnit(m.turbidity, 0.1),
+      plasticLoad: clampUnit(m.plasticLoad, 0.05),
+      carbonateSaturation: Math.max(0, finiteOr(m.carbonateSaturation, 3.45)),
+      acousticDisturbance: clampUnit(m.acousticDisturbance, 0.05),
+      ...(risk ? { hypoxiaRisk: risk } : {}),
+      ...(typeof m.coralBleachingIndex === 'number' &&
+      Number.isFinite(m.coralBleachingIndex)
+        ? { coralBleachingIndex: clampUnit(m.coralBleachingIndex, 0) }
+        : {}),
+    };
+  }
+
+  return {
+    simTime: Math.max(0, Math.min(1e10, raw.simTime)),
+    ...(typeof raw.lastSimulatedAtMs === 'number' &&
+    Number.isFinite(raw.lastSimulatedAtMs) &&
+    raw.lastSimulatedAtMs > 0
+      ? { lastSimulatedAtMs: raw.lastSimulatedAtMs }
+      : {}),
+    ...(dayCycle ? { dayCycle } : {}),
+    populations: sanitizePopulationStocks(raw.populations),
+    landCover: sanitizeLandCover(raw.landCover),
+    ...(botanical ? { botanical } : {}),
+    ...(pond ? { pond } : {}),
+    ...(marine ? { marine } : {}),
+    timeSeries: sanitizeTimeSeriesSamples(raw.timeSeries),
+    callouts: sanitizeCallouts(raw.callouts),
+  };
+}
+
+export function sanitizeGameSessionSnapshot(raw: unknown): GameSessionSnapshot | null {
+  if (!isPlainRecord(raw)) return null;
+  if (
+    typeof raw.worldSeed !== 'number' ||
+    !Number.isFinite(raw.worldSeed) ||
+    typeof raw.simTime !== 'number' ||
+    !Number.isFinite(raw.simTime) ||
+    !isPlainRecord(raw.attributes)
+  ) {
+    return null;
+  }
+
+  const attributes = sanitizeAttributeVector(raw.attributes);
+  const rawState = isPlainRecord(raw.state) ? raw.state : null;
+
+  const state: GameSessionState = rawState
+    ? {
+        ...rawState,
+        populations: sanitizePopulationStocks(rawState.populations),
+        landCover: sanitizeLandCover(rawState.landCover),
+        ...(isPlainRecord(rawState.effectiveAttributes)
+          ? {
+              effectiveAttributes: sanitizeAttributeVector(
+                rawState.effectiveAttributes,
+                attributes,
+              ),
+            }
+          : {}),
+      }
+    : {
+        populations: [],
+        landCover: {
+          mountainArea: 0.12,
+          forestArea: 0.28,
+          grassArea: 0.2,
+          treeArea: 0.25,
+          waterArea: 0.2,
+          dirtArea: 0.15,
+          lavaArea: 0.05,
+          flowerArea: 0.08,
+        },
+      };
+
+  const samples: SimSample[] | undefined = Array.isArray(raw.samples)
+    ? raw.samples
+        .filter(
+          (s): s is Record<string, unknown> =>
+            isPlainRecord(s) &&
+            typeof s.simTime === 'number' &&
+            Number.isFinite(s.simTime),
+        )
+        .slice(-120)
+        .map((s) => {
+          const pops: Record<string, number> = {};
+          if (isPlainRecord(s.populations)) {
+            for (const [k, v] of Object.entries(s.populations)) {
+              if (DANGEROUS_OBJECT_KEYS.has(k)) continue;
+              if (typeof v === 'number' && Number.isFinite(v)) {
+                pops[k] = Math.max(0, Math.min(100_000, v));
+              }
+            }
+          }
+          return {
+            simTime: Math.max(0, s.simTime as number),
+            populations: pops,
+            landCover: sanitizeLandCover(s.landCover),
+          };
+        })
+    : undefined;
+
+  return {
+    worldSeed: raw.worldSeed >>> 0 === raw.worldSeed ? raw.worldSeed : raw.worldSeed >>> 0,
+    simTime: Math.max(0, Math.min(1e10, raw.simTime)),
+    ...(typeof raw.lastSimulatedAtMs === 'number' &&
+    Number.isFinite(raw.lastSimulatedAtMs) &&
+    raw.lastSimulatedAtMs > 0
+      ? { lastSimulatedAtMs: raw.lastSimulatedAtMs }
+      : {}),
+    ...(typeof raw.localHour === 'number' && Number.isFinite(raw.localHour)
+      ? { localHour: ((raw.localHour % 24) + 24) % 24 }
+      : {}),
+    attributes,
+    ...(isPlainRecord(raw.effectiveAttributes)
+      ? {
+          effectiveAttributes: sanitizeAttributeVector(
+            raw.effectiveAttributes,
+            attributes,
+          ),
+        }
+      : {}),
+    state,
+    ...(samples !== undefined ? { samples } : {}),
+    version: 1,
+  };
+}
+
+export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 8_000_000) {
+    return null;
+  }
+  const parsed = safeJsonParse(raw);
+  if (!isPlainRecord(parsed) || typeof parsed.type !== 'string') {
+    return null;
+  }
+
+  switch (parsed.type) {
+    case 'world:ready':
+      return { type: 'world:ready' };
+    case 'world:error': {
+      const msg =
+        typeof parsed.message === 'string' && parsed.message.trim().length > 0
+          ? parsed.message.slice(0, 500)
+          : 'World runtime error';
+      return { type: 'world:error', message: msg };
+    }
+    case 'world:autosave': {
+      const session = sanitizeGameSessionSnapshot(parsed.session);
+      if (!session) return null;
+      return { type: 'world:autosave', session };
+    }
+    case 'world:insights': {
+      const snapshot = sanitizeInsightsSnapshot(parsed.snapshot);
+      if (!snapshot) return null;
+      return { type: 'world:insights', snapshot };
+    }
+    default:
+      return null;
   }
 }

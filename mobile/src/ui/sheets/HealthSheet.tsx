@@ -1,7 +1,14 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
+import {
+  defaultHealthSyncAdapter,
+  runHealthSyncSafely,
+  type HealthActivityCategoryId,
+  type HealthSyncAdapter,
+  type SanitizedHealthMetrics,
+} from '../../adapters/healthSyncAdapter';
 import {
   formatAttributeLabel,
   RandomAttributeProvider,
@@ -11,19 +18,19 @@ import { colors, fonts, radii, touch } from '../../theme/tokens';
 import {
   ArrowRightIcon,
   HeartLeafIcon,
-  LockLinkIcon,
   SproutCrestIcon,
   WaterDropIcon,
 } from '../Icons';
 import { PrimaryButton } from '../PrimaryButton';
 import { BottomSheet } from './BottomSheet';
 
-type CategoryId = 'movement' | 'heart' | 'recovery';
+type CategoryId = HealthActivityCategoryId;
 
 type Props = {
   visible: boolean;
   onClose: () => void;
   onApply: (attrs: AttributeVector) => void;
+  adapter?: HealthSyncAdapter;
 };
 
 const WORKOUT_TYPES: Record<CategoryId, string[]> = {
@@ -42,9 +49,10 @@ const ATTRIBUTE_ORDER: (keyof AttributeVector)[] = [
 ];
 
 function ActivityRing({ score }: { score: number }) {
+  const safeScore = Number.isFinite(score) ? Math.max(0, Math.min(100, Math.round(score))) : 50;
   const radius = 34;
   const circumference = 2 * Math.PI * radius;
-  const clamped = Math.max(0.08, Math.min(1, score / 100));
+  const clamped = Math.max(0.08, Math.min(1, safeScore / 100));
   const strokeDashoffset = circumference * (1 - clamped);
 
   return (
@@ -73,35 +81,115 @@ function ActivityRing({ score }: { score: number }) {
         />
       </Svg>
       <View pointerEvents="none" style={styles.ringCenter}>
-        <Text style={styles.ringValue}>{score}%</Text>
+        <Text style={styles.ringValue}>{safeScore}%</Text>
         <Text style={styles.ringSub}>Vitality</Text>
       </View>
     </View>
   );
 }
 
-export function HealthSheet({ visible, onClose, onApply }: Props) {
+export function HealthSheet({
+  visible,
+  onClose,
+  onApply,
+  adapter = defaultHealthSyncAdapter,
+}: Props) {
   const [category, setCategory] = useState<CategoryId>('movement');
   const [rollCount, setRollCount] = useState(1);
   const [attrs, setAttrs] = useState<AttributeVector>(() =>
     new RandomAttributeProvider('health', 0x11e1_7001).reroll(),
   );
+  const [syncedMetrics, setSyncedMetrics] =
+    useState<SanitizedHealthMetrics | null>(null);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncingReqId, setSyncingReqId] = useState<number | null>(null);
+
+  const mountedRef = useRef(true);
+  const syncSeqRef = useRef(0);
+  const appliedRef = useRef(false);
+  const isSyncing = visible && syncingReqId !== null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      syncSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      appliedRef.current = false;
+    } else {
+      syncSeqRef.current += 1;
+    }
+  }, [visible]);
+
+  const handleClose = useCallback(() => {
+    syncSeqRef.current += 1;
+    setSyncingReqId(null);
+    onClose();
+  }, [onClose]);
 
   const reroll = (nextCat: CategoryId = category) => {
     const nextRoll = rollCount + 1;
     setCategory(nextCat);
     setRollCount(nextRoll);
+    setSyncedMetrics(null);
+    setSyncNotice(null);
     setAttrs(
       new RandomAttributeProvider('health', 0x11e1_7001 + nextRoll * 97).reroll(),
     );
   };
 
-  const activeMinutes = Math.round(22 + attrs.energy * 46);
-  const kcalDelta = Math.round(130 + attrs.energy * 240);
-  const recoveryScore = Math.round(52 + attrs.recovery * 45);
-  const activityList = WORKOUT_TYPES[category];
-  const activityName =
-    activityList[Math.round(attrs.energy * 10 + rollCount) % activityList.length]!;
+  const handleSyncHealth = useCallback(() => {
+    syncSeqRef.current += 1;
+    const reqId = syncSeqRef.current;
+    setSyncingReqId(reqId);
+    setSyncNotice(null);
+
+    runHealthSyncSafely(adapter, {
+      seed: Date.now() + reqId * 53,
+      category,
+    })
+      .then((outcome) => {
+        if (!mountedRef.current || syncSeqRef.current !== reqId) return;
+        setSyncingReqId(null);
+
+        if (outcome.status === 'ok') {
+          setSyncedMetrics(outcome.metrics);
+          setAttrs(outcome.metrics.attributes);
+          setCategory(outcome.metrics.category);
+          return;
+        }
+
+        setSyncNotice(outcome.message);
+      })
+      .catch(() => {
+        if (!mountedRef.current || syncSeqRef.current !== reqId) return;
+        setSyncingReqId(null);
+        setSyncNotice(
+          'Could not read health metrics right now. Simulated workout values remain active.',
+        );
+      });
+  }, [adapter, category]);
+
+  const safeEnergy = Number.isFinite(attrs.energy) ? Math.max(0, Math.min(1, attrs.energy)) : 0.5;
+  const safeRecovery = Number.isFinite(attrs.recovery) ? Math.max(0, Math.min(1, attrs.recovery)) : 0.5;
+
+  const activeMinutes = syncedMetrics
+    ? syncedMetrics.workoutMinutes
+    : Math.round(22 + safeEnergy * 46);
+  const kcalDelta = Math.round(130 + safeEnergy * 240);
+  const recoveryScore = syncedMetrics
+    ? syncedMetrics.vitalityScore
+    : Math.round(52 + safeRecovery * 45);
+  const activityList = WORKOUT_TYPES[category] ?? WORKOUT_TYPES.movement;
+  const safeActivityIdx =
+    ((Math.round(safeEnergy * 10 + rollCount) % activityList.length) +
+      activityList.length) %
+    activityList.length;
+  const activityName = activityList[safeActivityIdx] ?? 'Trail Hike';
 
   return (
     <BottomSheet
@@ -109,7 +197,7 @@ export function HealthSheet({ visible, onClose, onApply }: Props) {
       title="Exercise influence"
       subtitle="Activity that shapes your day — simulated until native Health connects."
       accentColor={colors.water}
-      onClose={onClose}
+      onClose={handleClose}
       disclaimer="Coming later: Apple Health & Health Connect sync. Values are simulated in MVP; small moves, real impact — not medical advice."
       footer={
         <PrimaryButton
@@ -117,8 +205,10 @@ export function HealthSheet({ visible, onClose, onApply }: Props) {
           variant="water"
           trailingIcon={<ArrowRightIcon size={17} color={colors.mist} />}
           onPress={() => {
+            if (appliedRef.current) return;
+            appliedRef.current = true;
             onApply(attrs);
-            onClose();
+            handleClose();
           }}
         />
       }
@@ -185,7 +275,9 @@ export function HealthSheet({ visible, onClose, onApply }: Props) {
 
         <View style={styles.workoutMetricsCol}>
           <View style={styles.workoutPill}>
-            <Text style={styles.workoutPillText}>SIMULATED WORKOUT</Text>
+            <Text style={styles.workoutPillText}>
+              {syncedMetrics ? 'SYNCED ACTIVITY SNAPSHOT' : 'SIMULATED WORKOUT'}
+            </Text>
           </View>
           <Text style={styles.workoutTitle}>{activityName}</Text>
           <View style={styles.metricRowInline}>
@@ -199,24 +291,44 @@ export function HealthSheet({ visible, onClose, onApply }: Props) {
         </View>
       </View>
 
+      {syncNotice ? (
+        <View style={styles.noticeCard} accessibilityRole="alert">
+          <Text style={styles.noticeText}>{syncNotice}</Text>
+        </View>
+      ) : null}
+
       {/* Exercise-derived metric grid */}
       <View style={styles.metricsGrid}>
         <View style={styles.metricTile}>
-          <Text style={styles.tileKey}>Active Minutes</Text>
-          <Text style={styles.tileVal}>{activeMinutes} min</Text>
+          <Text style={styles.tileKey}>
+            {syncedMetrics ? 'Steps Today' : 'Active Minutes'}
+          </Text>
+          <Text style={styles.tileVal}>
+            {syncedMetrics
+              ? syncedMetrics.steps.toLocaleString()
+              : `${activeMinutes} min`}
+          </Text>
         </View>
         <View style={styles.metricTile}>
-          <Text style={styles.tileKey}>Energy Influence</Text>
-          <Text style={styles.tileVal}>+{kcalDelta} kcal</Text>
+          <Text style={styles.tileKey}>
+            {syncedMetrics ? 'Sleep Restored' : 'Energy Influence'}
+          </Text>
+          <Text style={styles.tileVal}>
+            {syncedMetrics ? `${syncedMetrics.sleepHours} hr` : `+${kcalDelta} kcal`}
+          </Text>
         </View>
         <View style={styles.metricTile}>
           <Text style={styles.tileKey}>Recovery Score</Text>
           <Text style={styles.tileVal}>{recoveryScore}%</Text>
         </View>
         <View style={styles.metricTile}>
-          <Text style={styles.tileKey}>Activity Type</Text>
+          <Text style={styles.tileKey}>
+            {syncedMetrics ? 'Workout Duration' : 'Activity Type'}
+          </Text>
           <Text style={styles.tileVal} numberOfLines={1}>
-            {activityName.split(' ').slice(-1)[0]}
+            {syncedMetrics
+              ? `${syncedMetrics.workoutMinutes} min`
+              : activityName.split(' ').slice(-1)[0]}
           </Text>
         </View>
       </View>
@@ -239,7 +351,7 @@ export function HealthSheet({ visible, onClose, onApply }: Props) {
         </View>
 
         {ATTRIBUTE_ORDER.map((key) => {
-          const val = attrs[key];
+          const val = Number.isFinite(attrs[key]) ? Math.max(0, Math.min(1, attrs[key])) : 0;
           const pct = Math.round(val * 100);
           const highlight = key === 'energy' || key === 'recovery';
           const barColor = highlight ? colors.water : colors.leaf;
@@ -264,13 +376,16 @@ export function HealthSheet({ visible, onClose, onApply }: Props) {
         })}
       </View>
 
-      {/* Locked native Health integration CTA */}
       <PrimaryButton
-        label="Connect Health App — Coming Later"
-        variant="locked"
-        disabled
-        leadingIcon={<LockLinkIcon size={16} color={colors.ash} />}
-        onPress={() => undefined}
+        label={
+          isSyncing
+            ? 'Syncing Steps, Sleep & Workouts…'
+            : 'Sync Steps, Sleep & Workouts (Simulated)'
+        }
+        variant="secondary"
+        disabled={isSyncing}
+        onPress={handleSyncHealth}
+        accessibilityHint="Syncs simulated mobile steps, sleep, and workout minutes"
       />
     </BottomSheet>
   );
@@ -399,6 +514,19 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 12,
     color: colors.ash,
+  },
+  noticeCard: {
+    backgroundColor: 'rgba(58, 139, 184, 0.09)',
+    borderRadius: radii.md,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(58, 139, 184, 0.26)',
+  },
+  noticeText: {
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: colors.ink,
   },
   metricsGrid: {
     flexDirection: 'row',
