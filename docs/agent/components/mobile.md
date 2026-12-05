@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-05** — Recognize meal photos on device (28 files) (PR #27). Touched components: mobile. Top path buckets: mobile (25), docs (2), infra (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-01** — Add one-command local mobile start (9 files) (PR #25). Touched components: mobile. Top path buckets: mobile (5), README.md (1), docs (1), package.json (1), scripts (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files) (PR #23). Touched components: mobile. Top path buckets: mobile (13). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files) (PR #22). Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-11-29** — Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files) (PR #16). Touched components: mobile. Top path buckets: mobile (21). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files) (PR #15). Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Add botanical metadata catalog and procedural low-poly 3D flora models (7 files) (PR #14). Touched components: mobile. Top path buckets: mobile (7). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-11-29** — Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files) (PR #13). Touched components: mobile. Top path buckets: mobile (10). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

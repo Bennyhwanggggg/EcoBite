@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-05 — Recognize meal photos on device (28 files) (PR #27)
+
+- **What:** Recognize meal photos on device (28 files)
+- **Why:** Camera and photo-library scans now classify the selected image bytes on the phone. The old URI-hash placeholder is gone.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (25), docs (2), infra (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-05 — Add safe Terraform cloud scaffold (11 files) (PR #26)
 
 - **What:** Add safe Terraform cloud scaffold (11 files)
