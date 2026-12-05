@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-06 — Document the on-device EcoBite tech stack (4 files) (PR #28)
+
+- **What:** Document the on-device EcoBite tech stack (4 files)
+- **Why:** Adds [`docs/tech-stack.md`](https://github.com/Bennyhwanggggg/EcoBite/blob/cursor/tech-stack-docs-d9bf/docs/tech-stack.md), a stack description checked against the current app code:
+- **Keep in mind:** Touched components: shared/docs. Top path buckets: docs (2), README.md (1), infra (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-05 — Recognize meal photos on device (28 files) (PR #27)
 
 - **What:** Recognize meal photos on device (28 files)
