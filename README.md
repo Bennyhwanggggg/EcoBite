@@ -12,6 +12,8 @@ By combining immersive gameplay, ecological simulation, and interactive learning
 
 The playable client lives in [`mobile/`](./mobile/) — an Expo app that hosts a Three.js world (see `mobile/README.md` for architecture).
 
+How the Expo shell, on-device meal recognition, Three.js world, autosave, tests, Mobile CI, and Terraform scaffold fit together: [`docs/tech-stack.md`](./docs/tech-stack.md).
+
 ### Local start
 
 Prerequisites:

@@ -2,6 +2,8 @@
 
 EcoBite is a **mobile-only** Expo + React Native app. There is no separate web app, backend service, or API server in this repo today.
 
+The component map, meal and health data flow, simulation boundaries, Mobile CI path filters, and Terraform scaffold are in [`tech-stack.md`](./tech-stack.md). This page is the command guide.
+
 ## Quick start from a fresh clone
 
 Prerequisites:

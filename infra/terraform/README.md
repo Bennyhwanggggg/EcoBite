@@ -72,7 +72,7 @@ This is intentionally narrow because the repo currently confirms GitHub Actions 
 - **Apple/Google store records:** manage in App Store Connect and Google Play Console until release automation is explicitly introduced.
 - **Netlify:** not used by this mobile-only repo today.
 - **Backend/API/database/storage/functions/domains/analytics:** absent from repo config today.
-- **Food image analysis:** the current flow is local and simulated. It uses no on-device model, image bytes, backend, API key, or nutrition database. Mock `camera` / `library` URIs are hashed into deterministic random seeds, then `RandomAttributeProvider('food')` rolls app-side attributes. A real image-to-nutrition pipeline would need a product decision on on-device vs cloud inference, plus any selected API/functions/server, temporary image storage, nutrition/ML provider credentials, privacy/data-retention controls, and monitoring before Terraform can honestly manage those resources.
+- **Food image analysis:** camera and library photos are classified on device with the bundled Food-101 model. Sample Meal Scan is a local random preset and does not read a photo. See [`docs/tech-stack.md`](../../docs/tech-stack.md). This Terraform root does not manage an upload bucket, food API, or nutrition database.
 
 ## Prerequisites for local validation
 
