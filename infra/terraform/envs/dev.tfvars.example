@@ -1,0 +1,14 @@
+# Copy to dev.tfvars for local planning only. Do not commit real tfvars files.
+
+github_owner      = "Bennyhwanggggg"
+github_repository = "EcoBite"
+
+# Leave disabled until you have:
+# 1. reviewed the plan,
+# 2. configured a GitHub token with the minimum repository permissions needed, and
+# 3. imported or intentionally created every variable listed below.
+manage_github_actions_variables = false
+
+# Non-secret repository variables only. No repository variables are confirmed
+# from the repo today, so the default is intentionally empty.
+github_actions_variables = {}
