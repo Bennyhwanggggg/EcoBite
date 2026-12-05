@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-05 — Add safe Terraform cloud scaffold (11 files) (PR #26)
+
+- **What:** Add safe Terraform cloud scaffold (11 files)
+- **Why:** Add an empty-by-default Terraform root under `infra/terraform` with GitHub provider wiring and optional management for non-secret GitHub Actions repository variables.
+- **Keep in mind:** Touched components: shared/docs. Top path buckets: infra (10), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-01 — Add one-command local mobile start (9 files) (PR #25)
 
 - **What:** Add one-command local mobile start (9 files)
