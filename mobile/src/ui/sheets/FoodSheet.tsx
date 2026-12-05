@@ -5,6 +5,7 @@ import Svg, { Circle, Ellipse, Path, Polygon } from 'react-native-svg';
 import {
   defaultFoodScanAdapter,
   runFoodScanSafely,
+  type FoodRecognitionInfo,
   type FoodScanAdapter,
   type FoodScanSource,
 } from '../../adapters/foodScanAdapter';
@@ -35,6 +36,10 @@ const CHIP_DESCRIPTIONS: Record<string, { detail: string; accent: string }> = {
   Fruit: { detail: 'Fresh seasonal citrus & berries', accent: '#E07A5F' },
   'Processed snack': { detail: 'Salted corn crisps, packaged', accent: '#C45A2A' },
   Nuts: { detail: 'Roasted almonds & seeds', accent: '#8B6A4A' },
+  'Unrecognized meal': {
+    detail: 'Neutral estimate — this photo was not confidently recognized',
+    accent: '#8A8175',
+  },
 };
 
 const ATTRIBUTE_ORDER: (keyof AttributeVector)[] = [
@@ -80,6 +85,10 @@ export function FoodSheet({
   const [chips, setChips] = useState<string[]>([]);
   const [attrs, setAttrs] = useState<AttributeVector | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [recognitionMode, setRecognitionMode] = useState<FoodRecognitionInfo['mode'] | null>(
+    null,
+  );
+  const [activeSource, setActiveSource] = useState<FoodScanSource>('sample');
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mountedRef = useRef(true);
   const scanSeqRef = useRef(0);
@@ -115,6 +124,8 @@ export function FoodSheet({
       const reqId = scanSeqRef.current;
       appliedRef.current = false;
       setStatusNotice(null);
+      setRecognitionMode(null);
+      setActiveSource(source);
       setPhase('analyzing');
       setProgress(28);
 
@@ -134,6 +145,8 @@ export function FoodSheet({
           if (outcome.status === 'ok') {
             setChips(outcome.chips);
             setAttrs(outcome.attrs);
+            setRecognitionMode(outcome.recognition?.mode ?? null);
+            setStatusNotice(outcome.message ?? null);
             setProgress(100);
             setPhase('result');
             return;
@@ -178,7 +191,7 @@ export function FoodSheet({
       title="What you ate"
       subtitle="Snap a photo or run a sample scan. We translate meal attributes into biosphere pressure."
       onClose={onClose}
-      disclaimer="Honesty note: Meal breakdown and attribute values are simulated in MVP until the on-device food model ships."
+      disclaimer="Meal photos are recognized on this device and are not uploaded. If the model is unsure, EcoBite uses a neutral estimate. Sample Meal Scan does not use a photo. These figures are ecological estimates, not nutrition advice."
       footer={
         phase === 'result' && attrs ? (
           <PrimaryButton
@@ -200,12 +213,22 @@ export function FoodSheet({
         <View style={styles.viewfinderMeta}>
           <View style={styles.viewfinderTextCol}>
             <Text style={styles.viewfinderTitle}>
-              {phase === 'result' ? 'Sample Meal Captured' : 'Meal Viewfinder'}
+              {phase === 'result'
+                ? recognitionMode === 'model'
+                  ? 'Meal recognized'
+                  : recognitionMode === 'fallback'
+                    ? 'Neutral estimate'
+                    : 'Sample meal captured'
+                : 'Meal viewfinder'}
             </Text>
             <Text style={styles.viewfinderSub}>
               {phase === 'result'
-                ? 'Tap shutter to scan a different plate'
-                : 'No camera permission needed in MVP'}
+                ? recognitionMode === 'model'
+                  ? 'Recognized on this device'
+                  : recognitionMode === 'fallback'
+                    ? 'The photo stayed on this device'
+                    : 'Sample meal, not a photo'
+                : 'Camera and library photos stay on this device'}
             </Text>
           </View>
 
@@ -228,13 +251,13 @@ export function FoodSheet({
           <PrimaryButton
             label="Scan Sample Meal"
             onPress={() => startScan('sample')}
-            accessibilityHint="Runs simulated meal scan via RandomAttributeProvider"
+            accessibilityHint="Builds a sample meal without using the camera or the on-device model"
           />
           <PrimaryButton
-            label="Pick Photo (Simulated)"
+            label="Pick Meal Photo"
             variant="secondary"
             onPress={() => startScan('library')}
-            accessibilityHint="MVP simulated photo picker — no camera permission required"
+            accessibilityHint="Opens your photo library. Recognition runs on this device and the photo is not uploaded."
           />
         </View>
       ) : null}
@@ -274,7 +297,9 @@ export function FoodSheet({
             <View style={[styles.progressFill, { width: `${progress}%` }]} />
           </View>
           <Text style={styles.progressHint}>
-            Estimating food-group shares & ecological footprint
+            {activeSource === 'sample'
+              ? 'Building a sample meal for the biosphere'
+              : 'Running the on-device food model'}
           </Text>
         </View>
       ) : null}
@@ -284,15 +309,36 @@ export function FoodSheet({
           {/* Detected Foods Card */}
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
-              <Text style={styles.sectionCaps}>DETECTED FOODS</Text>
+              <Text style={styles.sectionCaps}>
+                {recognitionMode === 'fallback'
+                  ? 'NEUTRAL ESTIMATE'
+                  : recognitionMode === 'sample'
+                    ? 'SAMPLE MEAL'
+                    : 'DETECTED FOODS'}
+              </Text>
               <View style={styles.simPill}>
-                <Text style={styles.simPillText}>Simulated</Text>
+                <Text style={styles.simPillText}>
+                  {recognitionMode === 'model'
+                    ? 'On device'
+                    : recognitionMode === 'fallback'
+                      ? 'Estimate'
+                      : recognitionMode === 'sample'
+                        ? 'Sample'
+                        : 'Simulated'}
+                </Text>
               </View>
             </View>
 
+            {recognitionMode === 'fallback' && statusNotice ? (
+              <Text style={styles.foodDetail}>{statusNotice}</Text>
+            ) : null}
+
             {chips.map((chip) => {
               const meta = CHIP_DESCRIPTIONS[chip] ?? {
-                detail: 'Mixed culinary ingredient',
+                detail:
+                  recognitionMode === 'model'
+                    ? 'Recognized on this device'
+                    : 'Mixed culinary ingredient',
                 accent: colors.moss,
               };
               return (
@@ -311,7 +357,13 @@ export function FoodSheet({
                   </View>
                   <View style={styles.tagBadge}>
                     <Text style={[styles.tagBadgeText, { color: meta.accent }]}>
-                      Mock
+                      {recognitionMode === 'model'
+                        ? 'Seen'
+                        : recognitionMode === 'fallback'
+                          ? 'Estimate'
+                          : recognitionMode === 'sample'
+                            ? 'Sample'
+                            : 'Mock'}
                     </Text>
                   </View>
                 </View>

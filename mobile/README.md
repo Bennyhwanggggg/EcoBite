@@ -21,7 +21,7 @@ mobile/
   src/app/           Expo Router screens (title → tour → play)
   src/bridge/        RN ↔ WebView messages + WorldWebView
   src/ui/            Title, FAB chrome, diet/food/health/insights/settings sheets
-  src/attributes/    Diet + RandomAttributeProvider (mock food/health)
+  src/attributes/    Diet shares plus on-device food attributes; health input is still mocked
   src/insights/      Callouts + land-cover helpers
   src/persistence/   Single-slot AsyncStorage autosave (interval + background)
   src/state/         Game controller (bridge + sheets + save)

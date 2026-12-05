@@ -559,7 +559,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
 
     // 3. Thrown picker / corrupt image error -> shows inline fallback notice
     mode = 'error';
-    expect(await sheet.pressByLabel('Pick Photo (Simulated)')).toBe(true);
+    expect(await sheet.pressByLabel('Pick Meal Photo')).toBe(true);
     await act(async () => {
       await Promise.resolve();
     });

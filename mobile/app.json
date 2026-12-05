@@ -34,7 +34,15 @@
       "expo-router",
       "expo-asset",
       "expo-font",
-      "expo-splash-screen"
+      "expo-splash-screen",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "EcoBite reads a meal photo on this device to estimate ecological impact. Photos are not uploaded.",
+          "cameraPermission": "EcoBite uses the camera to recognize a meal on this device. Photos are not uploaded.",
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }
