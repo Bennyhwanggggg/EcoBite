@@ -1,0 +1,13 @@
+# Copy to prod.tfvars only after Benny has confirmed the production account
+# boundaries and state storage. Do not commit real tfvars files.
+
+github_owner      = "Bennyhwanggggg"
+github_repository = "EcoBite"
+
+# Keep production read-only by default. Turn this on only after importing any
+# existing repository variables and reviewing a no-op plan.
+manage_github_actions_variables = false
+
+# Non-secret repository variables only. Store secrets in GitHub Actions,
+# Expo/EAS, Apple, or Google managed secret stores instead of Terraform state.
+github_actions_variables = {}
