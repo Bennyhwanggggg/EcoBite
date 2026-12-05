@@ -16,7 +16,7 @@ EcoBite is currently a **mobile-only Expo app**. The repo does not declare a hos
 | Optional GitHub Actions secrets | `AGENT_CONTEXT_OPENAI_API_KEY` and `OPENAI_API_KEY` are referenced in `.github/workflows/agent-context-update.yml`. | Likely external repo secrets. Do not store secret values in Terraform state unless Benny explicitly accepts that state-management risk. |
 | Expo mobile app config | `mobile/app.json` declares the Expo app name, slug, scheme, bundle identifier, and Android package. | App identity lives in Expo config. EAS cloud resources are not declared in Terraform. |
 | Mobile-only local Three.js world | `mobile/README.md` and `docs/development.md` describe an embedded local world bundle. | No cloud resource to manage. |
-| Mock food image flow | `mobile/src/ui/sheets/FoodSheet.tsx` calls `mobile/src/adapters/foodScanAdapter.ts`, which creates mock `ecobite-mock://...jpg` URIs and simulated food attributes. | No upload, backend, storage, nutrition API, or secret to manage. |
+| On-device food recognition | `mobile/src/ui/sheets/FoodSheet.tsx` calls `mobile/src/adapters/foodScanAdapter.ts`, which classifies local photo bytes with `mobile/assets/models/food101/`. | No upload, backend, storage, nutrition API, or secret to manage. |
 
 ### Likely external but not confirmable without account access
 

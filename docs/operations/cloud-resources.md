@@ -14,7 +14,7 @@ Terraform scaffolding lives in [`infra/terraform/`](../../infra/terraform/). It 
 - **Optional GitHub Actions secret names** — `AGENT_CONTEXT_OPENAI_API_KEY` and `OPENAI_API_KEY` are referenced by the updater workflow for optional LLM summaries.
 - **Expo app config** — `mobile/app.json` declares app identity (`EcoBite`, `ecobite`, `com.ecobite.app`) and mobile assets/plugins.
 - **Local mobile world bundle** — `mobile/README.md` and `docs/development.md` document the embedded Three.js world used by the mobile app.
-- **Mock food image flow** — `mobile/src/ui/sheets/FoodSheet.tsx` calls `mobile/src/adapters/foodScanAdapter.ts`, which creates mock local URIs and simulated food attributes.
+- **On-device food recognition** — `mobile/src/ui/sheets/FoodSheet.tsx` calls `mobile/src/adapters/foodScanAdapter.ts`, which classifies photo bytes with the bundled Food-101 model in `mobile/assets/models/food101/`. No image upload, nutrition API, or API key.
 
 ### Resources likely external but not confirmable without account access
 
@@ -30,7 +30,7 @@ Terraform scaffolding lives in [`infra/terraform/`](../../infra/terraform/). It 
 - **Web hosting:** no product web deployment is declared; Expo/browser URLs are development tooling only.
 - **Backend/API:** no server, API routes, services, functions, or backend deploy config.
 - **Database/storage:** no database migrations, object storage config, buckets, or persistence service; MVP persistence is local autosave.
-- **Image upload or nutrition analysis service:** no image upload endpoint, object bucket, ML model API, nutrition database API, or API key is configured.
+- **Image upload or nutrition analysis service:** no image upload endpoint, object bucket, cloud ML API, nutrition database API, or API key is configured. Meal recognition runs on device from `mobile/assets/models/food101/`.
 - **Domains/DNS:** no custom domain or DNS config.
 - **Analytics:** no analytics SDK/provider config found.
 - **Required env vars:** no checked-in `.env` file and `docs/development.md` says no required API keys for local development.
@@ -54,133 +54,29 @@ Terraform does **not** manage workflow YAML, GitHub Actions secrets, Expo/EAS, A
 
 ## Food image flow today
 
-Benny's current "food image" path is a local MVP simulation. It does not upload an image, read real image bytes, call a backend, or use an API key.
+Meal photos are recognized **on device**. The app does not upload an image, call a backend, or use an API key.
 
-### Files and functions involved
+### Files involved
 
-- `mobile/src/ui/sheets/FoodSheet.tsx`
-  - `FoodSheet` renders the "What you ate" bottom sheet.
-  - `startScan(source)` calls `runFoodScanSafely(adapter, source, { seed })`.
-  - The shutter button calls `startScan('camera')`.
-  - "Pick Photo (Simulated)" calls `startScan('library')`.
-  - "Scan Sample Meal" calls `startScan('sample')`.
-  - On success, "Apply to Today" calls `onApply(attrs, chips)`.
-- `mobile/src/adapters/foodScanAdapter.ts`
-  - `createDefaultFoodScanAdapter()` builds the default mock adapter.
-  - `captureCamera()` creates a synthetic URI like `ecobite-mock://camera/meal-123456.jpg`.
-  - `pickFromLibrary()` creates a synthetic URI like `ecobite-mock://library/plate-123456.jpg`.
-  - `analyzeUri(uri, source, seed)` validates the URI string, hashes it with `hashStringToSeed`, and returns a simulated scan result.
-  - `buildSimulatedScanResult(seed, source, uri)` uses `RandomAttributeProvider('food', seed)` plus `randomFoodChips(seed)`.
-  - `runFoodScanSafely()` catches adapter errors and sanitizes attributes/chips so the UI never receives malformed output.
-- `mobile/src/attributes/random.ts`
-  - `RandomAttributeProvider('food')` produces the mock food attribute vector.
-  - `randomFoodChips()` selects 2-4 labels from a fixed local pool.
-  - `formatAttributeLabel()` formats attribute names in the sheet.
-- `mobile/src/attributes/types.ts`
-  - Defines the `AttributeVector` fields used by the food scan result.
-- `mobile/src/state/useGameController.ts`
-  - `applyMockAttributes(attrs, 'food')` blends food attributes into the current world attributes.
-  - `pushAttributes(..., source: 'food')` posts `shell:setAttributes` to the embedded world and persists the local autosave.
-  - `scanFood()` exists for controller/test flows and can auto-apply results.
-- `mobile/src/app/index.tsx`
-  - Wires `FoodSheet.onApply` to `applyMockAttributes(attrs, 'food')`.
-- `mobile/src/__tests__/journeys/mobileUserJourneys.test.tsx`
-  - Covers permission denied, canceled picker, corrupt/error fallback, successful scan, and apply behavior using a controlled test adapter.
+- `mobile/src/ui/sheets/FoodSheet.tsx` — shutter calls `startScan('camera')`, "Pick Meal Photo" calls `startScan('library')`, and "Scan Sample Meal" calls `startScan('sample')`.
+- `mobile/src/adapters/foodScanAdapter.ts` — asks for the existing camera or library permission, reads image bytes, and maps a recognized Food-101 class through `dietToAttributes`. A model failure or confidence below 0.30 returns one neutral meal estimate. That estimate does not hash the URI.
+- `mobile/src/foodRecognition/` — JPEG decode, 224×224 preprocess, and the TypeScript MobileNetV2 runtime.
+- `mobile/assets/models/food101/food101-mobilenet-v2.bin` — Apache-2.0 quantized weights, about 2.3 MiB. See `NOTICE.md` in that folder.
+- `mobile/src/state/useGameController.ts` — still blends the resulting `AttributeVector` into the local world and autosave. Nothing leaves the device.
 
-### Whether the image leaves the device/local app
+Sample Meal Scan is still a no-photo simulation. It is labeled as a sample in the sheet and does not pretend to be recognition.
 
-No. In the default app path there is no real image selection or capture yet:
+### Whether the image leaves the device
 
-- no `expo-image-picker`, camera module, upload client, `fetch`, `FormData`, nutrition SDK, or image-analysis API is used in the food scan adapter;
-- `camera` and `library` sources create `ecobite-mock://...jpg` strings, not real image files;
-- `analyzeUri()` validates and hashes the URI string only;
-- the generated attributes are sent to the local embedded world and local autosave path.
-
-There is also no on-device food-recognition model. The adapter does not load TensorFlow Lite, Core ML, ML Kit, Vision, ONNX, or any bundled model file. The "scan" is app-side mock logic.
+No. `expo-image-picker` selects a local photo, `expo-image-manipulator` resizes it on device, and the bundled model reads those pixels. There is no `fetch`, upload client, object bucket, nutrition API, or cloud inference step.
 
 ### Backend/cloud/API keys used
 
-None. The food image flow uses local TypeScript code only. There is no backend, storage bucket, function, ML API, nutrition API, or required environment variable for food scans today.
+None for food recognition. Terraform should not add a food-recognition function, bucket, or secret for the current app. If a later product decision moves recognition to the cloud, update this inventory before adding provider resources.
 
 ### Attributes produced
 
-Successful scans produce:
-
-- `attrs: AttributeVector`
-  - `landIntensity`
-  - `waterDemand`
-  - `trophicPressure`
-  - `pollution`
-  - `recovery`
-  - `energy`
-- `chips: string[]` from a local food-label pool:
-  - `Leafy greens`
-  - `Whole grains`
-  - `Legumes`
-  - `Dairy`
-  - `Poultry`
-  - `Red meat`
-  - `Fish`
-  - `Fruit`
-  - `Processed snack`
-  - `Nuts`
-- `source: 'sample' | 'camera' | 'library'`
-- optional `uri` containing the mock URI string
-
-The UI also derives display-only estimates from the attributes:
-
-- estimated calories: `360 + energy * 340`
-- estimated protein: `12 + trophicPressure * 24`
-- estimated fiber: `6 + recovery * 16`
-- recovery index percentage: `recovery * 100`
-
-### Exact mock inference/mapping logic
-
-The current implementation is **not static** and **not image-byte derived**. It is deterministic/randomized mock data:
-
-1. `FoodSheet.startScan(source)` calls `runFoodScanSafely()` with a seed based on `Date.now() + reqId * 31`.
-2. For `source === 'sample'`, `scanSample(seed)` passes that seed straight to `buildSimulatedScanResult(seed, 'sample')`.
-3. For `source === 'camera'`, `captureCamera(seed)`:
-   - creates a Mulberry32 RNG with `createRng(seed)`;
-   - builds a synthetic URI: `ecobite-mock://camera/meal-${Math.floor(rng() * 1_000_000)}.jpg`;
-   - sends that URI to `analyzeUri(mockUri, 'camera', seed)`.
-4. For `source === 'library'`, `pickFromLibrary(seed)`:
-   - creates a Mulberry32 RNG with `createRng(seed ^ 0x55aa_1234)`;
-   - builds a synthetic URI: `ecobite-mock://library/plate-${Math.floor(rng() * 1_000_000)}.jpg`;
-   - sends that URI to `analyzeUri(mockUri, 'library', seed)`.
-5. `analyzeUri(uri, source, seed)`:
-   - validates that the string is 8-2048 chars, has no control characters, does not contain `corrupt`, `invalid`, `broken`, or `truncated`, and matches an allowed URI scheme (`file`, `content`, `ph`, `assets-library`, `data`, or `ecobite-mock`);
-   - hashes `uri.trim()` into a numeric seed with `hashStringToSeed()`, starting from `(fallbackSeed >>> 0) ^ 0x811c9dc5`, XORing each character code, and multiplying by `0x01000193`.
-6. `buildSimulatedScanResult(resolvedSeed, source, uri)`:
-   - converts the seed to an unsigned 32-bit `safeSeed` or falls back to `0xf00d_a11e`;
-   - creates `new RandomAttributeProvider('food', safeSeed)`;
-   - calls `provider.reroll()` and clamps/merges the result over `DEFAULT_ATTRIBUTES`;
-   - calls `randomFoodChips(safeSeed)`.
-7. `RandomAttributeProvider('food')` rolls these ranges using the seeded Mulberry32 RNG:
-   - `landIntensity`: `0.2 + r() * 0.6`
-   - `waterDemand`: `0.15 + r() * 0.55`
-   - `trophicPressure`: `0.1 + r() * 0.7`
-   - `pollution`: `0.05 + r() * 0.5`
-   - `recovery`: `0.1 + r() * 0.7`
-   - `energy`: `0.2 + r() * 0.5`
-   - each value is clamped to `[0, 1]`.
-8. `randomFoodChips(safeSeed)` uses the same seeded RNG style to pick 2-4 labels from the local fixed food-label pool.
-9. `runFoodScanSafely()` sanitizes the outcome again by clamp-merging attributes with `DEFAULT_ATTRIBUTES`, limiting chips to six non-empty strings, and substituting random chips if none are returned.
-
-So: same seed/URI string means the same attributes and chips; different time seeds or generated mock URIs produce different-looking mock results. No model, API, nutrition database, EXIF, pixels, or image bytes participate in the calculation.
-
-### What a real image-to-nutrition pipeline would need
-
-A real pipeline would be a product and infrastructure expansion, not a Terraform resource that exists today. It would require decisions about:
-
-1. **On-device vs cloud inference** — on-device keeps images local but needs a packaged model and mobile performance budget; cloud inference requires upload, auth, storage/privacy controls, and network fallback.
-2. **Image capture/selection** — likely Expo image/camera permissions, file-size bounds, HEIC/JPEG handling, and user consent copy.
-3. **Nutrition/food recognition source** — ML model, third-party food-recognition API, nutrition database, or a hybrid.
-4. **Backend contract if cloud-based** — upload endpoint, signed URLs or direct upload, result schema, retries, rate limiting, and abuse protection.
-5. **Cloud resources if cloud-based** — API/functions or server, object storage for temporary images if needed, secret manager/API keys, monitoring/logging, data retention/deletion policy, and possibly a database for audit/history.
-6. **Mobile safety** — offline fallback to the current mock/sample scan, transparent "estimated" copy, and no clinical nutrition claims.
-
-Terraform scope should stay unchanged until those choices are made. If Benny chooses a cloud pipeline later, the Terraform inventory should be updated to include the selected provider, storage, API/function layer, secrets handling, and import/state plan.
+A confident class becomes diet shares (plants, meat, dairy, seafood, processed) and then the existing `AttributeVector` (`landIntensity`, `waterDemand`, `trophicPressure`, `pollution`, `recovery`, `energy`). Chips include the dish name plus the food groups that drive those shares. The neutral fallback uses the balanced diet preset and the chip `Unrecognized meal`.
 
 ## Safe operating guide
 
