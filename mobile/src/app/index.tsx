@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { WorldWebView, type WorldBridgeHandle } from '../bridge/WorldWebView';
 import { useGameController } from '../state/useGameController';
 import { colors } from '../theme/tokens';
+import { FatalErrorScreen } from '../ui/FatalErrorScreen';
 import { HudChrome } from '../ui/HudChrome';
 import { OnboardingTour } from '../ui/OnboardingTour';
 import { TitleScreen } from '../ui/TitleScreen';
@@ -30,6 +31,9 @@ export default function HomeScreen() {
     insights,
     eventLog,
     eventsNewSinceSeq,
+    fatalError,
+    retryAfterFatalError,
+    startNewAfterFailedLoad,
     controlCamera,
     onWorldMessage,
     startPlay,
@@ -176,6 +180,15 @@ export default function HomeScreen() {
             eventLog={eventLog}
             newSinceSeq={eventsNewSinceSeq}
             onClose={() => setSheet(null)}
+          />
+        ) : null}
+
+        {/* Last, so it covers the world, the HUD and the title screen. */}
+        {fatalError ? (
+          <FatalErrorScreen
+            error={fatalError}
+            onRetry={retryAfterFatalError}
+            onStartNew={startNewAfterFailedLoad}
           />
         ) : null}
       </View>

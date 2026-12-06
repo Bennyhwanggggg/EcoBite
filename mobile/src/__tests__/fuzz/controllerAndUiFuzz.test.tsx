@@ -17,6 +17,7 @@ import {
   MAX_EVENT_LOG_ENTRIES,
   MAX_EVENT_TEXT_LENGTH,
 } from '../../events/eventLog';
+import { mealEventRef, syncMealEvents } from '../../events/mealEvents';
 import { buildInsightsViewModel } from '../../insights/insightsModel';
 import { buildHudTopStatusModel } from '../../ui/hudModel';
 import { buildManualMealDraft } from '../../meals/foodCatalog';
@@ -284,6 +285,8 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
 
         const actionRoll = Math.floor(rng() * 13);
         let resetThisAction = false;
+        const loggedMealIds: string[] = [];
+        const removedMealIds: string[] = [];
         await act(async () => {
           switch (actionRoll) {
             case 0: {
@@ -307,9 +310,15 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
               const op = rng();
               if (op < 0.3) {
                 const logged = ctrl.logMeal(buildManualMealDraft({ text: rng() > 0.5 ? text : note }));
-                if (logged) expect(Array.from(logged.name).length).toBeLessThanOrEqual(80);
+                if (logged) {
+                  expect(Array.from(logged.name).length).toBeLessThanOrEqual(80);
+                  loggedMealIds.push(logged.id);
+                }
               } else if (op < 0.5) {
-                ctrl.logMeal(buildManualMealDraft({ text: note, pickedFoodIds: [pick(), pick()] }));
+                const logged = ctrl.logMeal(
+                  buildManualMealDraft({ text: note, pickedFoodIds: [pick(), pick()] }),
+                );
+                if (logged) loggedMealIds.push(logged.id);
               } else if (op < 0.7) {
                 // A hostile draft straight into the controller, twice (rapid double-tap).
                 const hostile = {
@@ -329,8 +338,9 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
                     energy: rng(),
                   },
                 } as unknown as MealDraft;
-                ctrl.logMeal(hostile);
-                ctrl.logMeal(hostile);
+                for (const logged of [ctrl.logMeal(hostile), ctrl.logMeal(hostile)]) {
+                  if (logged) loggedMealIds.push(logged.id);
+                }
                 ctrl.logMeal(null);
                 ctrl.logMeal(undefined);
               } else if (op < 0.85) {
@@ -340,7 +350,9 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
                 ctrl.correctMeal('missing-meal', 'steak' as unknown as unknown[]);
               } else {
                 const target = ctrl.meals[Math.floor(rng() * (ctrl.meals.length + 1))];
-                expect(typeof ctrl.removeMeal(target?.id ?? 'missing-meal')).toBe('boolean');
+                const removed = ctrl.removeMeal(target?.id ?? 'missing-meal');
+                expect(typeof removed).toBe('boolean');
+                if (removed && target) removedMealIds.push(target.id);
               }
               break;
             }
@@ -489,11 +501,14 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
               break;
             }
             case 12: {
-              // World runtime errors land in the event history, never in a banner
+              // World runtime errors block the screen and land in the event history
               ctrl.onWorldMessage({
                 type: 'world:error',
                 message: rng() > 0.5 ? `WebGL context lost #${i % 3}` : ('' as string),
               });
+              const way = rng();
+              if (way < 0.4) ctrl.retryAfterFatalError();
+              else if (way < 0.6) ctrl.startNewAfterFailedLoad();
               if (rng() > 0.6) ctrl.setSheet('events');
               if (rng() > 0.8) ctrl.clearEventLog();
               break;
@@ -566,6 +581,24 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
         if (resetThisAction) {
           expect(log.events).toEqual([]);
           expect(log.seq).toBe(0);
+          expect(snap.fatalError).toBeNull();
+        }
+
+        // Meal rows: one per logged meal, none for a removed meal, and all worded
+        // the way the meal history is now.
+        const refs = log.events.flatMap((e) => (e.ref ? [e.ref] : []));
+        expect(new Set(refs).size).toBe(refs.length);
+        for (const id of loggedMealIds) {
+          if (!removedMealIds.includes(id)) expect(refs).toContain(mealEventRef(id));
+        }
+        for (const id of removedMealIds) {
+          expect(refs).not.toContain(mealEventRef(id));
+        }
+        expect(syncMealEvents(log, snap.meals, snap.legacyBaseline)).toBe(log);
+
+        // A fatal error is one of the known kinds, and only a world error can arise here.
+        if (snap.fatalError) {
+          expect(snap.fatalError.kind).toBe('world');
         }
 
         const insVm = buildInsightsViewModel(snap.insights);

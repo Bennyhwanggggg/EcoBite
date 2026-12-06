@@ -212,7 +212,7 @@ Shell messages the world handles include `shell:ready`, `shell:mode` (`preview` 
 
 There is one save slot. [`autosave.ts`](../mobile/src/persistence/autosave.ts) stores a version-3 `ShellSave` JSON blob in AsyncStorage under `ecobite:single-autosave`.
 
-The blob holds onboarding progress, tour step, settings, the meal history (`meals`, up to 60 records), an optional `legacyBaseline`, the serialized world session, up to 120 insight samples, up to 20 callouts, the last insights snapshot, the event log behind the notification bell (up to 120 entries, 30-day retention), and `savedAt`. Future `lastSimulatedAtMs` and meal times are clamped to now so elapsed time does not go negative. Meal records are sanitized on every load and write.
+The blob holds onboarding progress, tour step, settings, the meal history (`meals`, up to 60 records), an optional `legacyBaseline`, the serialized world session, up to 120 insight samples, up to 20 callouts, the last insights snapshot, the event log behind the notification bell (up to 120 entries, 30-day retention; one row per logged meal, kept in step with the meal history), and `savedAt`. Future `lastSimulatedAtMs` and meal times are clamped to now so elapsed time does not go negative. Meal records are sanitized on every load and write.
 
 `coerceShellSave` also accepts a version 1 or 2 shell envelope and an older world-only session. Those were written when the player set diet shares with sliders and presets, and they hold no meals. Migration:
 
@@ -223,6 +223,8 @@ The blob holds onboarding progress, tour step, settings, the meal history (`meal
 - The migrated blob is written on the next autosave, without the old `diet` field. `migratedAt` is kept, so the fade does not restart.
 
 Writes are single-flight. A newer save replaces the pending one. Unchanged payloads are skipped by fingerprint. Numbers are rounded to 5 decimal places before compare and write. The in-memory `saveRef` updates before the disk write, so a storage failure leaves the running world intact.
+
+A save that exists but cannot be opened is not treated as a fresh start. `readShellSave` reports `storage` (the device read failed) or `damaged` (what came back is not a usable save), and the shell holds a blocking screen: try again, or start a new world. Nothing is written over the save until the player chooses. A world error from the WebView blocks the same way, with a reload. Both are also logged to the event log.
 
 Failures do not throw. Out-of-space errors (`Code=640`, `ENOSPC`, `QuotaExceededError`, `SQLITE_FULL`, and the same family) and other I/O errors set a storage warning. Retry backoff starts at 2 seconds and doubles up to 60 seconds. The shell also asks for an autosave every 5 seconds during play and tour, and again when the app backgrounds.
 

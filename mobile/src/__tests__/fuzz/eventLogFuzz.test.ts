@@ -7,6 +7,7 @@ import {
 } from '../../events/eventHistoryModel';
 import {
   appendEvent,
+  appendRefEvent,
   categorizeCallout,
   countUnreadEvents,
   createEmptyEventLog,
@@ -14,6 +15,8 @@ import {
   MAX_EVENT_AGE_MS,
   MAX_EVENT_LOG_ENTRIES,
   MAX_EVENT_TEXT_LENGTH,
+  removeRefEvent,
+  rewriteRefEvent,
   sanitizeEventLog,
   type EventLog,
   type WorldEventCategory,
@@ -62,6 +65,10 @@ function findProblems(log: EventLog, nowMs: number): string[] {
   check(Number.isInteger(log.seq) && log.seq >= 0, 'seq');
   check(log.readSeq >= 0 && log.readSeq <= log.seq, 'readSeq');
   check(new Set(log.events.map((e) => e.id)).size === log.events.length, 'duplicate ids');
+  const refs = log.events.flatMap((e) => ('ref' in e ? [e.ref] : []));
+  check(new Set(refs).size === refs.length, 'duplicate refs');
+  check(refs.every((ref) => typeof ref === 'string' && ref.length > 0 && ref.length <= 80), 'ref shape');
+  check(log.events.every((e) => !e.ref || e.count === 1), 'folded ref row');
   for (const event of log.events) {
     check(CATEGORIES.includes(event.category), `category ${String(event.category)}`);
     check(event.text.trim().length > 0, 'empty text');
@@ -122,7 +129,30 @@ describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () 
         else if (step < 0.93) now += Math.floor(rng() * 40 * 86_400_000);
         else now -= Math.floor(rng() * 2 * 86_400_000);
 
-        if (roll < 0.72) {
+        if (roll < 0.12) {
+          // Rows tied to one thing (a meal): added once, reworded in place, removed.
+          const ref = pick(['meal:a', 'meal:b', 'meal:c', 'meal:d', '', '   ', 'x'.repeat(500)]);
+          const way = rng();
+          const before = log;
+          if (way < 0.5) {
+            log = appendRefEvent(
+              log,
+              { category: 'meal', text: pick(TEXTS) as string, ref },
+              now,
+            );
+            if (log !== before) accepted += 1;
+          } else if (way < 0.8) {
+            log = rewriteRefEvent(log, ref, pick(TEXTS) as string);
+            if (log !== before) {
+              // Rewording never adds a row, reorders, or lights the bell.
+              expect(log.events.map((e) => e.id)).toEqual(before.events.map((e) => e.id));
+              expect(countUnreadEvents(log)).toBe(countUnreadEvents(before));
+            }
+          } else {
+            log = removeRefEvent(log, ref);
+            expect(log.events.some((e) => e.ref === ref.trim().slice(0, 80) && ref.trim())).toBe(false);
+          }
+        } else if (roll < 0.72) {
           const hostile = rng() < 0.1;
           const before = log;
           log = appendEvent(
@@ -159,7 +189,7 @@ describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () 
           const events = damaged.events as Record<string, unknown>[];
           if (events.length > 0) {
             const victim = events[Math.floor(rng() * events.length)]!;
-            const field = pick(['id', 'category', 'text', 'at', 'firstAt', 'count', 'seq']);
+            const field = pick(['id', 'category', 'text', 'at', 'firstAt', 'count', 'seq', 'ref']);
             victim[field] = pick([null, -1, Number.MAX_VALUE, '', 'garbage', {}, []]);
           }
           damaged.readSeq = pick([damaged.readSeq, -5, 1e12, 'x', null]);
