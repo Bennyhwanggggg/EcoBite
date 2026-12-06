@@ -202,10 +202,11 @@ export function createTerrainField(
   const baselineGrid = createTerrainGrid(seed);
   const globe = createGlobeEnvironment(seed, simGrid.generatorVersion);
   let lastGridDigest = computeGridDigest(simGrid);
-  let lastHeavyDigest = lastGridDigest;
+  let lastHeavyShape = computeShapeDigest(simGrid);
   let lastSeamDigest = computeSeamDigest(simGrid);
   let sampleRevision = 1;
-  let lastDriverStep = '';
+  /** Waterline offset as it is right now. Heights follow it closely; cover follows it in coarser steps. */
+  let liveWaterShift = 0;
 
   function gridMeans(g: TerrainGrid): { tree: number; biomass: number; dirt: number; lava: number } {
     let bioSum = 0;
@@ -249,8 +250,11 @@ export function createTerrainField(
     return nearestHomeTile(coords.x, coords.z).biome;
   }
 
-  /** The rest of the planet follows what the home patch has actually become. */
-  function syncGlobalEcoDrivers(g: TerrainGrid, force = false): void {
+  /**
+   * The rest of the planet follows what the home patch has actually become.
+   * Returns true when heights or cover outside the home patch changed.
+   */
+  function syncGlobalEcoDrivers(g: TerrainGrid, force = false): boolean {
     const now = gridMeans(g);
     let elevDiffSum = 0;
     const len = Math.max(1, g.tiles.length);
@@ -259,23 +263,34 @@ export function createTerrainField(
         elevDiffSum += g.tiles[i]!.elevation - baselineGrid.tiles[i]!.elevation;
       }
     }
-    drivers.treeVigor = now.tree;
-    drivers.biomass = now.biomass;
-    drivers.lavaFraction = now.lava;
-    drivers.dirtFraction = now.dirt;
-    drivers.waterShift = THREE.MathUtils.clamp(elevDiffSum / len, -0.35, 0.35);
-    // Cover is re-derived only when a driver has moved a visible step; biomass drift that
-    // changes nothing on the map does not walk all the cells again.
-    const stepKey = [
-      Math.round((now.lava * len) / 3),
-      Math.round((now.dirt * len) / 6),
-      Math.round(now.tree * 40),
-      Math.round(now.biomass * 40),
-      Math.round(drivers.waterShift * 150),
-    ].join('|');
-    if (stepKey === lastDriverStep && !force) return;
-    lastDriverStep = stepKey;
-    globe.resolve(drivers, homeCoverAtDirection);
+    const waterShift =
+      Math.round(THREE.MathUtils.clamp(elevDiffSum / len, -0.35, 0.35) * 1000) / 1000;
+    const heightsMoved = waterShift !== liveWaterShift;
+    liveWaterShift = waterShift;
+    // Cover outside the home patch is a pure function of these stepped values, so a world
+    // rebuilt from its save shows the same planet, and grazing or regrowth too small to
+    // cross a step does not walk the cells again.
+    const lava = (Math.round((now.lava * len) / 3) * 3) / len;
+    const dirt = (Math.round((now.dirt * len) / 6) * 6) / len;
+    const tree = Math.round(now.tree * 25) / 25;
+    const biomass = Math.round(now.biomass * 25) / 25;
+    const water = Math.round(waterShift * 150) / 150;
+    if (
+      !force &&
+      lava === drivers.lavaFraction &&
+      dirt === drivers.dirtFraction &&
+      tree === drivers.treeVigor &&
+      biomass === drivers.biomass &&
+      water === drivers.waterShift
+    ) {
+      return heightsMoved;
+    }
+    drivers.lavaFraction = lava;
+    drivers.dirtFraction = dirt;
+    drivers.treeVigor = tree;
+    drivers.biomass = biomass;
+    drivers.waterShift = water;
+    return globe.resolve(drivers, homeCoverAtDirection, force) || heightsMoved;
   }
   syncGlobalEcoDrivers(simGrid, true);
 
@@ -288,6 +303,16 @@ export function createTerrainField(
         t.grassBiomass * 7.3 +
         t.treeDensity * 5.1 +
         BIOME_DIGEST_WEIGHT[t.biome] * (1 + (i % 7) * 0.13);
+    }
+    return acc;
+  }
+
+  /** Elevation and cover only: what moves heights and habitat, as opposed to biomass drift. */
+  function computeShapeDigest(g: TerrainGrid): number {
+    let acc = 0;
+    for (let i = 0; i < g.tiles.length; i += 1) {
+      const t = g.tiles[i]!;
+      acc += t.elevation * 13.7 + BIOME_DIGEST_WEIGHT[t.biome] * (1 + (i % 7) * 0.13);
     }
     return acc;
   }
@@ -396,7 +421,7 @@ export function createTerrainField(
    */
   function evaluateGlobalSpherePoint(ux: number, uy: number, uz: number): PointCover {
     sampleGlobeLandform(seed, ux, uy, uz, landScratch);
-    globeElevation(landScratch, drivers.waterShift, elevScratch);
+    globeElevation(landScratch, liveWaterShift, elevScratch);
 
     const cell = globe.cellIndexOf(ux, uy, uz);
     const biome = BIOME_TYPES[globe.cover[cell]!]!;
@@ -605,18 +630,19 @@ export function createTerrainField(
       if (changed) {
         lastGridDigest = digest;
         const seamDigest = computeSeamDigest(nextGrid);
-        // Tiny per-tick drift must not invalidate height caches or rebuild spawn pools.
-        if (Math.abs(digest - lastHeavyDigest) > 25) {
-          lastHeavyDigest = digest;
-          const seamMoved = seamDigest !== lastSeamDigest;
-          lastSeamDigest = seamDigest;
-          syncGlobalEcoDrivers(nextGrid, seamMoved);
+        const seamMoved = seamDigest !== lastSeamDigest;
+        lastSeamDigest = seamDigest;
+        const shape = computeShapeDigest(nextGrid);
+        const shapeMoved = Math.abs(shape - lastHeavyShape) > 25;
+        if (shapeMoved) lastHeavyShape = shape;
+        // The planet's drivers are read on every change; they walk the cells only when one
+        // crosses a step, so the map shown is always the one a fresh load of this grid gives.
+        const globeMoved = syncGlobalEcoDrivers(nextGrid, seamMoved);
+        // Cached heights and spawn pools go stale only when ground moved or changed cover.
+        // Grass being grazed and regrowing changes neither.
+        if (shapeMoved || globeMoved) {
           rebuildHabitatPools();
           sampleRevision += 1;
-        } else if (seamDigest !== lastSeamDigest) {
-          // Cover changed on the rim of the home patch: the cells beside it must agree with it.
-          lastSeamDigest = seamDigest;
-          if (globe.resolve(drivers, homeCoverAtDirection)) sampleRevision += 1;
         }
       }
       return changed;

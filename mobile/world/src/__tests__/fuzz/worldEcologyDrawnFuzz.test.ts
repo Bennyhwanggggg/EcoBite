@@ -11,7 +11,7 @@ import {
   mayTouch,
 } from '../../environment';
 import { FLORA_SPECIES_SPECS } from '../../sim/flora';
-import { createTerrainGrid } from '../../sim/terrain';
+import { createTerrainGrid, stepTerrainGrid } from '../../sim/terrain';
 import { BIOME_TYPES, type BiomeType } from '../../sim/types';
 import { createBiome } from '../../render/biome';
 import { chooseGlobalFloraSpecies } from '../../render/floraSystem';
@@ -108,6 +108,45 @@ describe('Fuzz Suite 5: the drawn world obeys the ecology rules', () => {
         if (broken.length > 0) failures.push(`seed ${seed}, ${dietName}: ${broken.join(', ')}`);
       }
     }
+    expect(failures).toEqual([]);
+  });
+
+  it('shows the same planet after a cold restart as the one kept up to date through play, and keeps it legal mid-change', () => {
+    const failures: string[] = [];
+    const swings = [DIETS.livestockHeavy!, DIETS.plantForward!, DEFAULT_ATTRIBUTES];
+    [20261128, 99173, 5550123].forEach((seed, s) => {
+      let grid = createTerrainGrid(seed, DEFAULT_ATTRIBUTES);
+      const live = createTerrainField(seed, grid);
+      // Play for a while under a changing diet, handing the renderer snapshots as the app does.
+      const steps = 180 + s * 170;
+      for (let i = 0; i < steps; i += 1) {
+        grid = stepTerrainGrid(grid, seed, swings[(s + Math.floor(i / 200)) % swings.length]!, 0.65);
+        if (i % 3 === 0) live.setSimGrid(grid);
+      }
+      live.setSimGrid(grid);
+      // A cold restart builds the scene from the saved grid alone.
+      const restored = createTerrainField(seed, grid);
+
+      let differing = 0;
+      const samples: TerrainSample[] = new Array(ico.faceCount);
+      for (let f = 0; f < ico.faceCount; f += 1) {
+        const x = ico.faceDirs[f * 3]!, y = ico.faceDirs[f * 3 + 1]!, z = ico.faceDirs[f * 3 + 2]!;
+        const a = live.sampleAtDirection(x, y, z);
+        samples[f] = a;
+        if (f % 5 !== 0) continue;
+        const b = restored.sampleAtDirection(x, y, z);
+        if (a.biome !== b.biome || a.ground !== b.ground || Math.abs(a.height - b.height) > 1e-6) {
+          differing += 1;
+        }
+      }
+      if (differing > 0) failures.push(`seed ${seed}: ${differing} facets differ after a restart`);
+      for (const [a, b] of facetEdges) {
+        if (!mayTouch(shallow(samples[a]!.biome), shallow(samples[b]!.biome))) {
+          failures.push(`seed ${seed} mid-change: ${samples[a]!.biome}|${samples[b]!.biome}`);
+          break;
+        }
+      }
+    });
     expect(failures).toEqual([]);
   });
 

@@ -246,8 +246,11 @@ export type GlobeEnvironment = {
   readonly moisture: Float32Array;
   readonly fertility: Float32Array;
   cellIndexOf: (ux: number, uy: number, uz: number) => number;
-  /** Recompute cover for the current drivers. Returns true when any cell changed. */
-  resolve: (drivers: GlobeDrivers, home?: HomeCoverLookup) => boolean;
+  /**
+   * Recompute cover for the current drivers. Returns true when any cell changed.
+   * Pass `force` when home cover along the rim changed, which the cells cannot see for themselves.
+   */
+  resolve: (drivers: GlobeDrivers, home?: HomeCoverLookup, force?: boolean) => boolean;
 };
 
 /**
@@ -386,6 +389,10 @@ export function createGlobeEnvironment(
   const slope = new Float32Array(count);
   const marine = new Uint8Array(count);
   const previous = new Uint8Array(count);
+  const raw = new Uint8Array(count);
+  const lastPinned = new Uint8Array(count);
+  let lastWaterShift = 0;
+  let resolvedOnce = false;
   const seamMask = new Uint16Array(count);
   const locked = new Uint8Array(count);
   const elev: GlobeElevation = { simElev: 0, marine: false, slope: 0 };
@@ -445,7 +452,7 @@ export function createGlobeEnvironment(
     return changed;
   };
 
-  const resolve = (drivers: GlobeDrivers, home?: HomeCoverLookup): boolean => {
+  const resolve = (drivers: GlobeDrivers, home?: HomeCoverLookup, force = false): boolean => {
     previous.set(cover);
     const shift = globeClimateShift(drivers);
 
@@ -506,6 +513,21 @@ export function createGlobeEnvironment(
       fields.polar = polar[c]!;
       cover[c] = classifyCell(fields, shift, rules);
     }
+
+    // Same raw classification, same pins and same waterline as last time: the rule pass would
+    // reproduce the map it already made.
+    let same = !force && resolvedOnce && drivers.waterShift === lastWaterShift;
+    for (let c = 0; c < count && same; c += 1) {
+      same = cover[c] === raw[c] && pinned[c] === lastPinned[c];
+    }
+    if (same) {
+      cover.set(previous);
+      return false;
+    }
+    raw.set(cover);
+    lastPinned.set(pinned);
+    lastWaterShift = drivers.waterShift;
+    resolvedOnce = true;
 
     enforceEcologyRules(lattice, cover, rules, pinned);
     if (home && repairSeam(home)) enforceEcologyRules(lattice, cover, rules, locked);
