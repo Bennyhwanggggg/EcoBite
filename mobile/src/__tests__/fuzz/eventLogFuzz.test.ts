@@ -1,0 +1,220 @@
+import { describe, expect, it } from 'vitest';
+
+import { createRng } from '../../attributes/random';
+import {
+  buildEventHistorySections,
+  buildNotificationBellModel,
+} from '../../events/eventHistoryModel';
+import {
+  appendEvent,
+  categorizeCallout,
+  countUnreadEvents,
+  createEmptyEventLog,
+  markEventLogRead,
+  MAX_EVENT_AGE_MS,
+  MAX_EVENT_LOG_ENTRIES,
+  MAX_EVENT_TEXT_LENGTH,
+  sanitizeEventLog,
+  type EventLog,
+  type WorldEventCategory,
+} from '../../events/eventLog';
+
+const CATEGORIES: readonly WorldEventCategory[] = [
+  'meal',
+  'health',
+  'ecology',
+  'wildlife',
+  'land',
+  'water',
+  'time',
+  'system',
+];
+
+const TEXTS: readonly unknown[] = [
+  'Lava scars are spreading.',
+  'Pond dissolved oxygen dropped.',
+  'Herbivores are booming while predators stay low.',
+  'Pollution rose — flowers fade and lava scars can expand.',
+  'Recovery bias rose.',
+  '',
+  '   \n\t ',
+  '🦊'.repeat(600),
+  'x'.repeat(20_000),
+  'Null\u0000Byte\u0007Bell',
+  '{"__proto__":{"polluted":true}}',
+  null,
+  undefined,
+  42,
+  { text: 'object' },
+];
+
+const HOSTILE_CATEGORIES: readonly unknown[] = ['__proto__', 'constructor', '', null, 7, 'MEAL'];
+
+/** Collects every broken invariant so one assertion per operation stays cheap. */
+function findProblems(log: EventLog, nowMs: number): string[] {
+  const problems: string[] = [];
+  const check = (ok: boolean, what: string) => {
+    if (!ok) problems.push(what);
+  };
+
+  check(log.version === 1, 'version');
+  check(log.events.length <= MAX_EVENT_LOG_ENTRIES, 'over cap');
+  check(Number.isInteger(log.seq) && log.seq >= 0, 'seq');
+  check(log.readSeq >= 0 && log.readSeq <= log.seq, 'readSeq');
+  check(new Set(log.events.map((e) => e.id)).size === log.events.length, 'duplicate ids');
+  for (const event of log.events) {
+    check(CATEGORIES.includes(event.category), `category ${String(event.category)}`);
+    check(event.text.trim().length > 0, 'empty text');
+    check(Array.from(event.text).length <= MAX_EVENT_TEXT_LENGTH, 'long text');
+    check(Number.isFinite(event.at) && Number.isFinite(event.firstAt), 'time');
+    check(event.firstAt <= event.at, 'firstAt after at');
+    check(Number.isInteger(event.count) && event.count >= 1, 'count');
+    check(event.seq >= 1 && event.seq <= log.seq, 'event seq');
+  }
+
+  const unread = countUnreadEvents(log);
+  check(unread >= 0 && unread <= log.events.length, 'unread range');
+  const bell = buildNotificationBellModel(log);
+  check(bell.unreadCount === unread, 'bell count');
+  check((bell.badgeLabel === null) === (unread === 0), 'bell badge');
+
+  const sections = buildEventHistorySections(log, new Date(nowMs));
+  const rows = sections.flatMap((s) => s.rows);
+  check(new Set(sections.map((s) => s.key)).size === sections.length, 'section keys');
+  check(sections.every((s) => s.title.length > 0 && s.rows.length > 0), 'section shape');
+  check(
+    rows.map((r) => r.id).join('|') === [...log.events].reverse().map((e) => e.id).join('|'),
+    'not newest first',
+  );
+  check(
+    rows.every(
+      (r) =>
+        r.timeLabel.length > 0 &&
+        r.categoryLabel.length > 0 &&
+        r.accessibilityLabel.includes(r.text),
+    ),
+    'row shape',
+  );
+  return problems;
+}
+
+describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () => {
+  it('stays bounded and well-formed across 12,000 randomized operations over 6 seeds', () => {
+    const seeds = [0x5eed1, 0xbe11, 0xfee1600d, 0x0dd5, 0xabcdef, 0x2026];
+    let operations = 0;
+
+    for (const seed of seeds) {
+      const rng = createRng(seed);
+      const pick = <T,>(items: readonly T[]): T => items[Math.floor(rng() * items.length)]!;
+      let log = createEmptyEventLog();
+      let now = new Date(2026, 11, 1, 8, 0, 0).getTime();
+      let accepted = 0;
+      let lastSeq = 0;
+
+      for (let i = 0; i < 2_000; i += 1) {
+        operations += 1;
+        const roll = rng();
+
+        // Time moves in bursts, long gaps, across midnights, and sometimes backwards.
+        const step = rng();
+        if (step < 0.7) now += Math.floor(rng() * 20_000);
+        else if (step < 0.85) now += Math.floor(rng() * 3 * 3_600_000);
+        else if (step < 0.93) now += Math.floor(rng() * 40 * 86_400_000);
+        else now -= Math.floor(rng() * 2 * 86_400_000);
+
+        if (roll < 0.72) {
+          const hostile = rng() < 0.1;
+          const before = log;
+          log = appendEvent(
+            log,
+            {
+              category: (hostile ? pick(HOSTILE_CATEGORIES) : pick(CATEGORIES)) as WorldEventCategory,
+              text: pick(TEXTS) as string,
+            },
+            rng() < 0.03 ? Number.NaN : now,
+          );
+          if (log !== before) {
+            accepted += 1;
+            // Every accepted occurrence either adds a row or raises a count.
+            expect(log.seq).toBeGreaterThanOrEqual(before.seq);
+          }
+        } else if (roll < 0.84) {
+          log = markEventLogRead(log);
+          expect(countUnreadEvents(log)).toBe(0);
+        } else if (roll < 0.94) {
+          // Restart: what was persisted comes back as the same log. (A wound-back
+          // clock can leave entries more than the retention window apart; the
+          // restore then prunes, so only compare when nothing is due for pruning.)
+          const stamps = log.events.map((e) => e.at);
+          const newest = stamps.length > 0 ? Math.max(...stamps) : now;
+          const oldest = stamps.length > 0 ? Math.min(...stamps) : now;
+          const restored = sanitizeEventLog(JSON.parse(JSON.stringify(log)), newest);
+          if (newest - oldest <= MAX_EVENT_AGE_MS) {
+            expect(restored).toEqual(log);
+          }
+          log = restored;
+        } else {
+          // Corrupted storage must still yield a usable log.
+          const damaged = JSON.parse(JSON.stringify(log)) as Record<string, unknown>;
+          const events = damaged.events as Record<string, unknown>[];
+          if (events.length > 0) {
+            const victim = events[Math.floor(rng() * events.length)]!;
+            const field = pick(['id', 'category', 'text', 'at', 'firstAt', 'count', 'seq']);
+            victim[field] = pick([null, -1, Number.MAX_VALUE, '', 'garbage', {}, []]);
+          }
+          damaged.readSeq = pick([damaged.readSeq, -5, 1e12, 'x', null]);
+          log = sanitizeEventLog(damaged, now);
+        }
+
+        expect(findProblems(log, now)).toEqual([]);
+        lastSeq = log.seq;
+      }
+
+      expect(accepted).toBeGreaterThan(500);
+      expect(lastSeq).toBeGreaterThan(0);
+    }
+
+    expect(operations).toBe(12_000);
+  });
+
+  it('keeps storage and render cost flat under a flood of 20,000 events', () => {
+    const rng = createRng(0x7f100d);
+    let log = createEmptyEventLog();
+    let now = new Date(2026, 11, 1, 8, 0, 0).getTime();
+    let peakBytes = 0;
+
+    for (let i = 0; i < 20_000; i += 1) {
+      now += 1 + Math.floor(rng() * 2_000);
+      log = appendEvent(
+        log,
+        {
+          category: CATEGORIES[i % CATEGORIES.length]!,
+          text: rng() < 0.5 ? `Distinct shift ${i} ${'y'.repeat(400)}` : 'Lava scars are spreading.',
+        },
+        now,
+      );
+      if (i % 500 === 0) {
+        peakBytes = Math.max(peakBytes, JSON.stringify(log).length);
+        expect(log.events.length).toBeLessThanOrEqual(MAX_EVENT_LOG_ENTRIES);
+      }
+    }
+
+    expect(log.events).toHaveLength(MAX_EVENT_LOG_ENTRIES);
+    // 120 rows of at most 240 characters plus bookkeeping: well under 64 KB on disk.
+    expect(peakBytes).toBeLessThan(64 * 1024);
+    const rows = buildEventHistorySections(log, new Date(now)).reduce(
+      (n, s) => n + s.rows.length,
+      0,
+    );
+    expect(rows).toBe(MAX_EVENT_LOG_ENTRIES);
+  });
+
+  it('never throws on arbitrary callout ids', () => {
+    const rng = createRng(0xca110);
+    const fragments = ['lava', 'hypoxia', 'prey', 'catchup', '__proto__', 'constructor', '', '-', '🌋', '12', 'toString'];
+    for (let i = 0; i < 2_000; i += 1) {
+      const id = Array.from({ length: Math.floor(rng() * 4) }, () => fragments[Math.floor(rng() * fragments.length)]).join('-');
+      expect(CATEGORIES).toContain(categorizeCallout(rng() < 0.05 ? (i as unknown) : id));
+    }
+  });
+});

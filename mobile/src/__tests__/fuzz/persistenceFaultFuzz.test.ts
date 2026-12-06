@@ -112,6 +112,18 @@ function assertValidShellSaveInvariants(
   expect(Array.isArray(save.insightsHistory)).toBe(true);
   expect(save.insightsHistory.length).toBeLessThanOrEqual(120);
 
+  expect(Array.isArray(save.eventLog.events)).toBe(true);
+  expect(save.eventLog.events.length).toBeLessThanOrEqual(120);
+  expect(save.eventLog.readSeq).toBeLessThanOrEqual(save.eventLog.seq);
+  for (const event of save.eventLog.events) {
+    expect(event.text.length).toBeGreaterThan(0);
+    expect(Number.isFinite(event.at)).toBe(true);
+    expect(event.at).toBeLessThanOrEqual(nowMs);
+    expect(event.firstAt).toBeLessThanOrEqual(event.at);
+    expect(event.count).toBeGreaterThanOrEqual(1);
+    expect(event.seq).toBeLessThanOrEqual(save.eventLog.seq);
+  }
+
   if (save.session) {
     expect(Number.isFinite(save.session.worldSeed)).toBe(true);
     expect(Number.isFinite(save.session.simTime)).toBe(true);
@@ -360,6 +372,19 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
         diet: { plants: -5, meat: 999, dairy: null, seafood: 'fish', processed: 0 },
         callouts: [null, 42, { id: '', text: '' }, { id: 'ok', at: -50, text: 'Recovered' }],
         insightsHistory: 'corrupt-string',
+        eventLog: {
+          version: 'two',
+          seq: -7,
+          readSeq: Number.POSITIVE_INFINITY,
+          events: [
+            null,
+            'toast',
+            { id: 7, category: '__proto__', text: 'Polluted', at: nowMs },
+            { id: 'evt-1', category: 'meal', text: 'A'.repeat(50_000), at: nowMs + 86_400_000 * 30, count: 1e12, seq: 4.5 },
+            { id: 'evt-1', category: 'land', text: 'Twin id', at: nowMs - 1000, firstAt: nowMs + 5000, count: -3, seq: 'x' },
+            { id: 'evt-9', category: 'water', text: 'Ancient', at: 1, seq: 9 },
+          ],
+        },
         lastInsights: {
           simTime: -100,
           lastSimulatedAtMs: nowMs + 999_999_999,

@@ -18,6 +18,7 @@ const {
   clearSession,
   clearShellSave,
   createEmptyShellSave,
+  flushAutosaveQueue,
   loadSession,
   loadShellSave,
   resetAutosaveStateForTests,
@@ -194,6 +195,65 @@ describe('single-slot autosave', () => {
     expect(loaded?.onboardingComplete).toBe(true);
     expect(loaded?.meals).toEqual([]);
     expect(loaded?.legacyBaseline?.attributes).toEqual(sampleSession.attributes);
+  });
+
+  it('writes a reset save that is queued while an older write is still finishing', async () => {
+    const before = createEmptyShellSave();
+    before.settings.reduceMotion = true;
+    const inFlight = saveShellSave(before);
+
+    await clearShellSave();
+    const fresh = createEmptyShellSave();
+    fresh.onboardingComplete = true;
+    await saveShellSave(fresh, { force: true });
+    await inFlight;
+    await flushAutosaveQueue();
+
+    const loaded = await loadShellSave();
+    expect(loaded?.onboardingComplete).toBe(true);
+    expect(loaded?.settings.reduceMotion).toBe(false);
+  });
+
+  it('persists the event log inside the single save and drops it with the slot', async () => {
+    const now = Date.now();
+    const save = createEmptyShellSave();
+    save.eventLog = {
+      version: 1,
+      seq: 2,
+      readSeq: 1,
+      events: [
+        { id: 'evt-1', category: 'meal', text: 'Pollution rose.', at: now - 9_000, firstAt: now - 9_000, count: 1, seq: 1 },
+        { id: 'evt-2', category: 'land', text: 'Lava spreading.', at: now - 1_000, firstAt: now - 5_000, count: 4, seq: 2 },
+      ],
+    };
+    await saveShellSave(save);
+    expect(store.size).toBe(1);
+    expect((await loadShellSave())?.eventLog).toEqual(save.eventLog);
+
+    await clearShellSave();
+    expect(store.size).toBe(0);
+    expect(createEmptyShellSave().eventLog.events).toEqual([]);
+  });
+
+  it('gives saves from before the event log an empty one', async () => {
+    store.set(
+      'ecobite:single-autosave',
+      JSON.stringify({
+        version: 1,
+        onboardingComplete: true,
+        tourStep: 3,
+        settings: { audioEnabled: true, reduceMotion: false },
+        diet: { plants: 0.4, meat: 0.2, dairy: 0.15, seafood: 0.1, processed: 0.15 },
+        session: null,
+        insightsHistory: [],
+        callouts: [{ id: 'lava-12', at: 12, text: 'Lava scars are spreading.' }],
+        lastInsights: null,
+        savedAt: Date.now() - 1000,
+      }),
+    );
+    const loaded = await loadShellSave();
+    expect(loaded?.callouts).toHaveLength(1);
+    expect(loaded?.eventLog).toEqual({ version: 1, events: [], seq: 0, readSeq: 0 });
   });
 
   it('clearShellSave removes the slot', async () => {

@@ -8,6 +8,15 @@ import type {
   HealthSyncOutcome,
 } from '../../adapters/healthSyncAdapter';
 import { createRng } from '../../attributes/random';
+import {
+  buildEventHistorySections,
+  buildNotificationBellModel,
+} from '../../events/eventHistoryModel';
+import {
+  countUnreadEvents,
+  MAX_EVENT_LOG_ENTRIES,
+  MAX_EVENT_TEXT_LENGTH,
+} from '../../events/eventLog';
 import { buildInsightsViewModel } from '../../insights/insightsModel';
 import { buildHudTopStatusModel } from '../../ui/hudModel';
 import { buildManualMealDraft } from '../../meals/foodCatalog';
@@ -94,8 +103,20 @@ const SHEETS: readonly (SheetId | null)[] = [
   'health',
   'insights',
   'settings',
+  'events',
   null,
 ];
+
+const NOISY_CALLOUT_TEXTS: readonly string[] = [
+  'Canopy shifting.',
+  'Lava scars are spreading — pollution and extractive pressure are stressing habitat.',
+  'Pond dissolved oxygen dropped under dense surface shading — fish habitat faces hypoxia stress.',
+  '   ',
+  'B'.repeat(5_000),
+  '🌋'.repeat(300),
+];
+
+const CALLOUT_KINDS: readonly string[] = ['c', 'lava', 'hypoxia', 'prey', 'catchup', '__proto__'];
 
 describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ actions)', () => {
   let unhandledRejections: unknown[] = [];
@@ -261,7 +282,8 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
                 ? 'quota_exceeded'
                 : 'io_error';
 
-        const actionRoll = Math.floor(rng() * 12);
+        const actionRoll = Math.floor(rng() * 13);
+        let resetThisAction = false;
         await act(async () => {
           switch (actionRoll) {
             case 0: {
@@ -416,8 +438,14 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
                     },
                   ],
                   callouts:
-                    rng() > 0.7
-                      ? [{ id: `c-${seed}-${i}`, at: i * 15, text: 'Canopy shifting.' }]
+                    rng() > 0.4
+                      ? Array.from({ length: 1 + Math.floor(rng() * 4) }, (_unused, n) => ({
+                          id: `${CALLOUT_KINDS[Math.floor(rng() * CALLOUT_KINDS.length)]}-${i * 15 + n}`,
+                          at: i * 15 + n,
+                          text: NOISY_CALLOUT_TEXTS[
+                            Math.floor(rng() * NOISY_CALLOUT_TEXTS.length)
+                          ]!,
+                        }))
                       : [],
                 },
               });
@@ -457,6 +485,17 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
             case 11: {
               // Reset world mid-autosave (even while Code=640 out of space is active!)
               await ctrl.resetWorld();
+              resetThisAction = true;
+              break;
+            }
+            case 12: {
+              // World runtime errors land in the event history, never in a banner
+              ctrl.onWorldMessage({
+                type: 'world:error',
+                message: rng() > 0.5 ? `WebGL context lost #${i % 3}` : ('' as string),
+              });
+              if (rng() > 0.6) ctrl.setSheet('events');
+              if (rng() > 0.8) ctrl.clearEventLog();
               break;
             }
           }
@@ -499,6 +538,36 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
           Math.floor(Math.max(0, snap.insights?.simTime ?? 0) / 86_400),
         );
 
+        // Event log stays bounded, well-formed and renderable after every action.
+        const log = snap.eventLog;
+        expect(log.events.length).toBeLessThanOrEqual(MAX_EVENT_LOG_ENTRIES);
+        expect(log.readSeq).toBeLessThanOrEqual(log.seq);
+        expect(new Set(log.events.map((e) => e.id)).size).toBe(log.events.length);
+        for (const event of log.events) {
+          expect(event.text.trim().length).toBeGreaterThan(0);
+          expect(Array.from(event.text).length).toBeLessThanOrEqual(MAX_EVENT_TEXT_LENGTH);
+          expect(Number.isFinite(event.at)).toBe(true);
+          expect(event.firstAt).toBeLessThanOrEqual(event.at);
+          expect(event.count).toBeGreaterThanOrEqual(1);
+          expect(event.seq).toBeLessThanOrEqual(log.seq);
+        }
+        const unread = countUnreadEvents(log);
+        expect(unread).toBeLessThanOrEqual(log.events.length);
+        expect(buildNotificationBellModel(log).unreadCount).toBe(unread);
+        expect(
+          buildEventHistorySections(log, new Date(), snap.eventsNewSinceSeq).reduce(
+            (rows, section) => rows + section.rows.length,
+            0,
+          ),
+        ).toBe(log.events.length);
+        if (snap.sheet === 'events') {
+          expect(unread).toBe(0);
+        }
+        if (resetThisAction) {
+          expect(log.events).toEqual([]);
+          expect(log.seq).toBe(0);
+        }
+
         const insVm = buildInsightsViewModel(snap.insights);
         expect(Number.isFinite(insVm.totalWildlife)).toBe(true);
         expect(Number.isFinite(insVm.health.score)).toBe(true);
@@ -535,7 +604,14 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
     await screen.pressByLabel(/Enter Ecosystem|Continue World/);
     await screen.pressByLabel('Skip tour');
 
-    for (const label of ['Meals', 'Food Scan', 'Health Sync', 'Insights', 'Settings']) {
+    for (const label of [
+      'Meals',
+      'Food Scan',
+      'Health Sync',
+      'Insights',
+      'Settings',
+      /^Notifications/,
+    ]) {
       expect(await screen.pressByLabel(label)).toBe(true);
       expect(await screen.pressByLabel('Close')).toBe(true);
     }

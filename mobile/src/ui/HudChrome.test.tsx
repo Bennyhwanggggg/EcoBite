@@ -1,0 +1,189 @@
+// @vitest-environment happy-dom
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { InsightsSnapshot } from '../bridge/messages';
+import {
+  appendEvent,
+  createEmptyEventLog,
+  markEventLogRead,
+  type EventLog,
+} from '../events/eventLog';
+import {
+  MockAppStateController,
+  mountMobileElement,
+  type MountedMobileHarness,
+} from '../__tests__/helpers/mobileTestHarness';
+import {
+  buildReactNativeMockModule,
+  buildSvgMockModule,
+} from '../__tests__/helpers/rnComponentMocks';
+
+const appState = new MockAppStateController();
+let windowWidth = 390;
+
+vi.mock('react-native', () => ({
+  ...buildReactNativeMockModule(appState),
+  useWindowDimensions: () => ({ width: windowWidth, height: 844, scale: 3, fontScale: 1 }),
+}));
+vi.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
+}));
+vi.mock('react-native-svg', () => buildSvgMockModule());
+
+const { HudChrome } = await import('./HudChrome');
+
+const snapshot: InsightsSnapshot = {
+  simTime: 360,
+  populations: [
+    { speciesId: 'rabbit', count: 60 },
+    { speciesId: 'deer', count: 43 },
+    { speciesId: 'trees', count: 95 },
+  ],
+  landCover: {
+    forestArea: 0.34,
+    treeArea: 0.29,
+    waterArea: 0.24,
+    dirtArea: 0.08,
+    lavaArea: 0.02,
+    flowerArea: 0.14,
+  },
+  timeSeries: [],
+  callouts: [
+    { id: 'lava-352', at: 352, text: 'Lava scars are spreading.' },
+    { id: 'recovery-3600', at: 340, text: 'Recovery bias rose.' },
+  ],
+};
+
+function logWithUnread(count: number): EventLog {
+  let log = createEmptyEventLog();
+  for (let i = 0; i < count; i += 1) {
+    log = appendEvent(log, { category: 'ecology', text: `Shift ${i}` }, 1_800_000_000_000 + i);
+  }
+  return log;
+}
+
+describe('HudChrome top bar and notification bell', () => {
+  let hud: MountedMobileHarness | null = null;
+  const opened: string[] = [];
+
+  async function mountHud(eventLog: EventLog, width = 390) {
+    windowWidth = width;
+    opened.length = 0;
+    hud = await mountMobileElement(
+      React.createElement(HudChrome, {
+        insights: snapshot,
+        eventLog,
+        onControlCamera: () => undefined,
+        onOpen: (sheet) => {
+          opened.push(sheet);
+        },
+      }),
+    );
+    return hud;
+  }
+
+  afterEach(async () => {
+    await hud?.unmount();
+    hud = null;
+    appState.reset();
+  });
+
+  it('puts the bell last in the top bar, after the status pill and settings', async () => {
+    const app = await mountHud(createEmptyEventLog());
+    const bell = app.findByLabel('Notifications, no unread events');
+    expect(bell).not.toBeNull();
+    expect(bell!.getAttribute('role')).toBe('button');
+
+    const topBarLabels = Array.from(bell!.parentElement!.children).map((el) =>
+      el.getAttribute('aria-label'),
+    );
+    expect(topBarLabels).toHaveLength(3);
+    expect(topBarLabels[0]).toMatch(/^Ecosystem balance/);
+    expect(topBarLabels.slice(1)).toEqual(['Settings', 'Notifications, no unread events']);
+
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(opened).toEqual(['events']);
+  });
+
+  it('shows an unread count on the bell and never renders an event over the world', async () => {
+    const app = await mountHud(logWithUnread(3));
+    const bell = app.findByLabel('Notifications, 3 unread events');
+    expect(bell).not.toBeNull();
+    expect(bell!.textContent).toBe('3');
+
+    const text = app.getTextContent();
+    expect(text).not.toContain('Lava scars are spreading.');
+    expect(text).not.toContain('Recovery bias rose.');
+    expect(text).not.toContain('Shift 0');
+    expect(app.findByLabel('Dismiss notification')).toBeNull();
+    expect(app.findByLabel(/^Ecological update/)).toBeNull();
+  });
+
+  it('caps the badge at 9+ and clears it once everything is read', async () => {
+    const busy = await mountHud(logWithUnread(14));
+    expect(busy.findByLabel('Notifications, 14 unread events')!.textContent).toBe('9+');
+    await busy.unmount();
+
+    const read = await mountHud(markEventLogRead(logWithUnread(14)));
+    expect(read.findByLabel('Notifications, no unread events')!.textContent).toBe('');
+  });
+
+  it('leaves every HUD container transparent to touches so pan and pinch reach the world', async () => {
+    const app = await mountHud(logWithUnread(1));
+    const bell = app.findByLabel(/^Notifications/)!;
+
+    // From the bell up to the HUD root, no wrapper may capture touches.
+    let node: HTMLElement | null = bell.parentElement;
+    const wrappers: (string | null)[] = [];
+    while (node && node !== app.container) {
+      wrappers.push(node.getAttribute('data-pointer-events'));
+      node = node.parentElement;
+    }
+    expect(wrappers.length).toBeGreaterThanOrEqual(3);
+    expect(wrappers.every((mode) => mode === 'box-none')).toBe(true);
+
+    // The badge itself must not steal the tap from the bell.
+    const badge = bell.querySelector('[data-pointer-events]');
+    expect(badge?.getAttribute('data-pointer-events')).toBe('none');
+
+    // Touch targets on the HUD are exactly the known controls: nothing new floats over the world.
+    const targets = Array.from(app.container.querySelectorAll('button')).map((b) =>
+      (b.getAttribute('aria-label') ?? '').replace(/^Ecosystem balance.*/, 'Status'),
+    );
+    expect(targets).toEqual([
+      'Status',
+      'Settings',
+      'Notifications, 1 unread event',
+      'Zoom in',
+      'Zoom out',
+      'Meals',
+      'Food Scan',
+      'Health Sync',
+      'Insights',
+    ]);
+  });
+
+  it('always shows balance %, creature count, local time and elapsed days, whatever the width', async () => {
+    for (const [width, showsWord] of [
+      [430, true],
+      [390, false],
+      [360, false],
+    ] as const) {
+      const app = await mountHud(createEmptyEventLog(), width);
+      const pill = app.findByLabel(/^Ecosystem balance/)!;
+      const text = pill.textContent ?? '';
+      expect(text).toMatch(/\d+%/);
+      expect(text).toContain('103');
+      expect(text).toMatch(/\d{1,2}:\d{2}/);
+      expect(text).toContain('· D25');
+      expect(/Thriving|Balanced|Stressed/.test(text)).toBe(showsWord);
+      // The status word is never lost to assistive tech.
+      expect(pill.getAttribute('aria-label')).toMatch(/Thriving|Balanced|Stressed/);
+      // The clock glyph is the only decoration dropped on the narrowest phones.
+      expect(pill.querySelectorAll('svg').length).toBe(width < 380 ? 1 : 2);
+      await app.unmount();
+      hud = null;
+    }
+  });
+});

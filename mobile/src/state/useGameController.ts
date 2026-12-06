@@ -28,6 +28,14 @@ import {
   type InsightsSnapshot,
   type WorldToShellMessage,
 } from '../bridge/messages';
+import {
+  appendEvent,
+  categorizeCallout,
+  createEmptyEventLog,
+  markEventLogRead,
+  type EventLog,
+  type WorldEventInput,
+} from '../events/eventLog';
 import { maybeBuildCallout } from '../insights/callouts';
 import {
   countLivingWildlife,
@@ -71,7 +79,7 @@ export const ENVIRONMENT_REFRESH_INTERVAL_MS = 10 * 60_000;
 /** Smallest change in any attribute worth sending to the world. */
 const ENVIRONMENT_EPSILON = 0.002;
 
-/** How far a health event's toast preview leans toward the exercise attributes. */
+/** How far a health event's described effect leans toward the exercise attributes. */
 const HEALTH_BOOST_BLEND = 0.27;
 
 export type GameControllerOptions = {
@@ -79,6 +87,15 @@ export type GameControllerOptions = {
   foodScanAdapter?: FoodScanAdapter;
   healthSyncAdapter?: HealthSyncAdapter;
 };
+
+/** World callout keys remembered so a snapshot that repeats them is not logged twice. */
+const MAX_SEEN_WORLD_CALLOUTS = 64;
+
+/**
+ * The shell and the world both describe an attribute swing a meal or health sync
+ * causes. The world's copy arrives right behind the shell's and is the same event.
+ */
+const SHELL_CALLOUT_ECHO_WINDOW_MS = 5_000;
 
 function sanitizeSettingsInput(next: Partial<AppSettings> | null | undefined, fallback: AppSettings): AppSettings {
   if (!next || typeof next !== 'object') return { ...fallback };
@@ -104,8 +121,9 @@ export function useGameController({
   const attrsRef = useRef<AttributeVector>({ ...NEUTRAL_ATTRIBUTES });
   const lastEnvironmentSyncRef = useRef(0);
   const lastInsightsPersistRef = useRef(0);
-  const lastSeenCalloutIdRef = useRef<string | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sheetRef = useRef<SheetId | null>(null);
+  const seenWorldCalloutsRef = useRef<string[]>([]);
+  const lastShellCalloutRef = useRef<{ text: string; atMs: number } | null>(null);
   const whisperTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [phase, setPhaseState] = useState<GamePhase>('loading');
@@ -114,21 +132,15 @@ export function useGameController({
   const [meals, setMeals] = useState<MealRecord[]>([]);
   const [legacyBaseline, setLegacyBaseline] = useState<LegacyBaseline | null>(null);
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS });
-  const [sheet, setSheet] = useState<SheetId | null>(null);
+  const [sheet, setSheetState] = useState<SheetId | null>(null);
   const [insights, setInsights] = useState<InsightsSnapshot | null>(null);
-  const [activeCalloutToast, setActiveCalloutToast] = useState<InsightCallout | null>(
-    null,
-  );
+  const [eventLog, setEventLogState] = useState<EventLog>(() => createEmptyEventLog());
+  const [eventsNewSinceSeq, setEventsNewSinceSeq] = useState(0);
   const [activeBiome, setActiveBiome] = useState<BiomeFocusId | null>(null);
   const [autosavedWhisper, setAutosavedWhisper] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
-  const [bootError, setBootError] = useState<string | null>(null);
 
   const clearTrackedTimers = useCallback(() => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
     if (whisperTimerRef.current) {
       clearTimeout(whisperTimerRef.current);
       whisperTimerRef.current = null;
@@ -142,30 +154,35 @@ export function useGameController({
     }
   }, []);
 
-  const showCalloutToast = useCallback((callout: InsightCallout) => {
-    if (!callout || typeof callout.id !== 'string' || !callout.text) return;
-    if (lastSeenCalloutIdRef.current === callout.id) return;
-    lastSeenCalloutIdRef.current = callout.id;
-    if (!mountedRef.current) return;
-    setActiveCalloutToast(callout);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      toastTimerRef.current = null;
-      if (mountedRef.current) {
-        setActiveCalloutToast(null);
-      }
-    }, 6500);
+  const commitEventLog = useCallback((incoming: EventLog) => {
+    // Whatever arrives while the history is on screen is being read right now.
+    const next = sheetRef.current === 'events' ? markEventLogRead(incoming) : incoming;
+    if (next === saveRef.current.eventLog) return;
+    saveRef.current = { ...saveRef.current, eventLog: next };
+    if (mountedRef.current) {
+      setEventLogState(next);
+    }
   }, []);
 
-  const dismissCalloutToast = useCallback(() => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
+  /** The single way anything reaches the event history behind the notification bell. */
+  const recordEvent = useCallback(
+    (input: WorldEventInput) => {
+      commitEventLog(appendEvent(saveRef.current.eventLog, input, Date.now()));
+    },
+    [commitEventLog],
+  );
+
+  /**
+   * Empty the event history. A game reset must call this (or replace the whole
+   * save with `createEmptyShellSave()`, which starts with an empty log).
+   */
+  const clearEventLog = useCallback(() => {
+    lastShellCalloutRef.current = null;
+    commitEventLog(createEmptyEventLog());
     if (mountedRef.current) {
-      setActiveCalloutToast(null);
+      setEventsNewSinceSeq(0);
     }
-  }, []);
+  }, [commitEventLog]);
 
   /**
    * Crash-proof persistence helper:
@@ -221,6 +238,69 @@ export function useGameController({
       return result;
     },
     [],
+  );
+
+  /**
+   * Opening the event history marks every event read. The read mark from just
+   * before is kept so the sheet can still flag what was new.
+   */
+  const setSheet = useCallback(
+    (next: SheetId | null) => {
+      const prev = sheetRef.current;
+      sheetRef.current = next;
+      if (next === 'events' && prev !== 'events') {
+        const before = saveRef.current.eventLog;
+        if (mountedRef.current) {
+          setEventsNewSinceSeq(before.readSeq);
+        }
+        commitEventLog(markEventLogRead(before));
+      }
+      if (next === 'events' || prev === 'events') {
+        persist().catch(() => undefined);
+      }
+      if (mountedRef.current) {
+        setSheetState(next);
+      }
+    },
+    [commitEventLog, persist],
+  );
+
+  /**
+   * Log the world's callouts once each. Every snapshot repeats the world's recent
+   * callouts, so remember which were handled. Callouts from the title-screen preview
+   * are remembered but never logged: they are not the player's world.
+   */
+  const ingestWorldCallouts = useCallback(
+    (callouts: readonly InsightCallout[], record: boolean) => {
+      if (callouts.length === 0) return;
+      const seen = seenWorldCalloutsRef.current;
+      const now = Date.now();
+      let log = saveRef.current.eventLog;
+      for (const callout of callouts) {
+        const key = `${callout.id}@${callout.at}`;
+        if (seen.includes(key)) continue;
+        seen.push(key);
+        if (!record) continue;
+        const shellCopy = lastShellCalloutRef.current;
+        if (
+          shellCopy &&
+          shellCopy.text === callout.text &&
+          Math.abs(now - shellCopy.atMs) <= SHELL_CALLOUT_ECHO_WINDOW_MS
+        ) {
+          continue;
+        }
+        log = appendEvent(
+          log,
+          { category: categorizeCallout(callout.id), text: callout.text },
+          now,
+        );
+      }
+      if (seen.length > MAX_SEEN_WORLD_CALLOUTS) {
+        seen.splice(0, seen.length - MAX_SEEN_WORLD_CALLOUTS);
+      }
+      commitEventLog(log);
+    },
+    [commitEventLog],
   );
 
   /**
@@ -367,20 +447,34 @@ export function useGameController({
       let nextCallouts = saveRef.current.callouts;
       const live = saveRef.current.lastInsights;
       if (live) {
-        const callout = maybeBuildCallout({
+        const swing = {
           prevAttrs: prev,
           nextAttrs: calloutTarget,
           populations: live.populations,
           landCover: live.landCover,
           simTime: live.simTime,
-          recent: saveRef.current.callouts,
-        });
+        };
+        const callout = maybeBuildCallout({ ...swing, recent: saveRef.current.callouts });
         if (callout) {
           nextCallouts = [...saveRef.current.callouts, callout].slice(-20);
-          showCalloutToast(callout);
           setInsights((curr) =>
             curr ? { ...curr, callouts: nextCallouts } : curr,
           );
+        }
+
+        // The callout rate limit paces the Insights feed, and a standing condition
+        // (low pond oxygen, lava) can hold it shut for as long as it lasts. What the
+        // player's own meal or health sync did still belongs in the event history.
+        // Standing conditions are left to the world, which reports them itself.
+        const effect = callout ?? maybeBuildCallout({ ...swing, recent: [] });
+        if (effect && categorizeCallout(effect.id) === 'ecology') {
+          lastShellCalloutRef.current = { text: effect.text, atMs: Date.now() };
+          recordEvent({
+            // With neither a boost nor a meal change this is the slow drift as
+            // older meals lose weight.
+            category: opts?.healthBoost ? 'health' : patch?.meals ? 'meal' : 'ecology',
+            text: effect.text,
+          });
         }
       }
 
@@ -400,7 +494,7 @@ export function useGameController({
         { whisper: true },
       ).catch(() => undefined);
     },
-    [bridgeRef, deriveTarget, persist, showCalloutToast],
+    [bridgeRef, deriveTarget, persist, recordEvent],
   );
 
   /** Meal weights decay with time; nudge the world when the derived target has drifted. */
@@ -425,24 +519,21 @@ export function useGameController({
           return;
         }
         if (loaded) {
-          saveRef.current = loaded;
+          // Anything logged before the save finished loading (a world error at
+          // boot) is carried onto the loaded history instead of being dropped.
+          let restoredLog = loaded.eventLog;
+          for (const early of saveRef.current.eventLog.events) {
+            restoredLog = appendEvent(restoredLog, early, early.at);
+          }
+          saveRef.current = { ...loaded, eventLog: restoredLog };
           setHasSavedWorld(Boolean(loaded.session || loaded.onboardingComplete));
+          setEventLogState(restoredLog);
           setMeals(loaded.meals);
           setLegacyBaseline(loaded.legacyBaseline);
           setSettings(loaded.settings);
           setTourStep(loaded.tourStep);
-          if (loaded.lastInsights) {
-            if (shouldHydrateSavedInsights(loaded.lastInsights)) {
-              setInsights((curr) => curr ?? loaded.lastInsights);
-            }
-            const calloutList = loaded.lastInsights.callouts;
-            const latestCallout =
-              Array.isArray(calloutList) && calloutList.length > 0
-                ? calloutList[calloutList.length - 1]
-                : undefined;
-            if (latestCallout) {
-              lastSeenCalloutIdRef.current = latestCallout.id;
-            }
+          if (loaded.lastInsights && shouldHydrateSavedInsights(loaded.lastInsights)) {
+            setInsights((curr) => curr ?? loaded.lastInsights);
           }
           attrsRef.current = loaded.session?.attributes ?? deriveTarget();
         }
@@ -452,9 +543,12 @@ export function useGameController({
         }
       } catch (error) {
         if (!cancelled && mountedRef.current && bootEpoch === resetEpochRef.current) {
-          setBootError(
-            error instanceof Error ? error.message : 'Failed to load save',
-          );
+          recordEvent({
+            category: 'system',
+            text: `Could not load your saved world: ${
+              error instanceof Error && error.message ? error.message : 'unknown error'
+            }`,
+          });
           setPhase('title');
         }
       }
@@ -465,7 +559,7 @@ export function useGameController({
       mountedRef.current = false;
       clearTrackedTimers();
     };
-  }, [clearTrackedTimers, deriveTarget, setPhase, syncTitlePreview]);
+  }, [clearTrackedTimers, deriveTarget, recordEvent, setPhase, syncTitlePreview]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -572,16 +666,9 @@ export function useGameController({
         if (mountedRef.current) {
           setInsights(snapshot);
         }
+        ingestWorldCallouts(cleanSnapshot.callouts, isPlayOrTour);
 
         if (isPlayOrTour) {
-          const newest =
-            snapshot.callouts.length > 0
-              ? snapshot.callouts[snapshot.callouts.length - 1]
-              : undefined;
-          if (newest && newest.id !== lastSeenCalloutIdRef.current) {
-            showCalloutToast(newest);
-          }
-
           const now = Date.now();
           if (now - lastInsightsPersistRef.current >= AUTOSAVE_INTERVAL_MS) {
             lastInsightsPersistRef.current = now;
@@ -603,16 +690,17 @@ export function useGameController({
       }
 
       if (message.type === 'world:error') {
-        if (mountedRef.current) {
-          setBootError(
+        recordEvent({
+          category: 'system',
+          text: `World view error: ${
             typeof message.message === 'string' && message.message.trim().length > 0
               ? message.message
-              : 'World runtime error',
-          );
-        }
+              : 'World runtime error'
+          }`,
+        });
       }
     },
-    [persist, showCalloutToast, syncPlaySession, syncTitlePreview],
+    [ingestWorldCallouts, persist, recordEvent, syncPlaySession, syncTitlePreview],
   );
 
   const startPlay = useCallback(() => {
@@ -661,7 +749,7 @@ export function useGameController({
     setTourStep(0);
     setPhase('tour');
     persist({ tourStep: 0 }).catch(() => undefined);
-  }, [persist, setPhase]);
+  }, [persist, setPhase, setSheet]);
 
   const commitMeals = useCallback(
     (nextMeals: MealRecord[]) => {
@@ -779,22 +867,20 @@ export function useGameController({
     empty.meals = clearMealHistory();
     empty.legacyBaseline = null;
     saveRef.current = empty;
-    lastSeenCalloutIdRef.current = null;
     attrsRef.current = { ...NEUTRAL_ATTRIBUTES };
     lastEnvironmentSyncRef.current = Date.now();
+    clearEventLog();
 
     if (mountedRef.current) {
       setAutosavedWhisper(false);
-      setActiveCalloutToast(null);
       setActiveBiome(null);
       setMeals(empty.meals);
       setLegacyBaseline(null);
       setSettings(empty.settings);
       setInsights(null);
-      setBootError(null);
       setStorageWarning(false);
-      setSheet(null);
     }
+    setSheet(null);
     setPhase('play');
 
     bridgeRef.current?.post({ type: 'shell:mode', mode: 'play' });
@@ -807,8 +893,9 @@ export function useGameController({
     });
 
     await clearShellSave();
-    await persist(empty, { force: true });
-  }, [bridgeRef, clearTrackedTimers, persist, setPhase]);
+    // The fresh world may already have reported something while the slot cleared.
+    await persist({ ...empty, eventLog: saveRef.current.eventLog }, { force: true });
+  }, [bridgeRef, clearEventLog, clearTrackedTimers, persist, setPhase, setSheet]);
 
   return {
     phase,
@@ -820,13 +907,13 @@ export function useGameController({
     sheet,
     setSheet,
     insights,
-    activeCalloutToast,
-    dismissCalloutToast,
+    eventLog,
+    eventsNewSinceSeq,
+    clearEventLog,
     activeBiome,
     controlCamera,
     autosavedWhisper,
     storageWarning,
-    bootError,
     onWorldMessage,
     startPlay,
     finishTour,

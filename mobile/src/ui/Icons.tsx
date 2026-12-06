@@ -126,6 +126,25 @@ export function GearIcon({ size = 18, color = '#F2F6F3' }: IconProps) {
   );
 }
 
+export function BellIcon({ size = 19, color = '#F2F6F3' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6.5 16.5V11C6.5 7.96 8.96 5.5 12 5.5C15.04 5.5 17.5 7.96 17.5 11V16.5L19 18.2H5L6.5 16.5Z"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M12 5.5V3.8M10.1 20.4C10.5 21 11.2 21.4 12 21.4C12.8 21.4 13.5 21 13.9 20.4"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 export function PineTreeIcon({ size = 15, color = '#A8C96B' }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">

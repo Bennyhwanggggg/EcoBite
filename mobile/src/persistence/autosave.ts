@@ -11,6 +11,7 @@ import {
   type GameSessionSnapshot,
   type InsightsSnapshot,
 } from '../bridge/messages';
+import { createEmptyEventLog, sanitizeEventLog } from '../events/eventLog';
 import {
   legacyBaselineFromAttributes,
   sanitizeLegacyBaseline,
@@ -136,6 +137,7 @@ export function createEmptyShellSave(nowMs = Date.now()): ShellSave {
     insightsHistory: [],
     callouts: [],
     lastInsights: null,
+    eventLog: createEmptyEventLog(),
     savedAt: safeNow,
   };
 }
@@ -338,6 +340,7 @@ export function coerceShellSave(raw: unknown, nowMs = Date.now()): ShellSave | n
       insightsHistory,
       callouts,
       lastInsights,
+      eventLog: sanitizeEventLog(raw.eventLog, safeNow),
       savedAt: clampTimestamp(raw.savedAt, safeNow),
     };
   }
@@ -374,7 +377,8 @@ function compactJsonStringify(value: unknown): string {
 
 /**
  * Prepare a lean, deduplicated disk envelope:
- * - Caps `insightsHistory` (120), `callouts` (20), and `meals` (`MEAL_HISTORY_LIMIT`).
+ * - Caps `insightsHistory` (120), `callouts` (20), and `meals` (`MEAL_HISTORY_LIMIT`);
+ *   `coerceShellSave` caps and prunes `eventLog`.
  * - Avoids storing a 3rd redundant copy of `timeSeries` inside `lastInsights` when
  *   `insightsHistory` or `session.samples` already carries it (`coerceShellSave` rehydrates it).
  */
@@ -491,10 +495,17 @@ async function performSingleWrite(entry: {
 
 async function drainSaveQueue(): Promise<PersistenceWriteResult> {
   let lastResult: PersistenceWriteResult = { ok: true, skipped: 'unchanged' };
-  while (pendingEntry !== null) {
-    const current = pendingEntry;
-    pendingEntry = null;
-    lastResult = await performSingleWrite(current);
+  try {
+    while (pendingEntry !== null) {
+      const current = pendingEntry;
+      pendingEntry = null;
+      lastResult = await performSingleWrite(current);
+    }
+  } finally {
+    // Release the slot in the same step that finds the queue empty. Releasing it
+    // later (in a promise callback) left a gap where a newly queued save was
+    // handed this finished drain and never written.
+    activeDrainPromise = null;
   }
   return lastResult;
 }
@@ -543,9 +554,7 @@ export async function saveShellSave(
   };
 
   if (!activeDrainPromise) {
-    activeDrainPromise = drainSaveQueue().finally(() => {
-      activeDrainPromise = null;
-    });
+    activeDrainPromise = drainSaveQueue();
   }
 
   return activeDrainPromise;

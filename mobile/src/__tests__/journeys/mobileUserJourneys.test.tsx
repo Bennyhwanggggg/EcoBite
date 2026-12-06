@@ -13,6 +13,7 @@ import {
   NEUTRAL_ATTRIBUTES,
 } from '../../meals/mealModel';
 import type { MealDraft } from '../../meals/types';
+import { formatLocalDeviceClock } from '../../ui/hudModel';
 import {
   extractShellMessagesFromInjectedScript,
   FaultInjectingAsyncStorage,
@@ -276,6 +277,12 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(hudText).toContain('· D3');
     expect(app.findByLabel('Zoom in')).not.toBeNull();
     expect(app.findByLabel('Zoom out')).not.toBeNull();
+
+    // World events sit behind the top-right bell, never in a popup over the world:
+    // the snapshot's callout raises the unread count and nothing else.
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(hudText).not.toContain('Recovery bias rose');
+    expect(app.findByLabel('Dismiss notification')).toBeNull();
 
     // Strict HUD minimalism checks:
     for (const forbidden of ['Spring', 'Summer', 'Autumn', 'Winter', 'Volcano', 'Compass']) {
@@ -1103,6 +1110,143 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(text).toContain('no longer counts');
 
     await app.unmount();
+  });
+
+  it('Journey 9: World events collect behind the top-right bell -> Event History by day -> read -> survives restart -> cleared by Reset World', async () => {
+    const LAVA =
+      'Lava scars are spreading — pollution and extractive pressure are stressing habitat.';
+    const clock = (d: Date) => formatLocalDeviceClock(d).formattedTime;
+    const withCallouts = (
+      simTime: number,
+      callouts: { id: string; at: number; text: string }[],
+    ) => ({ ...buildMatureInsightsSnapshot(simTime), callouts });
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const eveningBefore = new Date(2026, 11, 5, 21, 40, 0);
+    vi.setSystemTime(eveningBefore);
+
+    const app = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    await app.pressByLabel('Enter Ecosystem');
+    await app.pressByLabel('Skip tour');
+
+    // 1. A fresh world: bell with nothing unread, and an empty state behind it.
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(app.getTextContent()).toContain('Event History');
+    expect(app.getTextContent()).toContain('No events yet');
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.getTextContent()).not.toContain('Event History');
+
+    // 2. An ecology shift in the evening: the bell counts it, the world stays clear.
+    const recovery = {
+      id: 'recovery-3600',
+      at: 340,
+      text: 'Recovery bias rose — plants and canopy are primed to rebound.',
+    };
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({
+        type: 'world:insights',
+        snapshot: withCallouts(360, [recovery]),
+      });
+    });
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(app.getTextContent()).not.toContain('Recovery bias rose');
+
+    // 3. Next morning the world reports the same lava stress six times in a minute,
+    //    then a runtime error. Still no popup or banner over the world.
+    const morning = new Date(2026, 11, 6, 9, 5, 0);
+    const lavaCallouts: { id: string; at: number; text: string }[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      vi.setSystemTime(new Date(morning.getTime() + i * 12_000));
+      const simTime = 400 + i * 12;
+      lavaCallouts.push({ id: `lava-${simTime}`, at: simTime, text: LAVA });
+      await act(async () => {
+        webViewCtrl.emitMessageToShell({
+          type: 'world:insights',
+          snapshot: withCallouts(simTime, [recovery, ...lavaCallouts]),
+        });
+      });
+    }
+    const lastLavaAt = new Date(morning.getTime() + 5 * 12_000);
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 30, 0));
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({ type: 'world:error', message: 'WebGL context lost' });
+    });
+
+    const bell = app.findByLabel('Notifications, 3 unread events');
+    expect(bell).not.toBeNull();
+    expect(bell!.textContent).toBe('3');
+    const worldText = app.getTextContent();
+    for (const hidden of ['Lava scars', 'Recovery bias rose', 'WebGL context lost']) {
+      expect(worldText).not.toContain(hidden);
+    }
+
+    // 4. Open the history: newest first, grouped by day, each with a time and a category.
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    const history = app.getTextContent();
+    const order = [
+      'Today',
+      'World view error: WebGL context lost',
+      LAVA,
+      'Yesterday',
+      recovery.text,
+    ].map((needle) => history.indexOf(needle));
+    expect(order.every((idx) => idx >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(history.split(LAVA).length - 1).toBe(1);
+    expect(history).toContain(`×6 since ${clock(morning)}`);
+
+    const rowLabels = app
+      .findAllByLabel(/^New, /)
+      .map((el) => el.getAttribute('aria-label'));
+    expect(rowLabels).toEqual([
+      `New, App, ${clock(new Date(2026, 11, 6, 9, 30, 0))}, World view error: WebGL context lost`,
+      `New, Land stress, ${clock(lastLavaAt)}, 6 times since ${clock(morning)}, ${LAVA}`,
+      `New, Ecology shift, ${clock(eveningBefore)}, ${recovery.text}`,
+    ]);
+
+    // 5. Opening it marked everything read.
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+    await flushAutosaveQueue();
+    await app.unmount();
+
+    // 6. Restart the app: the history is still there, and still read.
+    resetAutosaveStateForTests();
+    vi.setSystemTime(new Date(2026, 11, 6, 18, 0, 0));
+    const relaunched = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    expect(await relaunched.pressByLabel('Continue World')).toBe(true);
+    expect(relaunched.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await relaunched.pressByLabel(/^Notifications/)).toBe(true);
+    const restored = relaunched.getTextContent();
+    for (const kept of ['World view error: WebGL context lost', LAVA, recovery.text]) {
+      expect(restored).toContain(kept);
+    }
+    expect(relaunched.findAllByLabel(/^New, /)).toHaveLength(0);
+    expect(await relaunched.pressByLabel('Close')).toBe(true);
+
+    // 7. Reset World clears the history along with the save.
+    expect(await relaunched.pressByLabel('Settings')).toBe(true);
+    expect(await relaunched.pressByLabel('Reset World & Autosave')).toBe(true);
+    expect(await relaunched.pressByLabel('Confirm Reset')).toBe(true);
+    await flushAutosaveQueue();
+    expect(relaunched.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await relaunched.pressByLabel(/^Notifications/)).toBe(true);
+    expect(relaunched.getTextContent()).toContain('No events yet');
+    expect(relaunched.getTextContent()).not.toContain(LAVA);
+    expect((await loadShellSave())?.eventLog.events).toEqual([]);
+
+    await relaunched.unmount();
   });
 
   it('Journey 8: Settings, Preferences, Replay Tutorial & Confirmed Reset World with zero orphan timers', async () => {

@@ -81,6 +81,7 @@ export function buildReactNativeMockModule(appState: MockAppStateController) {
         ref,
         'aria-label': props.accessibilityLabel,
         role: props.accessibilityRole,
+        'data-pointer-events': props.pointerEvents as string | undefined,
       },
       props.children as React.ReactNode,
     );
@@ -203,6 +204,8 @@ export function buildReactNativeMockModule(appState: MockAppStateController) {
       hairlineWidth: 1,
     },
     AppState: appState,
+    // Matches the 430x932 phone the WebGL journeys drive.
+    useWindowDimensions: () => ({ width: 430, height: 932, scale: 3, fontScale: 1 }),
     Platform: { OS: 'ios', select: <T,>(obj: { ios?: T; default?: T }) => obj.ios ?? obj.default },
   };
 }

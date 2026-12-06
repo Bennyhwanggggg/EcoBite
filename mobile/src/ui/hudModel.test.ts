@@ -8,6 +8,7 @@ import {
   buildHudTopStatusModel,
   formatLocalDeviceClock,
   HUD_ZOOM_CONTROLS,
+  resolveHudTopBarDensity,
 } from './hudModel';
 
 const sampleLand = {
@@ -157,5 +158,17 @@ describe('HUD top status & zoom controls model', () => {
     expect(hudChromeSource).toContain('MoonCrescentIcon');
     expect(hudChromeSource).toContain('SunCycleIcon');
     expect(hudChromeSource).toContain('HUD_ZOOM_CONTROLS');
+  });
+
+  it('sheds the status word, then the sun/moon glyph, as the top bar narrows', () => {
+    expect(resolveHudTopBarDensity(440)).toBe('roomy');
+    expect(resolveHudTopBarDensity(430)).toBe('roomy');
+    expect(resolveHudTopBarDensity(412)).toBe('regular');
+    expect(resolveHudTopBarDensity(390)).toBe('regular');
+    expect(resolveHudTopBarDensity(380)).toBe('regular');
+    expect(resolveHudTopBarDensity(375)).toBe('compact');
+    expect(resolveHudTopBarDensity(360)).toBe('compact');
+    expect(resolveHudTopBarDensity(Number.NaN)).toBe('regular');
+    expect(resolveHudTopBarDensity(0)).toBe('regular');
   });
 });
