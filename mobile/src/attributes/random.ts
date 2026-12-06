@@ -1,7 +1,8 @@
 import type { AttributeVector } from './types';
 import { DEFAULT_ATTRIBUTES } from './types';
 
-export type RandomAttributeKind = 'food' | 'health';
+/** Only health is still simulated. Meals come from photos or manual entry, never a random roll. */
+export type RandomAttributeKind = 'health';
 
 /** Mulberry32 — matches world `createSeededRng`. */
 export function createRng(seed: number): () => number {
@@ -14,17 +15,14 @@ export function createRng(seed: number): () => number {
   };
 }
 
-/**
- * Shell mirror of world `RandomAttributeProvider` for food / health mocks.
- */
+/** Seeded mock exercise attributes for the simulated health sheet. */
 export class RandomAttributeProvider {
-  readonly id: string;
+  readonly id = 'random-health';
   private readonly rng: () => number;
   private cached: AttributeVector | null = null;
 
-  constructor(kind: RandomAttributeKind, seed?: number) {
-    this.id = kind === 'food' ? 'random-food' : 'random-health';
-    this.rng = createRng(seed ?? (kind === 'food' ? 0xf00d_a11e : 0x11e1_7001));
+  constructor(_kind: RandomAttributeKind = 'health', seed?: number) {
+    this.rng = createRng(seed ?? 0x11e1_7001);
   }
 
   getAttributes(): AttributeVector {
@@ -40,16 +38,6 @@ export class RandomAttributeProvider {
 
   private roll(): AttributeVector {
     const r = this.rng;
-    if (this.id === 'random-food') {
-      return {
-        landIntensity: clamp01(0.2 + r() * 0.6),
-        waterDemand: clamp01(0.15 + r() * 0.55),
-        trophicPressure: clamp01(0.1 + r() * 0.7),
-        pollution: clamp01(0.05 + r() * 0.5),
-        recovery: clamp01(0.1 + r() * 0.7),
-        energy: clamp01(0.2 + r() * 0.5),
-      };
-    }
     return {
       landIntensity: clamp01(0.1 + r() * 0.35),
       waterDemand: clamp01(0.15 + r() * 0.4),
@@ -63,34 +51,10 @@ export class RandomAttributeProvider {
 
 /** Convenience for one-shot rolls (UI buttons). */
 export function randomAttributes(
-  kind: RandomAttributeKind,
+  kind: RandomAttributeKind = 'health',
   seed = Date.now(),
 ): AttributeVector {
   return new RandomAttributeProvider(kind, seed).reroll();
-}
-
-export function randomFoodChips(seed = Date.now()): string[] {
-  const pool = [
-    'Leafy greens',
-    'Whole grains',
-    'Legumes',
-    'Dairy',
-    'Poultry',
-    'Red meat',
-    'Fish',
-    'Fruit',
-    'Processed snack',
-    'Nuts',
-  ];
-  const rnd = createRng(seed);
-  const count = 2 + Math.floor(rnd() * 3);
-  const picked: string[] = [];
-  const remaining = [...pool];
-  for (let i = 0; i < count && remaining.length; i += 1) {
-    const idx = Math.floor(rnd() * remaining.length);
-    picked.push(remaining.splice(idx, 1)[0]!);
-  }
-  return picked;
 }
 
 export function formatAttributeLabel(key: keyof AttributeVector): string {

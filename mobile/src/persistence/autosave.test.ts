@@ -51,6 +51,11 @@ const sampleSession = {
   version: 1 as const,
 };
 
+const { buildManualMealDraft } = await import('../meals/foodCatalog');
+const { createMealRecord, deriveEnvironmentAttributes, NEUTRAL_ATTRIBUTES } = await import(
+  '../meals/mealModel'
+);
+
 describe('single-slot autosave', () => {
   beforeEach(() => {
     store.clear();
@@ -72,12 +77,106 @@ describe('single-slot autosave', () => {
     const save = createEmptyShellSave();
     save.onboardingComplete = true;
     save.settings.reduceMotion = true;
-    save.diet.plants = 0.5;
+    save.meals = [
+      createMealRecord(buildManualMealDraft({ text: 'lentil soup' })!, Date.now() - 60_000),
+      createMealRecord(buildManualMealDraft({ pickedFoodIds: ['sushi'] })!, Date.now() - 1_000),
+    ];
     await saveShellSave(save);
     const loaded = await loadShellSave();
+    expect(loaded?.version).toBe(3);
     expect(loaded?.onboardingComplete).toBe(true);
     expect(loaded?.settings.reduceMotion).toBe(true);
-    expect(loaded?.diet.plants).toBe(0.5);
+    // Disk rounds floats to 5 decimals; everything else round-trips exactly.
+    expect(loaded?.meals.map(({ attrs: _attrs, ...rest }) => rest)).toEqual(
+      save.meals.map(({ attrs: _attrs, ...rest }) => rest),
+    );
+    loaded?.meals.forEach((meal, index) => {
+      for (const [key, value] of Object.entries(save.meals[index]!.attrs)) {
+        expect(meal.attrs[key as keyof typeof meal.attrs]).toBeCloseTo(value, 5);
+      }
+    });
+    expect(loaded?.legacyBaseline).toBeNull();
+    expect(JSON.parse(store.get('ecobite:single-autosave')!)).not.toHaveProperty('diet');
+  });
+
+  it('migrates a slider-era save: keeps the world, starts an empty history, never crashes', async () => {
+    const sliderDiet = { plants: 0.08, meat: 0.5, dairy: 0.2, seafood: 0.05, processed: 0.17 };
+    const worldTarget = {
+      landIntensity: 0.66,
+      waterDemand: 0.52,
+      trophicPressure: 0.47,
+      pollution: 0.33,
+      recovery: 0.19,
+      energy: 0.58,
+    };
+    const now = Date.now();
+    store.set(
+      'ecobite:single-autosave',
+      JSON.stringify({
+        version: 1,
+        onboardingComplete: true,
+        tourStep: 3,
+        savedAt: now - 3_600_000,
+        settings: { audioEnabled: false, reduceMotion: true },
+        diet: sliderDiet,
+        session: { ...sampleSession, attributes: worldTarget },
+      }),
+    );
+
+    const loaded = await loadShellSave(now);
+    expect(loaded?.version).toBe(3);
+    expect(loaded?.meals).toEqual([]);
+    expect(loaded?.session?.worldSeed).toBe(42);
+    expect(loaded?.session?.state.populations).toEqual(sampleSession.state.populations);
+    expect(loaded?.settings).toEqual({ audioEnabled: false, reduceMotion: true });
+    // The world the player had is the starting point: nothing moves on upgrade day.
+    expect(loaded?.legacyBaseline).toEqual({ attributes: worldTarget, migratedAt: now });
+    expect(deriveEnvironmentAttributes(loaded!.meals, now, loaded!.legacyBaseline)).toEqual(
+      worldTarget,
+    );
+
+    // The migrated envelope is written on the next save even if nothing else changed.
+    const result = await saveShellSave(loaded!);
+    expect(result).toEqual({ ok: true });
+    const onDisk = JSON.parse(store.get('ecobite:single-autosave')!);
+    expect(onDisk.version).toBe(3);
+    expect(onDisk.meals).toEqual([]);
+    expect(onDisk).not.toHaveProperty('diet');
+
+    // Loading the migrated save keeps the original migration time, so the fade does not restart.
+    const again = await loadShellSave(now + 86_400_000);
+    expect(again?.legacyBaseline?.migratedAt).toBe(now);
+  });
+
+  it('migrates slider shares when no world was saved, and carries nothing for the default diet', async () => {
+    const now = Date.now();
+    store.set(
+      'ecobite:single-autosave',
+      JSON.stringify({
+        version: 1,
+        onboardingComplete: true,
+        diet: { plants: 0.6, meat: 0.07, dairy: 0.1, seafood: 0.08, processed: 0.15 },
+        session: null,
+      }),
+    );
+    const plantForward = await loadShellSave(now);
+    expect(plantForward?.legacyBaseline?.attributes.recovery).toBeGreaterThan(
+      NEUTRAL_ATTRIBUTES.recovery,
+    );
+
+    resetAutosaveStateForTests();
+    store.set(
+      'ecobite:single-autosave',
+      JSON.stringify({
+        version: 1,
+        onboardingComplete: true,
+        diet: { plants: 0.4, meat: 0.2, dairy: 0.15, seafood: 0.1, processed: 0.15 },
+        session: null,
+      }),
+    );
+    const untouched = await loadShellSave(now);
+    expect(untouched?.legacyBaseline).toBeNull();
+    expect(untouched?.meals).toEqual([]);
   });
 
   it('migrates legacy world snapshot into shell save', async () => {
@@ -93,6 +192,8 @@ describe('single-slot autosave', () => {
     const loaded = await loadShellSave();
     expect(loaded?.session?.worldSeed).toBe(9);
     expect(loaded?.onboardingComplete).toBe(true);
+    expect(loaded?.meals).toEqual([]);
+    expect(loaded?.legacyBaseline?.attributes).toEqual(sampleSession.attributes);
   });
 
   it('clearShellSave removes the slot', async () => {

@@ -15,25 +15,13 @@ import {
   type HealthSyncAdapter,
   type HealthSyncOutcome,
 } from '../adapters/healthSyncAdapter';
-import {
-  dietToAttributes,
-  mealCategoryToDiet,
-  normalizeDiet,
-  sanitizeMealLabel,
-  type MealCategoryId,
-} from '../attributes/diet';
 import { mergeAttributes } from '../attributes/merge';
-import type { AttributeVector, DietShares } from '../attributes/types';
-import {
-  DEFAULT_ATTRIBUTES,
-  DEFAULT_DIET,
-  PREVIEW_SHOWCASE_ATTRIBUTES,
-} from '../attributes/types';
+import type { AttributeVector } from '../attributes/types';
+import { DEFAULT_ATTRIBUTES, PREVIEW_SHOWCASE_ATTRIBUTES } from '../attributes/types';
 import type { WorldBridgeHandle } from '../bridge/WorldWebView';
 import {
   sanitizeGameSessionSnapshot,
   sanitizeInsightsSnapshot,
-  type AttributeInputSource,
   type BiomeFocusId,
   type CameraAction,
   type InsightCallout,
@@ -47,6 +35,19 @@ import {
   reconcileWorldInsightsSnapshot,
   shouldHydrateSavedInsights,
 } from '../insights/insightsModel';
+import { buildCorrectedFood } from '../meals/foodCatalog';
+import {
+  appendMeal,
+  clearMealHistory,
+  createMealRecord,
+  deriveEnvironmentAttributes,
+  maxAttributeDistance,
+  NEUTRAL_ATTRIBUTES,
+  removeMeal as removeMealRecord,
+  replaceMealFood,
+} from '../meals/mealModel';
+import { mealDraftFromScan } from '../meals/scanMeal';
+import type { LegacyBaseline, MealDraft, MealRecord } from '../meals/types';
 import {
   AUTOSAVE_INTERVAL_MS,
   clearShellSave,
@@ -63,6 +64,15 @@ import { ONBOARDING_STEP_COUNT } from '../ui/OnboardingTour';
 export { isLegacyExtinctSave, shouldHydrateSavedInsights };
 
 export type GamePhase = 'loading' | 'title' | 'tour' | 'play';
+
+/** Meal weights decay with real time, so an open session re-derives this often. */
+export const ENVIRONMENT_REFRESH_INTERVAL_MS = 10 * 60_000;
+
+/** Smallest change in any attribute worth sending to the world. */
+const ENVIRONMENT_EPSILON = 0.002;
+
+/** How far a health event's toast preview leans toward the exercise attributes. */
+const HEALTH_BOOST_BLEND = 0.27;
 
 export type GameControllerOptions = {
   bridgeRef: RefObject<WorldBridgeHandle | null>;
@@ -91,7 +101,8 @@ export function useGameController({
   const mountedRef = useRef(true);
   const resetEpochRef = useRef(0);
   const ignoredPreResetSeedRef = useRef<number | null>(null);
-  const attrsRef = useRef<AttributeVector>({ ...DEFAULT_ATTRIBUTES });
+  const attrsRef = useRef<AttributeVector>({ ...NEUTRAL_ATTRIBUTES });
+  const lastEnvironmentSyncRef = useRef(0);
   const lastInsightsPersistRef = useRef(0);
   const lastSeenCalloutIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -100,8 +111,8 @@ export function useGameController({
   const [phase, setPhaseState] = useState<GamePhase>('loading');
   const [hasSavedWorld, setHasSavedWorld] = useState(false);
   const [tourStep, setTourStep] = useState(0);
-  const [diet, setDiet] = useState<DietShares>({ ...DEFAULT_DIET });
-  const [lastMealLabel, setLastMealLabel] = useState<string>('');
+  const [meals, setMeals] = useState<MealRecord[]>([]);
+  const [legacyBaseline, setLegacyBaseline] = useState<LegacyBaseline | null>(null);
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS });
   const [sheet, setSheet] = useState<SheetId | null>(null);
   const [insights, setInsights] = useState<InsightsSnapshot | null>(null);
@@ -176,7 +187,6 @@ export function useGameController({
             ? patch.savedAt
             : now,
         settings: patch?.settings ?? saveRef.current.settings,
-        diet: patch?.diet ?? saveRef.current.diet,
       };
       saveRef.current = next;
       if (mountedRef.current) {
@@ -249,7 +259,18 @@ export function useGameController({
     bridgeRef.current?.post({ type: 'shell:resume' });
   }, [bridgeRef]);
 
-  /** Activate interactive play mode and ensure the player's real session/diet is active. */
+  /** Environment attributes for the current meal history. The only source of the world's target. */
+  const deriveTarget = useCallback(
+    (nowMs = Date.now()) =>
+      deriveEnvironmentAttributes(
+        saveRef.current.meals,
+        nowMs,
+        saveRef.current.legacyBaseline,
+      ),
+    [],
+  );
+
+  /** Activate interactive play mode with the saved world and the meal-derived target. */
   const syncPlaySession = useCallback(() => {
     if (!worldReadyRef.current) return;
     const savedSession = saveRef.current.session;
@@ -269,7 +290,11 @@ export function useGameController({
         typeof rawAnchorMs === 'number' && Number.isFinite(rawAnchorMs)
           ? Math.min(Math.max(0, rawAnchorMs), nowMs)
           : nowMs;
-      attrsRef.current = usableSavedSession.attributes;
+      // Meal weights decayed while the app was closed. Without `immediate` the
+      // world keeps its live drivers and eases toward the new target.
+      const targetAttrs = deriveTarget(nowMs);
+      attrsRef.current = targetAttrs;
+      lastEnvironmentSyncRef.current = nowMs;
       bridgeRef.current?.post({
         type: 'shell:load',
         session: usableSavedSession,
@@ -278,11 +303,12 @@ export function useGameController({
       });
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
-        attributes: usableSavedSession.attributes,
+        attributes: targetAttrs,
       });
     } else {
-      const targetAttrs = dietToAttributes(saveRef.current.diet);
+      const targetAttrs = deriveTarget();
       attrsRef.current = targetAttrs;
+      lastEnvironmentSyncRef.current = Date.now();
       bridgeRef.current?.post({
         type: 'shell:load',
         session: null,
@@ -295,25 +321,47 @@ export function useGameController({
       });
     }
     bridgeRef.current?.post({ type: 'shell:resume' });
-  }, [bridgeRef]);
+  }, [bridgeRef, deriveTarget]);
 
-  const pushAttributes = useCallback(
+  /**
+   * Re-derive the environment from the meal history and ease the world toward it.
+   * `patch` carries the meal change being committed so the derive and the disk
+   * write see the same history. `healthBoost` adds a short-lived exercise lift:
+   * the world gets the impulse, then the meal-derived target, so the lift decays
+   * and the world settles where the meals put it.
+   */
+  const applyEnvironment = useCallback(
     (
-      rawAttrs: AttributeVector,
-      dietShares?: DietShares,
-      source?: AttributeInputSource,
-      targetOverride?: AttributeVector,
+      patch?: Pick<Partial<ShellSave>, 'meals' | 'legacyBaseline'>,
+      opts?: { healthBoost?: AttributeVector },
     ) => {
-      const attrs = mergeAttributes(DEFAULT_ATTRIBUTES, rawAttrs);
+      if (patch) {
+        saveRef.current = { ...saveRef.current, ...patch };
+      }
+      const nowMs = Date.now();
+      const target = deriveTarget(nowMs);
       const prev = attrsRef.current;
-      const nextTarget = targetOverride
-        ? mergeAttributes(DEFAULT_ATTRIBUTES, targetOverride)
-        : attrs;
-      attrsRef.current = nextTarget;
+      attrsRef.current = target;
+      lastEnvironmentSyncRef.current = nowMs;
+
+      let calloutTarget = target;
+      if (opts?.healthBoost) {
+        const boost = mergeAttributes(target, opts.healthBoost);
+        bridgeRef.current?.post({
+          type: 'shell:setAttributes',
+          attributes: boost,
+          source: 'health',
+        });
+        calloutTarget = { ...target };
+        (Object.keys(calloutTarget) as (keyof AttributeVector)[]).forEach((k) => {
+          const v = target[k] * (1 - HEALTH_BOOST_BLEND) + boost[k] * HEALTH_BOOST_BLEND;
+          calloutTarget[k] = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : target[k];
+        });
+      }
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
-        attributes: attrs,
-        source,
+        attributes: target,
+        source: 'diet',
       });
 
       let nextCallouts = saveRef.current.callouts;
@@ -321,7 +369,7 @@ export function useGameController({
       if (live) {
         const callout = maybeBuildCallout({
           prevAttrs: prev,
-          nextAttrs: nextTarget,
+          nextAttrs: calloutTarget,
           populations: live.populations,
           landCover: live.landCover,
           simTime: live.simTime,
@@ -339,11 +387,10 @@ export function useGameController({
       persist(
         {
           callouts: nextCallouts,
-          diet: dietShares ? normalizeDiet(dietShares) : saveRef.current.diet,
           session: saveRef.current.session
             ? {
                 ...saveRef.current.session,
-                attributes: nextTarget,
+                attributes: target,
                 effectiveAttributes:
                   saveRef.current.session.effectiveAttributes ??
                   saveRef.current.session.attributes,
@@ -353,8 +400,18 @@ export function useGameController({
         { whisper: true },
       ).catch(() => undefined);
     },
-    [bridgeRef, persist, showCalloutToast],
+    [bridgeRef, deriveTarget, persist, showCalloutToast],
   );
+
+  /** Meal weights decay with time; nudge the world when the derived target has drifted. */
+  const refreshEnvironment = useCallback(() => {
+    if (phaseRef.current !== 'play' && phaseRef.current !== 'tour') return;
+    if (!worldReadyRef.current) return;
+    const target = deriveTarget();
+    lastEnvironmentSyncRef.current = Date.now();
+    if (maxAttributeDistance(target, attrsRef.current) < ENVIRONMENT_EPSILON) return;
+    applyEnvironment();
+  }, [applyEnvironment, deriveTarget]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -370,7 +427,8 @@ export function useGameController({
         if (loaded) {
           saveRef.current = loaded;
           setHasSavedWorld(Boolean(loaded.session || loaded.onboardingComplete));
-          setDiet(loaded.diet);
+          setMeals(loaded.meals);
+          setLegacyBaseline(loaded.legacyBaseline);
           setSettings(loaded.settings);
           setTourStep(loaded.tourStep);
           if (loaded.lastInsights) {
@@ -386,8 +444,7 @@ export function useGameController({
               lastSeenCalloutIdRef.current = latestCallout.id;
             }
           }
-          attrsRef.current =
-            loaded.session?.attributes ?? dietToAttributes(loaded.diet);
+          attrsRef.current = loaded.session?.attributes ?? deriveTarget();
         }
         setPhase('title');
         if (worldReadyRef.current) {
@@ -408,12 +465,18 @@ export function useGameController({
       mountedRef.current = false;
       clearTrackedTimers();
     };
-  }, [clearTrackedTimers, setPhase, syncTitlePreview]);
+  }, [clearTrackedTimers, deriveTarget, setPhase, syncTitlePreview]);
 
   useEffect(() => {
     const id = setInterval(() => {
       if (phaseRef.current !== 'play' && phaseRef.current !== 'tour') return;
       if (worldReadyRef.current) {
+        if (
+          Date.now() - lastEnvironmentSyncRef.current >=
+          ENVIRONMENT_REFRESH_INTERVAL_MS
+        ) {
+          refreshEnvironment();
+        }
         // World responds with `world:autosave`, which persists the authoritative snapshot once.
         bridgeRef.current?.post({ type: 'shell:requestAutosave' });
       } else {
@@ -421,7 +484,7 @@ export function useGameController({
       }
     }, AUTOSAVE_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [bridgeRef, persist]);
+  }, [bridgeRef, persist, refreshEnvironment]);
 
   useEffect(() => {
     const onChange = (next: AppStateStatus) => {
@@ -434,11 +497,12 @@ export function useGameController({
       }
       if (next === 'active') {
         bridgeRef.current?.post({ type: 'shell:resume' });
+        refreshEnvironment();
       }
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => sub.remove();
-  }, [bridgeRef, persist]);
+  }, [bridgeRef, persist, refreshEnvironment]);
 
   const onWorldMessage = useCallback(
     (message: WorldToShellMessage) => {
@@ -599,63 +663,69 @@ export function useGameController({
     persist({ tourStep: 0 }).catch(() => undefined);
   }, [persist, setPhase]);
 
-  const applyDiet = useCallback(
-    (nextDiet: DietShares, mealNote?: string) => {
-      const normalized = normalizeDiet(nextDiet);
-      setDiet(normalized);
-      if (mealNote !== undefined) {
-        setLastMealLabel(sanitizeMealLabel(mealNote));
-      }
-      pushAttributes(dietToAttributes(normalized), normalized, 'diet');
+  const commitMeals = useCallback(
+    (nextMeals: MealRecord[]) => {
+      if (mountedRef.current) setMeals(nextMeals);
+      applyEnvironment({ meals: nextMeals });
     },
-    [pushAttributes],
+    [applyEnvironment],
   );
 
+  /** Add a meal to the history. The world eases toward the re-derived attributes. */
   const logMeal = useCallback(
-    (
-      category: MealCategoryId,
-      options?: { note?: unknown; customShares?: Partial<DietShares> | null },
-    ) => {
-      const nextDiet = mealCategoryToDiet(category, options?.customShares);
-      const cleanNote = sanitizeMealLabel(options?.note);
-      setDiet(nextDiet);
-      setLastMealLabel(cleanNote);
-      pushAttributes(dietToAttributes(nextDiet), nextDiet, 'diet');
-      return { diet: nextDiet, note: cleanNote };
+    (draft: MealDraft | null | undefined): MealRecord | null => {
+      if (!draft || typeof draft !== 'object') return null;
+      const record = createMealRecord(draft, Date.now());
+      commitMeals(appendMeal(saveRef.current.meals, record));
+      return record;
     },
-    [pushAttributes],
+    [commitMeals],
   );
 
-  const applyMockAttributes = useCallback(
-    (attrs: AttributeVector, source: 'food' | 'health' = 'food') => {
-      const safeInput = mergeAttributes(DEFAULT_ATTRIBUTES, attrs);
-      const merged = mergeAttributes(attrsRef.current, safeInput);
-      const blendRatio = source === 'health' ? 0.27 : 0.273;
-      const targetBlended = { ...attrsRef.current };
-      (Object.keys(targetBlended) as (keyof AttributeVector)[]).forEach((k) => {
-        const v =
-          attrsRef.current[k] * (1 - blendRatio) + merged[k] * blendRatio;
-        targetBlended[k] = Number.isFinite(v)
-          ? Math.min(1, Math.max(0, v))
-          : DEFAULT_ATTRIBUTES[k];
-      });
-      pushAttributes(merged, undefined, source, targetBlended);
+  /** Correct what a logged meal was by choosing foods from the list. */
+  const correctMeal = useCallback(
+    (mealId: string, foodIds: readonly unknown[]): boolean => {
+      const food = buildCorrectedFood(Array.isArray(foodIds) ? foodIds : []);
+      if (!food || !saveRef.current.meals.some((meal) => meal.id === mealId)) {
+        return false;
+      }
+      commitMeals(replaceMealFood(saveRef.current.meals, mealId, food));
+      return true;
     },
-    [pushAttributes],
+    [commitMeals],
+  );
+
+  const removeMeal = useCallback(
+    (mealId: string): boolean => {
+      if (!saveRef.current.meals.some((meal) => meal.id === mealId)) return false;
+      commitMeals(removeMealRecord(saveRef.current.meals, mealId));
+      return true;
+    },
+    [commitMeals],
+  );
+
+  /** A health event lifts the world for a while; meals still decide where it settles. */
+  const applyHealthBoost = useCallback(
+    (attrs: AttributeVector) => {
+      applyEnvironment(undefined, {
+        healthBoost: mergeAttributes(DEFAULT_ATTRIBUTES, attrs),
+      });
+    },
+    [applyEnvironment],
   );
 
   const scanFood = useCallback(
     async (
-      source: FoodScanSource = 'sample',
-      options?: { seed?: number; uri?: unknown; autoApply?: boolean },
+      source: FoodScanSource = 'library',
+      options?: { seed?: number; uri?: unknown; autoLog?: boolean },
     ): Promise<FoodScanOutcome> => {
       const outcome = await runFoodScanSafely(foodScanAdapter, source, options);
-      if (outcome.status === 'ok' && options?.autoApply) {
-        applyMockAttributes(outcome.attrs, 'food');
+      if (outcome.status === 'ok' && options?.autoLog) {
+        logMeal(mealDraftFromScan(outcome));
       }
       return outcome;
     },
-    [applyMockAttributes, foodScanAdapter],
+    [foodScanAdapter, logMeal],
   );
 
   const syncHealth = useCallback(
@@ -666,11 +736,11 @@ export function useGameController({
     }): Promise<HealthSyncOutcome> => {
       const outcome = await runHealthSyncSafely(healthSyncAdapter, options);
       if (outcome.status === 'ok' && options?.autoApply) {
-        applyMockAttributes(outcome.metrics.attributes, 'health');
+        applyHealthBoost(outcome.metrics.attributes);
       }
       return outcome;
     },
-    [applyMockAttributes, healthSyncAdapter],
+    [applyHealthBoost, healthSyncAdapter],
   );
 
   const updateSettings = useCallback(
@@ -703,18 +773,22 @@ export function useGameController({
     ignoredPreResetSeedRef.current = saveRef.current.session?.worldSeed ?? null;
     clearTrackedTimers();
 
+    // A reset starts a new game instance, so the meal history goes with the world.
     const empty = createEmptyShellSave();
     empty.onboardingComplete = true;
+    empty.meals = clearMealHistory();
+    empty.legacyBaseline = null;
     saveRef.current = empty;
     lastSeenCalloutIdRef.current = null;
-    attrsRef.current = { ...DEFAULT_ATTRIBUTES };
+    attrsRef.current = { ...NEUTRAL_ATTRIBUTES };
+    lastEnvironmentSyncRef.current = Date.now();
 
     if (mountedRef.current) {
       setAutosavedWhisper(false);
       setActiveCalloutToast(null);
       setActiveBiome(null);
-      setDiet({ ...DEFAULT_DIET });
-      setLastMealLabel('');
+      setMeals(empty.meals);
+      setLegacyBaseline(null);
       setSettings(empty.settings);
       setInsights(null);
       setBootError(null);
@@ -725,6 +799,12 @@ export function useGameController({
 
     bridgeRef.current?.post({ type: 'shell:mode', mode: 'play' });
     bridgeRef.current?.post({ type: 'shell:reset' });
+    // No meals yet: the new world starts from the neutral baseline, like a first launch.
+    bridgeRef.current?.post({
+      type: 'shell:setAttributes',
+      attributes: { ...NEUTRAL_ATTRIBUTES },
+      immediate: true,
+    });
 
     await clearShellSave();
     await persist(empty, { force: true });
@@ -734,8 +814,8 @@ export function useGameController({
     phase,
     hasSavedWorld,
     tourStep,
-    diet,
-    lastMealLabel,
+    meals,
+    legacyBaseline,
     settings,
     sheet,
     setSheet,
@@ -752,9 +832,10 @@ export function useGameController({
     finishTour,
     nextTourStep,
     replayTour,
-    applyDiet,
     logMeal,
-    applyMockAttributes,
+    correctMeal,
+    removeMeal,
+    applyHealthBoost,
     scanFood,
     syncHealth,
     updateSettings,

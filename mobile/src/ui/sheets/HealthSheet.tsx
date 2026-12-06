@@ -198,7 +198,7 @@ export function HealthSheet({
       subtitle="Activity that shapes your day — simulated until native Health connects."
       accentColor={colors.water}
       onClose={handleClose}
-      disclaimer="Coming later: Apple Health & Health Connect sync. Values are simulated in MVP; small moves, real impact — not medical advice."
+      disclaimer="An exercise boost lifts your world for a while and then fades; your meal history decides where the world settles. Coming later: Apple Health & Health Connect sync. Values are simulated in MVP; small moves, real impact — not medical advice."
       footer={
         <PrimaryButton
           label="Apply to Today"

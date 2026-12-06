@@ -1,22 +1,28 @@
-import type { DietShares } from '../attributes/types';
 import type {
   GameSessionSnapshot,
   InsightCallout,
   InsightsSnapshot,
   TimeSeriesSample,
 } from '../bridge/messages';
+import type { LegacyBaseline, MealRecord } from '../meals/types';
 
 export type AppSettings = {
   audioEnabled: boolean;
   reduceMotion: boolean;
 };
 
+/** Shell save schema. Version 3 replaced the diet shares with a meal history. */
+export const SHELL_SAVE_VERSION = 3;
+
 export type ShellSave = {
-  version: 1;
+  version: typeof SHELL_SAVE_VERSION;
   onboardingComplete: boolean;
   tourStep: number;
   settings: AppSettings;
-  diet: DietShares;
+  /** Logged meals, oldest first. The only input to the environment attributes. */
+  meals: MealRecord[];
+  /** World carried over from a save made before meal history. Fades out. */
+  legacyBaseline: LegacyBaseline | null;
   session: GameSessionSnapshot | null;
   insightsHistory: TimeSeriesSample[];
   callouts: InsightCallout[];

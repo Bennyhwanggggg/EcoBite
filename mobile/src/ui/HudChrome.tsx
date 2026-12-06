@@ -22,7 +22,13 @@ import {
 } from './Icons';
 import { buildHudTopStatusModel, HUD_ZOOM_CONTROLS } from './hudModel';
 
-export type SheetId = 'diet' | 'food' | 'health' | 'insights' | 'settings';
+export type SheetId =
+  | 'meals'
+  | 'meal-entry'
+  | 'food'
+  | 'health'
+  | 'insights'
+  | 'settings';
 
 type Props = {
   insights: InsightsSnapshot | null;
@@ -38,8 +44,8 @@ const DOCK_ITEMS: {
   renderIcon: () => ReactNode;
 }[] = [
   {
-    id: 'diet',
-    label: 'Diet',
+    id: 'meals',
+    label: 'Meals',
     renderIcon: () => <LeafPairIcon size={21} color={colors.mist} />,
   },
   {

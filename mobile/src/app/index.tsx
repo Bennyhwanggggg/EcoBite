@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -8,10 +8,11 @@ import { colors, fonts } from '../theme/tokens';
 import { HudChrome } from '../ui/HudChrome';
 import { OnboardingTour } from '../ui/OnboardingTour';
 import { TitleScreen } from '../ui/TitleScreen';
-import { DietSheet } from '../ui/sheets/DietSheet';
 import { FoodSheet } from '../ui/sheets/FoodSheet';
 import { HealthSheet } from '../ui/sheets/HealthSheet';
 import { InsightsSheet } from '../ui/sheets/InsightsSheet';
+import { MealEntrySheet } from '../ui/sheets/MealEntrySheet';
+import { MealHistorySheet } from '../ui/sheets/MealHistorySheet';
 import { SettingsSheet } from '../ui/sheets/SettingsSheet';
 
 export default function HomeScreen() {
@@ -20,8 +21,8 @@ export default function HomeScreen() {
     phase,
     hasSavedWorld,
     tourStep,
-    diet,
-    lastMealLabel,
+    meals,
+    legacyBaseline,
     settings,
     sheet,
     setSheet,
@@ -35,11 +36,17 @@ export default function HomeScreen() {
     finishTour,
     nextTourStep,
     replayTour,
-    applyDiet,
-    applyMockAttributes,
+    logMeal,
+    correctMeal,
+    removeMeal,
+    applyHealthBoost,
     updateSettings,
     resetWorld,
   } = useGameController({ bridgeRef });
+  const [editingMealId, setEditingMealId] = useState<string | null>(null);
+  const editingMeal = editingMealId
+    ? (meals.find((meal) => meal.id === editingMealId) ?? null)
+    : null;
 
   return (
     <SafeAreaProvider>
@@ -74,14 +81,45 @@ export default function HomeScreen() {
           onSkip={finishTour}
         />
 
-        {sheet === 'diet' ? (
-          <DietSheet
-            key={`diet-${JSON.stringify(diet)}-${lastMealLabel}`}
+        {sheet === 'meals' ? (
+          <MealHistorySheet
             visible
-            diet={diet}
-            initialMealNote={lastMealLabel}
+            meals={meals}
+            legacyBaseline={legacyBaseline}
             onClose={() => setSheet(null)}
-            onApply={applyDiet}
+            onScanMeal={() => setSheet('food')}
+            onEnterMeal={() => {
+              setEditingMealId(null);
+              setSheet('meal-entry');
+            }}
+            onCorrectMeal={(mealId) => {
+              setEditingMealId(mealId);
+              setSheet('meal-entry');
+            }}
+            onRemoveMeal={removeMeal}
+          />
+        ) : null}
+
+        {sheet === 'meal-entry' ? (
+          <MealEntrySheet
+            key={`meal-entry-${editingMealId ?? 'new'}`}
+            visible
+            meals={meals}
+            legacyBaseline={legacyBaseline}
+            editingMeal={editingMeal}
+            onClose={() => {
+              setEditingMealId(null);
+              setSheet('meals');
+            }}
+            onAddMeal={(draft) => {
+              logMeal(draft);
+              setSheet('meals');
+            }}
+            onCorrectMeal={(mealId, foodIds) => {
+              correctMeal(mealId, foodIds);
+              setEditingMealId(null);
+              setSheet('meals');
+            }}
           />
         ) : null}
 
@@ -89,8 +127,17 @@ export default function HomeScreen() {
           <FoodSheet
             key="food-sheet"
             visible
+            meals={meals}
+            legacyBaseline={legacyBaseline}
             onClose={() => setSheet(null)}
-            onApply={(attrs) => applyMockAttributes(attrs, 'food')}
+            onLogMeal={(draft) => {
+              logMeal(draft);
+              setSheet('meals');
+            }}
+            onEnterManually={() => {
+              setEditingMealId(null);
+              setSheet('meal-entry');
+            }}
           />
         ) : null}
 
@@ -99,7 +146,7 @@ export default function HomeScreen() {
             key="health-sheet"
             visible
             onClose={() => setSheet(null)}
-            onApply={(attrs) => applyMockAttributes(attrs, 'health')}
+            onApply={applyHealthBoost}
           />
         ) : null}
 

@@ -7,10 +7,12 @@ import type {
   HealthSyncAdapter,
   HealthSyncOutcome,
 } from '../../adapters/healthSyncAdapter';
-import type { MealCategoryId } from '../../attributes/diet';
 import { createRng } from '../../attributes/random';
 import { buildInsightsViewModel } from '../../insights/insightsModel';
 import { buildHudTopStatusModel } from '../../ui/hudModel';
+import { buildManualMealDraft } from '../../meals/foodCatalog';
+import { deriveEnvironmentAttributes, MEAL_HISTORY_LIMIT } from '../../meals/mealModel';
+import type { MealDraft } from '../../meals/types';
 import type { SheetId } from '../../ui/HudChrome';
 import {
   FaultInjectingAsyncStorage,
@@ -53,13 +55,23 @@ const { flushAutosaveQueue, resetAutosaveStateForTests } = await import(
 const { useGameController } = await import('../../state/useGameController');
 const { default: HomeScreen } = await import('../../app/index');
 
-const MEAL_CATEGORIES: readonly MealCategoryId[] = [
-  'plant-rich',
-  'mediterranean',
-  'balanced',
-  'meat-heavy',
-  'extractive',
-  'custom',
+const MEAL_FOOD_IDS: readonly unknown[] = [
+  'greek_salad',
+  'steak',
+  'sushi',
+  'lentils',
+  'packaged-snack',
+  'not-a-food',
+  '__proto__',
+  42,
+  null,
+];
+
+const MEAL_TEXTS: readonly unknown[] = [
+  'chicken curry with rice',
+  'beef burger and fries',
+  'lentil soup',
+  'mystery special',
 ];
 
 const WEIRD_MEAL_STRINGS: readonly unknown[] = [
@@ -76,7 +88,8 @@ const WEIRD_MEAL_STRINGS: readonly unknown[] = [
 ];
 
 const SHEETS: readonly (SheetId | null)[] = [
-  'diet',
+  'meals',
+  'meal-entry',
   'food',
   'health',
   'insights',
@@ -127,24 +140,29 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
       const rng = createRng(seed);
 
       const fuzzFoodAdapter: FoodScanAdapter = {
-        scanSample: async (s = seed): Promise<FoodScanOutcome> => {
+        captureCamera: async (s = seed): Promise<FoodScanOutcome> => {
           const r = rng();
           if (r < 0.12) throw new Error('Simulated camera HAL crash');
-          if (r < 0.24) return { status: 'canceled', source: 'sample' };
+          if (r < 0.24) return { status: 'canceled', source: 'camera' };
           if (r < 0.36) {
             return {
               status: 'permission_denied',
-              source: 'sample',
+              source: 'camera',
               message: 'Camera permission denied',
             };
           }
           if (r < 0.48) {
-            return { status: 'error', source: 'sample', message: 'Corrupt frame' };
+            return { status: 'error', source: 'camera', message: 'Corrupt frame' };
           }
           return {
             status: 'ok',
-            source: 'sample',
+            source: 'camera',
             chips: r < 0.6 ? [] : ['Leafy greens', 'Legumes'],
+            ...(r > 0.8
+              ? { recognition: { mode: 'model' as const, label: 'pizza', confidence: rng() * 3 - 1 } }
+              : r > 0.7
+                ? { recognition: { mode: 'fallback' as const, fallbackReason: 'low_confidence' as const } }
+                : {}),
             attrs: {
               landIntensity: rng() > 0.85 ? Number.NaN : rng(),
               waterDemand: rng() > 0.85 ? Number.POSITIVE_INFINITY : rng(),
@@ -153,16 +171,15 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
               recovery: rng(),
               energy: rng(),
             },
-            uri: `ecobite-mock://sample/${s}`,
+            uri: `ecobite-mock://camera/${s}`,
           };
         },
-        captureCamera: (s) => fuzzFoodAdapter.scanSample(s),
-        pickFromLibrary: (s) => fuzzFoodAdapter.scanSample(s),
+        pickFromLibrary: (s) => fuzzFoodAdapter.captureCamera(s),
         analyzeUri: async (uri): Promise<FoodScanOutcome> => {
           if (typeof uri !== 'string' || uri.includes('corrupt') || uri.length === 0) {
             return { status: 'error', source: 'library', message: 'Invalid URI' };
           }
-          return fuzzFoodAdapter.scanSample(seed);
+          return fuzzFoodAdapter.captureCamera(seed);
         },
       };
 
@@ -261,22 +278,47 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
               break;
             }
             case 2: {
-              // Meal logging across all categories + weird strings + rapid double-tap
-              const cat = MEAL_CATEGORIES[Math.floor(rng() * MEAL_CATEGORIES.length)]!;
+              // Meal logging: manual text, picked foods, hostile drafts, corrections, removals.
               const note = WEIRD_MEAL_STRINGS[Math.floor(rng() * WEIRD_MEAL_STRINGS.length)];
-              const res = ctrl.logMeal(cat, {
-                note,
-                customShares: {
-                  plants: rng() > 0.8 ? Number.NaN : rng() * 2 - 0.3,
-                  meat: rng() > 0.8 ? Number.POSITIVE_INFINITY : rng(),
-                  dairy: rng(),
-                  seafood: rng(),
-                  processed: rng(),
-                },
-              });
-              expect(res.note.length).toBeLessThanOrEqual(240);
-              if (rng() > 0.6) {
-                ctrl.applyDiet(res.diet, res.note);
+              const text = MEAL_TEXTS[Math.floor(rng() * MEAL_TEXTS.length)];
+              const pick = () => MEAL_FOOD_IDS[Math.floor(rng() * MEAL_FOOD_IDS.length)];
+              const op = rng();
+              if (op < 0.3) {
+                const logged = ctrl.logMeal(buildManualMealDraft({ text: rng() > 0.5 ? text : note }));
+                if (logged) expect(Array.from(logged.name).length).toBeLessThanOrEqual(80);
+              } else if (op < 0.5) {
+                ctrl.logMeal(buildManualMealDraft({ text: note, pickedFoodIds: [pick(), pick()] }));
+              } else if (op < 0.7) {
+                // A hostile draft straight into the controller, twice (rapid double-tap).
+                const hostile = {
+                  source: rng() > 0.5 ? 'photo' : 'telepathy',
+                  match: rng() > 0.5 ? 'model' : '__proto__',
+                  name: note,
+                  note,
+                  foods: [pick(), pick(), pick(), pick(), pick(), pick()],
+                  chips: [note, note, 'ok'],
+                  confidence: rng() > 0.5 ? Number.NaN : 40,
+                  attrs: {
+                    landIntensity: rng() > 0.8 ? Number.NaN : rng() * 2 - 0.3,
+                    waterDemand: rng() > 0.8 ? Number.POSITIVE_INFINITY : rng(),
+                    trophicPressure: rng(),
+                    pollution: rng(),
+                    recovery: rng(),
+                    energy: rng(),
+                  },
+                } as unknown as MealDraft;
+                ctrl.logMeal(hostile);
+                ctrl.logMeal(hostile);
+                ctrl.logMeal(null);
+                ctrl.logMeal(undefined);
+              } else if (op < 0.85) {
+                const target = ctrl.meals[Math.floor(rng() * (ctrl.meals.length + 1))];
+                const ok = ctrl.correctMeal(target?.id ?? 'missing-meal', [pick(), pick()]);
+                expect(typeof ok).toBe('boolean');
+                ctrl.correctMeal('missing-meal', 'steak' as unknown as unknown[]);
+              } else {
+                const target = ctrl.meals[Math.floor(rng() * (ctrl.meals.length + 1))];
+                expect(typeof ctrl.removeMeal(target?.id ?? 'missing-meal')).toBe('boolean');
               }
               break;
             }
@@ -286,9 +328,9 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
               const pickedUri = uris[Math.floor(rng() * uris.length)];
               const p1 = ctrl.scanFood(
                 rng() > 0.5 ? 'camera' : 'library',
-                { uri: pickedUri, autoApply: true },
+                { uri: pickedUri, autoLog: true },
               );
-              const p2 = ctrl.scanFood('sample', { autoApply: true });
+              const p2 = ctrl.scanFood('library', { autoLog: rng() > 0.3 });
               const [o1, o2] = await Promise.all([p1, p2]);
               expect(['ok', 'permission_denied', 'canceled', 'error']).toContain(o1.status);
               expect(['ok', 'permission_denied', 'canceled', 'error']).toContain(o2.status);
@@ -423,10 +465,29 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
         const snap = latestCtrl!;
         expect(['loading', 'title', 'tour', 'play']).toContain(snap.phase);
         expect(Number.isFinite(snap.tourStep)).toBe(true);
-        for (const share of Object.values(snap.diet)) {
-          expect(Number.isFinite(share)).toBe(true);
-          expect(share).toBeGreaterThanOrEqual(0);
-          expect(share).toBeLessThanOrEqual(1);
+        expect(snap).not.toHaveProperty('diet');
+        expect(snap).not.toHaveProperty('applyDiet');
+        expect(snap.meals.length).toBeLessThanOrEqual(MEAL_HISTORY_LIMIT);
+        const seenMealIds = new Set<string>();
+        for (const meal of snap.meals) {
+          expect(seenMealIds.has(meal.id)).toBe(false);
+          seenMealIds.add(meal.id);
+          expect(['photo', 'manual']).toContain(meal.source);
+          expect(['model', 'picked', 'text', 'neutral']).toContain(meal.match);
+          expect(meal.name.length).toBeGreaterThan(0);
+          expect(meal.foods.length).toBeLessThanOrEqual(4);
+          for (const v of Object.values(meal.attrs)) {
+            expect(Number.isFinite(v)).toBe(true);
+            expect(v).toBeGreaterThanOrEqual(0);
+            expect(v).toBeLessThanOrEqual(1);
+          }
+        }
+        for (const v of Object.values(
+          deriveEnvironmentAttributes(snap.meals, Date.now(), snap.legacyBaseline),
+        )) {
+          expect(Number.isFinite(v)).toBe(true);
+          expect(v).toBeGreaterThanOrEqual(0);
+          expect(v).toBeLessThanOrEqual(1);
         }
         const hudVm = buildHudTopStatusModel(snap.insights, new Date(1_796_025_000_000));
         expect(Number.isFinite(hudVm.balanceScore)).toBe(true);
@@ -440,6 +501,24 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
 
       await harness.unmount();
       expect(appState.listenerCount).toBe(0);
+
+      // Every attribute message the world received is finite, in range, and gradual
+      // unless it starts a brand-new world.
+      for (const msg of bridgeMessages as {
+        type: string;
+        source?: string;
+        immediate?: boolean;
+        attributes?: Record<string, number>;
+      }[]) {
+        if (msg.type !== 'shell:setAttributes') continue;
+        for (const v of Object.values(msg.attributes ?? {})) {
+          expect(Number.isFinite(v)).toBe(true);
+          expect(v).toBeGreaterThanOrEqual(0);
+          expect(v).toBeLessThanOrEqual(1);
+        }
+        if (msg.source) expect(msg.immediate).toBeUndefined();
+        expect(msg.source).not.toBe('food');
+      }
     }
 
     expect(executedActions).toBe(1320);
@@ -451,7 +530,7 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
     await screen.pressByLabel(/Enter Ecosystem|Continue World/);
     await screen.pressByLabel('Skip tour');
 
-    for (const label of ['Diet', 'Food Scan', 'Health Sync', 'Insights', 'Settings']) {
+    for (const label of ['Meals', 'Food Scan', 'Health Sync', 'Insights', 'Settings']) {
       expect(await screen.pressByLabel(label)).toBe(true);
       expect(await screen.pressByLabel('Close')).toBe(true);
     }

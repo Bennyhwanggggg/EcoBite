@@ -10,8 +10,8 @@ const STEPS = [
     body: 'Drag to explore mountains & lakes, pinch to zoom — you stay grounded on the living patch.',
   },
   {
-    title: 'Shift your diet levers',
-    body: 'Open Diet to choose a preset or slide food groups. Forests, lakes, and wildlife react within seconds.',
+    title: 'Log what you eat',
+    body: 'Open Meals to scan a meal photo or type it in. Forests, lakes, and wildlife follow your meal history, shifting gradually.',
   },
   {
     title: 'Read food-web cascades',

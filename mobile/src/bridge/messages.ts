@@ -191,7 +191,13 @@ export type CameraAction =
   | 'zoomOut'
   | 'focusBiome';
 
-export type AttributeInputSource = 'diet' | 'food' | 'health';
+/**
+ * `diet` carries the environment target derived from the meal history.
+ * `health` carries a short-lived exercise lift. The world also understands
+ * `food`, but the shell never sends it: meals only reach the world through
+ * the derived `diet` target.
+ */
+export type AttributeInputSource = 'diet' | 'health';
 
 export type ShellToWorldMessage =
   | { type: 'shell:ready' }

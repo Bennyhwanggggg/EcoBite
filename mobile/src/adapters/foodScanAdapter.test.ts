@@ -139,16 +139,35 @@ describe('on-device food scan adapter', () => {
     expect(await canceled.pickFromLibrary()).toEqual({ status: 'canceled', source: 'library' });
   });
 
-  it('keeps sample scan as an explicit no-photo simulation', async () => {
+  it('has no sample or random meal path', async () => {
     const recognizeBytes = vi.fn();
-    const adapter = createDefaultFoodScanAdapter({ delayMs: 0, recognizeBytes });
-    const outcome = await adapter.scanSample(42);
+    const pickImage = vi.fn(async () => ({ status: 'canceled' as const }));
+    const adapter = createDefaultFoodScanAdapter({ delayMs: 0, recognizeBytes, pickImage });
+    expect(Object.keys(adapter).sort()).toEqual(['analyzeUri', 'captureCamera', 'pickFromLibrary']);
+
+    // An unknown source can only reach the photo library picker, never an invented meal.
+    const outcome = await runFoodScanSafely(adapter, 'sample' as never);
+    expect(outcome).toEqual({ status: 'canceled', source: 'sample' });
+    expect(pickImage).toHaveBeenCalledWith('library');
     expect(recognizeBytes).not.toHaveBeenCalled();
+  });
+
+  it('labels a result with no chips as unrecognized instead of inventing foods', async () => {
+    const adapter = createDefaultFoodScanAdapter({ delayMs: 0 });
+    const outcome = await runFoodScanSafely(
+      {
+        ...adapter,
+        pickFromLibrary: async () => ({
+          status: 'ok',
+          source: 'library',
+          chips: [],
+          attrs: unrecognizedMealAttributes(),
+        }),
+      },
+      'library',
+    );
     expect(outcome.status).toBe('ok');
     if (outcome.status !== 'ok') return;
-    expect(outcome.recognition?.mode).toBe('sample');
-    expect(outcome.chips.length).toBeGreaterThan(0);
-    const again = await adapter.scanSample(42);
-    expect(again).toEqual(outcome);
+    expect(outcome.chips).toEqual(['Unrecognized meal']);
   });
 });
