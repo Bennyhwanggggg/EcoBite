@@ -9,7 +9,8 @@ The component map, meal and health data flow, simulation boundaries, Mobile CI p
 Prerequisites:
 
 - Node.js with npm.
-- For a real mobile run: Expo Go on an iOS/Android device, an Android emulator, or the iOS Simulator on macOS with Xcode installed.
+- For a real mobile run: Expo Go on an iOS/Android device on the same Wi-Fi, an Android emulator, or the iOS Simulator on macOS with Xcode installed.
+- For a phone plugged into this Mac: the [physical phone](#physical-phones-on-a-mac) steps (USB debug build, or LAN Expo Go).
 
 From the repo root:
 
@@ -24,7 +25,52 @@ This root command:
 3. Builds the embedded Three.js world bundle.
 4. Starts Expo/Metro for the mobile app.
 
-Use the Expo QR code with Expo Go, or use the Expo CLI shortcuts for a local Android emulator or iOS Simulator. Any browser URL printed by Expo is a development-tooling surface, not an EcoBite web product.
+Use the Expo QR code with Expo Go, or use the Expo CLI shortcuts for a local Android emulator or iOS Simulator. A phone connected to this Mac follows [Physical phones on a Mac](#physical-phones-on-a-mac). Any browser URL printed by Expo is a development-tooling surface, not an EcoBite web product.
+
+## Physical phones on a Mac
+
+Use this when a physical Android phone, a physical iPhone, or both are plugged into the Mac. Simulator shortcuts and the one-command root `npm start` flow above still apply. No API key and no `.env` file are required.
+
+Install `mobile/` dependencies first. Root `npm start` does that when `mobile/node_modules/` is missing; stop Metro with `Ctrl+C` before the USB commands if you only needed the install.
+
+### Expo Go on the same Wi-Fi
+
+Root `npm start` runs the mobile `start` script (`expo start`). The default Metro host is the LAN. Keep the phone and the Mac on the same Wi-Fi and scan the QR code with Expo Go.
+
+From `mobile/`, this limits Metro to this Mac and the simulator:
+
+```bash
+npm start -- --localhost
+```
+
+That appends `--localhost` to `expo start`. It reaches this Mac and the simulator (the iOS Simulator, and an Android emulator that Expo launches). A physical phone needs the USB debug build below, or Metro on the LAN with Expo Go on the same Wi-Fi.
+
+Root `npm start` does not append extra flags. Pass `--localhost` from `mobile/`.
+
+### USB debug build
+
+From `mobile/`, this compiles a local debug build and installs it over USB onto a connected, unlocked, trusted phone:
+
+```bash
+npm run world:build && npx expo run:android --device
+npm run world:build && npx expo run:ios --device
+```
+
+`world:build` refreshes the embedded Three.js world before the native compile. The first run generates gitignored `mobile/android` and `mobile/ios`. Run one platform at a time. If Metro is already listening on the default port, the next command leaves that server in place.
+
+`mobile/package.json` names the scripts `android` and `ios`. They run `world:build`, then `expo start --android` or `expo start --ios`. From `mobile/`, a device flag on those scripts looks like this:
+
+```bash
+npm run android -- --device
+npm run ios -- --device
+```
+
+Expo SDK 58 rejects `--device` on `expo start` (`unknown or unexpected option: --device`). Use the `expo run` commands above to install the debug build.
+
+- Android needs USB debugging. Unlock the phone and accept the computer's debugging prompt. `adb devices` should list it as `device`.
+- iOS needs a signing team in Xcode. Unlock the phone and tap Trust. Set the Team on the EcoBite target (Signing & Capabilities), or pick the team when the build prompts. The bundle id is already `com.ecobite.app`.
+
+Leave the phone unlocked until the install finishes. If more than one phone of that platform is attached, Expo asks which one to use.
 
 ## Components
 
@@ -43,6 +89,8 @@ npm start                 # from repo root: bootstrap mobile deps and start Expo
 npm run mobile:start      # from repo root: start mobile after deps already exist
 npm --prefix mobile start # equivalent direct mobile start
 ```
+
+USB installs for a connected phone are under [Physical phones on a Mac](#physical-phones-on-a-mac).
 
 ### Three.js world bundle (`mobile/world/`)
 

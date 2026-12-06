@@ -213,11 +213,13 @@ From a fresh clone, at the repo root:
 npm start
 ```
 
-[`scripts/start-mobile.mjs`](../scripts/start-mobile.mjs) installs `mobile/` dependencies when `mobile/node_modules/` is missing, then runs the mobile `start` script. That script builds the world bundle and starts Expo. Open the project in Expo Go, an Android emulator, or the iOS Simulator. No `.env` file and no API key are required for that path.
+[`scripts/start-mobile.mjs`](../scripts/start-mobile.mjs) installs `mobile/` dependencies when `mobile/node_modules/` is missing, then runs the mobile `start` script. That script builds the world bundle and starts Expo. Open the project in Expo Go, an Android emulator, or the iOS Simulator. No `.env` file and no API key are required for that path. A phone plugged into this Mac — USB debug install, or LAN Expo Go when Metro is not bound to localhost — is in [Physical phones on a Mac](./development.md#physical-phones-on-a-mac).
 
 | Command | Where | What it does |
 | --- | --- | --- |
 | `npm start` | repo root | Install if needed, build the world, start Expo |
+| `npm run world:build && npx expo run:android --device` | `mobile/` | USB debug build on a connected Android phone |
+| `npm run world:build && npx expo run:ios --device` | `mobile/` | USB debug build on a connected iPhone |
 | `npm run mobile:start` | repo root | Start mobile when dependencies already exist |
 | `npm --prefix mobile run world:build` | `mobile/` | Vite build plus embed into `generatedWorldHtml.ts` |
 | `npm --prefix mobile run world:dev` | `mobile/` | Vite on port 5173 for world iteration |
