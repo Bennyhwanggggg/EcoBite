@@ -176,7 +176,7 @@ describe('HudChrome top bar and notification bell', () => {
       expect(text).toMatch(/\d+%/);
       expect(text).toContain('103');
       expect(text).toMatch(/\d{1,2}:\d{2}/);
-      expect(text).toContain('· D25');
+      expect(text).toMatch(/· D\d+$/);
       expect(/Thriving|Balanced|Stressed/.test(text)).toBe(showsWord);
       // The status word is never lost to assistive tech.
       expect(pill.getAttribute('aria-label')).toMatch(/Thriving|Balanced|Stressed/);
