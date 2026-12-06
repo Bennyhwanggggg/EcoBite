@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-06 — Shorten the world frame without thinning the globe (13 files) (PR #31)
+
+- **What:** Shorten the world frame without thinning the globe (13 files)
+- **Why:** Panning was waiting on a frame that was already about 520ms before the finger moved. The camera quaternion is cheap. The frame was re-running fractal height noise for every plant and animal, redrawing the back of the planet, and rewriting e
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (13). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-06 — Set the approved EcoBite app icon (6 files) (PR #30)
 
 - **What:** Set the approved EcoBite app icon (6 files)
