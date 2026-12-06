@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-06** — Enable the world perf readout in a dev build (9 files) (PR #32). Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-06** — Shorten the world frame without thinning the globe (13 files) (PR #31). Touched components: mobile. Top path buckets: mobile (13). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-06** — Set the approved EcoBite app icon (6 files) (PR #30). Touched components: mobile. Top path buckets: mobile (6). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-05** — Recognize meal photos on device (28 files) (PR #27). Touched components: mobile. Top path buckets: mobile (25), docs (2), infra (1). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-11-29** — Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files) (PR #19). Touched components: mobile. Top path buckets: mobile (43). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files) (PR #18). Touched components: mobile. Top path buckets: mobile (11). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-11-29** — Calibrate realistic species locomotion kinematics and real-world simulation time (22 files) (PR #17). Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-11-29** — Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files) (PR #16). Touched components: mobile. Top path buckets: mobile (21). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-06 — Enable the world perf readout in a dev build (9 files) (PR #32)
+
+- **What:** Enable the world perf readout in a dev build (9 files)
+- **Why:** `?perf=1` is read from the world page URL. The installed app loads that page as an inline HTML string, so the query string never exists and `window.__ecobitePerf.setEnabled` stayed off on the Pixel 6.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-06 — Shorten the world frame without thinning the globe (13 files) (PR #31)
 
 - **What:** Shorten the world frame without thinning the globe (13 files)
