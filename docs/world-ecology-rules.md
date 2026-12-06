@@ -109,7 +109,7 @@ Every cell has continuous fields. The static part comes from the world seed. Die
 | Fertility | Seeded meadow affinity | Recovery raises it. Pollution and land use lower it |
 | Volcanic activity | Distance to a vent, with ragged edges. None within four tiles of the home patch's rim | Pollution and land use raise it. Recovery lowers it |
 
-Outside the home patch the globe is driven by what the home patch has actually become (its lava, bare ground, canopy and biomass), so the planet changes at the pace the player sees at home.
+Outside the home patch the globe is driven by what the home patch has actually become (its lava, bare ground, canopy, biomass and waterline), so the planet changes at the pace the player sees at home. Those drivers are stepped, which makes the globe's cover a pure function of the saved home grid: nothing about it needs saving, and a restart rebuilds exactly the planet that was on screen.
 
 ### Classification
 
@@ -205,7 +205,7 @@ Version 1 was not kept as a selectable generator. Its output is what this work s
 | Suite | Enforces |
 | --- | --- |
 | `world/src/__tests__/fuzz/worldEcologyFuzz.test.ts` (CI fuzz step) | 60 seeds by 13 diets: no impossible cover or ground border, no orphan patch. Five named borders stated directly (vegetation or shore or snow or water against lava, lowland or water against snow, forest or meadow against bare ground). Legal on every pulse through four diet swings, at most two tiles a pulse, and exact arrival at the target. The globe for 8 seeds by 12 driver states. Every plant rooted in ground that carries its layer, every creature homed on habitable ground |
-| `world/src/__tests__/fuzz/worldEcologyDrawnFuzz.test.ts` (CI fuzz step) | What is drawn: every pair of terrain facets sharing an edge, on 4 seeds by 3 diets, including the home and globe seam. Facets sampled at their true centre. Globe flora, grass tufts, boulders, snags and creature homes against ground |
+| `world/src/__tests__/fuzz/worldEcologyDrawnFuzz.test.ts` (CI fuzz step) | What is drawn: every pair of terrain facets sharing an edge, on 6 seeds by 3 diets, including the home and globe seam. Facets sampled at their true centre. A scene rebuilt from a save matches, facet for facet, the one kept up to date through play. Globe flora, grass tufts, boulders, snags and creature homes against ground |
 | `world/src/environment/environment.test.ts` | The rule pass on a hand-made bad map. Version 2 pinned. Identical environment after a cold restart, through diet and health changes, and for older saves. A different one only for a different seed |
 | `src/state/useGameController.environment.test.tsx` | The shell names one seed per instance, across a cold restart, background and foreground, the ten-minute refresh, meals and health. Reset draws exactly one new seed and persists it at once. Older save shapes keep their world's seed |
 | `src/__tests__/journeys/worldWebViewWebglJourneys.test.ts`, Journey 9 | The real bundle in a browser: one world generated per instance, restored after a cold restart with the same landforms, replaced only by reset |
