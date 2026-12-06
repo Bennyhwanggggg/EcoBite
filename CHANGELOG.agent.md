@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-06 — Gate the world frame budget in Mobile CI (5 files) (PR #33)
+
+- **What:** Gate the world frame budget in Mobile CI (5 files)
+- **Why:** What was gated before
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (3), github (1), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-06 — Enable the world perf readout in a dev build (9 files) (PR #32)
 
 - **What:** Enable the world perf readout in a dev build (9 files)
