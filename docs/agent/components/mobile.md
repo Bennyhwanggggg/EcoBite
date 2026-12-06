@@ -12,7 +12,7 @@ Greenfield mobile client. Expected shape (mark deviations in PRs):
 | App shell | Expo + React Native; hosts the Three.js world (WebView default) |
 | World / scene | Three.js + TypeScript; large sphere; low-poly animated glTF |
 | Simulation | Client-side ticks; keep off the render/UI thread when possible |
-| Diet / mock attributes | Touch controls + mock food/health entry points |
+| Meal history | Meals logged by on-device photo scan or manual entry; attributes derived only from the history (`mobile/src/meals`, model in `docs/tech-stack.md`); health is still a mock entry point |
 | Persistence | Single local autosave (debounced, crash-safe) |
 | Insights | Counts / areas / charts as secondary surface |
 
@@ -27,7 +27,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 
 ## Keep in mind
 
-- Sphere world is the primary composition; diet UI drives visible ecosystem change.
+- Sphere world is the primary composition; the meal history drives visible ecosystem change. No UI sets diet or environment attributes directly.
 - Mock food/health only in MVP — no clinical coaching copy.
 - Offline-tolerant default; no backend required for playable MVP.
 

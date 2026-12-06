@@ -35,7 +35,8 @@ The shell is [`mobile/src/app/index.tsx`](../mobile/src/app/index.tsx). It keeps
 
 | Piece | Where it lives | What it does |
 | --- | --- | --- |
-| Expo shell | `mobile/src/app`, `mobile/src/ui` | Title, tour, HUD, and diet / food / health / insights / settings sheets |
+| Expo shell | `mobile/src/app`, `mobile/src/ui` | Title, tour, HUD, and meal history / meal entry / photo scan / health / insights / settings sheets |
+| Meal history | `mobile/src/meals` | Meal records, the food list for manual entry, and the model that turns the history into attributes |
 | Food recognition | `mobile/src/foodRecognition`, `mobile/assets/models/food101` | Classifies JPEG bytes on device |
 | Health input | `mobile/src/adapters/healthSyncAdapter.ts` | Turns seeded local numbers into the same attribute vector |
 | Attribute bridge | `mobile/src/bridge/messages.ts` | JSON messages between the shell and the WebView |
@@ -43,7 +44,7 @@ The shell is [`mobile/src/app/index.tsx`](../mobile/src/app/index.tsx). It keeps
 | Simulation | `mobile/world/src/sim` | Fixed-step ecosystem on a sphere patch |
 | Save | `mobile/src/persistence/autosave.ts` | One AsyncStorage slot, key `ecobite:single-autosave` |
 
-Diet sliders, a recognized meal, and a health event all become an `AttributeVector` (`landIntensity`, `waterDemand`, `trophicPressure`, `pollution`, `recovery`, `energy`). The shell posts `shell:setAttributes` with source `diet`, `food`, or `health`. The world applies that source, keeps simulating, and posts `world:insights` and `world:autosave` back. The shell draws insights and writes the autosave.
+The world is driven by an `AttributeVector` (`landIntensity`, `waterDemand`, `trophicPressure`, `pollution`, `recovery`, `energy`). The player cannot set those values. They log meals, by photo or by hand, and the shell derives the vector from the meal history (see [Meal history and the environment](#meal-history-and-the-environment)). The shell posts the derived target as `shell:setAttributes` with source `diet`. A health event is posted with source `health` and is followed by the derived target again, so it is a short lift and not a new resting point. The world eases toward the target, keeps simulating, and posts `world:insights` and `world:autosave` back. The shell draws insights and writes the autosave.
 
 ```mermaid
 sequenceDiagram
@@ -57,19 +58,24 @@ sequenceDiagram
   Player->>Shell: Camera or library photo
   Shell->>Model: JPEG bytes
   Model-->>Shell: Food-101 class, or neutral fallback
-  Shell->>Shell: Class profile to diet shares to attributes
-  Player->>Shell: Apply the meal
-  Shell->>World: shell:setAttributes source food
-  World->>World: applyFood, then tick
+  Player->>Shell: Add to Meal History (or choose the food first)
+  Shell->>Shell: Append meal record, derive attributes from history
+  Shell->>World: shell:setAttributes source diet
+  World->>World: applyDiet, then tick (eases toward the target)
   World-->>Shell: world:insights and world:autosave
   Shell->>Save: ecobite:single-autosave
+
+  Player->>Shell: Type a meal or choose foods from the list
+  Shell->>Shell: Match words to the food list, append meal record, derive attributes
+  Shell->>World: shell:setAttributes source diet
 
   Player->>Shell: Sync steps, sleep, and workouts
   Shell->>Health: Seeded local metrics
   Health-->>Shell: Attribute vector
   Player->>Shell: Apply to Today
   Shell->>World: shell:setAttributes source health
-  World->>World: applyHealth, then tick
+  Shell->>World: shell:setAttributes source diet (meal-derived target)
+  World->>World: applyHealth, applyDiet, then tick
   World-->>Shell: world:insights and world:autosave
   Shell->>Save: ecobite:single-autosave
 ```
@@ -94,17 +100,53 @@ The shell talks to the world only through `post` / `onMessage` on [`WorldWebView
 
 Sheets:
 
-| Sheet | Apply path |
+| Sheet | What it does |
 | --- | --- |
-| Diet | `applyDiet` → `dietToAttributes` → `shell:setAttributes` with source `diet` |
-| Food | Player confirms the scan → `applyMockAttributes(..., 'food')` |
-| Health | Player taps Apply to Today → `applyMockAttributes(..., 'health')` |
+| Meals (`MealHistorySheet`) | Read-only. Lists meal records (what, when, photo scan or manual entry, what it counted as) with each meal's effect on the world, a summary of the world the history produces, and an empty state. Entry points for a photo scan and for manual entry. Per meal: change the food, or remove the meal (two taps). No sliders, presets, or attribute inputs. |
+| Meal entry (`MealEntrySheet`) | Manual entry. The player types what they ate and/or chooses up to four foods from the list. Also the correction screen for a logged meal (`Change food`). Submits through `logMeal` / `correctMeal`. |
+| Photo scan (`FoodSheet`) | Camera or library photo → on-device recognition → `Add to Meal History`. A wrong result is corrected by choosing the food before it is logged. There is no sample or random meal. |
+| Health | Player taps Apply to Today → `applyHealthBoost` |
 | Insights | Reads the latest `world:insights` snapshot |
 | Settings | `audioEnabled`, `reduceMotion` (forwarded as `shell:reduceMotion`), tour replay, world reset |
 
-`applyMockAttributes` blends the new vector into the current one before the post. The food blend ratio is `0.273`. The health blend ratio is `0.27`. Both are in `useGameController`.
+Every meal change (`logMeal`, `correctMeal`, `removeMeal`) goes through `applyEnvironment` in `useGameController`, which re-derives the attributes from the history, posts them with source `diet`, and writes the save. Nothing else in the shell sets the world's target.
 
 When the app goes `background` or `inactive`, the controller posts `shell:pause`, asks the world for an autosave, and writes the shell save. Returning to `active` posts `shell:resume`. In play mode the world can catch the session up to wall-clock time after that pause.
+
+## Meal history and the environment
+
+The environment attributes are derived only from the meal history. The code is [`mobile/src/meals/mealModel.ts`](../mobile/src/meals/mealModel.ts).
+
+```
+attributes = baseline + Σ wᵢ × (mealᵢ − baseline) / (BASELINE_WEIGHT + Σ wᵢ)
+wᵢ         = 0.5 ^ (ageDaysᵢ / MEAL_HALF_LIFE_DAYS)
+```
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `MEAL_HALF_LIFE_DAYS` | 3 | A meal counts half as much every three days. |
+| `MEAL_WINDOW_DAYS` | 14 | A meal older than this no longer counts. |
+| `MAX_WEIGHTED_MEALS` | 30 | Only the newest 30 meals inside the window count. |
+| `BASELINE_WEIGHT` | 2 | The baseline counts as much as two meals eaten right now. One fresh meal moves the target a third of the way toward that meal; a week of steady logging puts roughly 85% of the weight on meals. |
+| `MEAL_HISTORY_LIMIT` | 60 | Records kept on disk and shown in the list. |
+| `LEGACY_HALF_LIFE_DAYS` | 7 | Fade of a world carried over from a pre-history save (see Persistence). |
+
+- **No history.** The baseline is `NEUTRAL_ATTRIBUTES`, which is `dietToAttributes` of the balanced reference diet. A new world, a reset world, and a world whose meals have all aged out sit there.
+- **Decay is by real time.** Weights fall while the app is closed. The controller re-derives when play starts, when the app returns to `active`, and every `ENVIRONMENT_REFRESH_INTERVAL_MS` (10 minutes) while it stays open, and only posts when some attribute moved by at least `0.002`.
+- **Gradual.** The derived target is posted without `immediate`. `applyDiet` in the world keeps the live drivers where they are and lets them ease toward the target (`ECOLOGICAL_INERTIA_TAU_SEC` is 15). `immediate` is used only to start a brand-new world.
+- **Per-meal effect.** `computeMealImpacts` reports, for each meal, the derived attributes just after it was logged minus just before. The history shows that as signed changes to the Land Use, Water Draw, Biodiversity, and Carbon / Lava badges, with direction in an arrow and in the accessibility label.
+- **A meal record** (`MealRecord` in `mobile/src/meals/types.ts`) holds `id`, `at`, `source` (`photo` or `manual`), `name`, `foods` (food-list ids), `chips`, `match` (`model`, `picked`, `text`, or `neutral`), an optional `note` and `confidence`, and the meal's own `attrs`.
+
+### Manual entry
+
+Manual entry runs on the device with no network and no key. [`foodCatalog.ts`](../mobile/src/meals/foodCatalog.ts) holds the food list: the 101 dishes the photo model knows, with ids equal to the class labels, plus about 40 everyday foods and ingredients with aliases. Every food points at one of the photo scan's food profiles in `classMap.ts`, so a typed dish and a scanned dish get the same attributes.
+
+1. Foods the player chooses from the list always win (`match: 'picked'`).
+2. Otherwise `matchFoodsFromText` reads foods out of the typed words (`match: 'text'`). Text is lowercased, stripped of accents and punctuation, and plurals are folded. The longest phrase wins over the words inside it, so "chicken curry" is one dish and not chicken plus curry. At most four foods count.
+3. Several foods in one meal are averaged with equal weight.
+4. If nothing matches, the meal is logged as a neutral estimate (`match: 'neutral'`), the same attributes an unrecognized photo gets. It counts as an average, balanced meal until the player corrects it.
+
+A wrong scan or a wrong match is corrected by choosing the food, before logging (`FoodSheet`) or afterwards (`Change food` in the history). There is no screen that edits attribute values.
 
 ## On-device food recognition
 
@@ -127,7 +169,7 @@ flowchart LR
   tensor[224 RGB tensor]
   net[MobileNetV2]
   map[classMap profiles]
-  neutral[Balanced diet preset]
+  neutral[Balanced reference diet]
   attrs[AttributeVector]
 
   pick --> resize --> bytes --> decode --> tensor --> net
@@ -146,10 +188,9 @@ Capture and resize, from [`deviceFoodCapture.ts`](../mobile/src/foodRecognition/
 
 - Confidence at least `MIN_FOOD_CONFIDENCE` (`0.3`) and a class in `CLASS_PROFILES` (all 101 Food-101 labels) becomes diet shares and chips. Shares go through `dietToAttributes`. Chips are the dish name plus the food groups for that profile.
 - Confidence below 0.30, a failed load, or a failed run returns `unrecognizedMealAttributes()`, which is `dietToAttributes` of the balanced diet preset, and the chip `Unrecognized meal`. That fallback does not depend on the URI.
-- Unreadable bytes return an error. The player can retry or run Sample Meal Scan.
-- Sample Meal Scan calls `RandomAttributeProvider('food', seed)`. It does not open the camera or run the model. The sheet labels it as a sample.
+- Unreadable bytes return an error. The player can retry or enter the meal by hand.
 
-`runFoodScanSafely` clamps attributes to `[0, 1]` and never rejects. Applying the result is a separate tap in `FoodSheet`; the scan itself does not change the world until the player applies it.
+`runFoodScanSafely` clamps attributes to `[0, 1]` and never rejects. There is no sample or random scan. Logging the result is a separate tap in `FoodSheet` (`Add to Meal History`); the scan itself does not change the world. `mealDraftFromScan` turns the result into a meal record: a recognized class keeps its label as the food id, and a fallback becomes a neutral estimate.
 
 ## 3D world
 
@@ -167,9 +208,17 @@ Shell messages the world handles include `shell:ready`, `shell:mode` (`preview` 
 
 ## Persistence
 
-There is one save slot. [`autosave.ts`](../mobile/src/persistence/autosave.ts) stores a version-1 `ShellSave` JSON blob in AsyncStorage under `ecobite:single-autosave`.
+There is one save slot. [`autosave.ts`](../mobile/src/persistence/autosave.ts) stores a version-3 `ShellSave` JSON blob in AsyncStorage under `ecobite:single-autosave`.
 
-The blob holds onboarding progress, tour step, settings, diet shares, the serialized world session, up to 120 insight samples, up to 20 callouts, the last insights snapshot, and `savedAt`. `coerceShellSave` accepts a version 1 or 2 shell envelope and an older world-only session. Legacy diets that still have a `grains` share fold half of that share into `plants`. Future `lastSimulatedAtMs` values are clamped to now so elapsed time does not go negative.
+The blob holds onboarding progress, tour step, settings, the meal history (`meals`, up to 60 records), an optional `legacyBaseline`, the serialized world session, up to 120 insight samples, up to 20 callouts, the last insights snapshot, and `savedAt`. Future `lastSimulatedAtMs` and meal times are clamped to now so elapsed time does not go negative. Meal records are sanitized on every load and write.
+
+`coerceShellSave` also accepts a version 1 or 2 shell envelope and an older world-only session. Those were written when the player set diet shares with sliders and presets, and they hold no meals. Migration:
+
+- The meal history starts empty. Nothing is invented from the old shares.
+- The world itself (seed, terrain, creatures, flora, samples, callouts, settings) loads unchanged.
+- The world's saved attribute target becomes `legacyBaseline` (`{ attributes, migratedAt }`). With no saved world, the attributes of the saved diet shares are used; a legacy `grains` share still folds half into `plants` first. If that already equals the neutral baseline, nothing is carried.
+- While it lasts, `legacyBaseline` replaces the neutral baseline in the model above. On upgrade day the derived attributes equal the old target exactly, so the world does not move. The carried-over part then halves every `LEGACY_HALF_LIFE_DAYS` (7) toward neutral and is dropped below 2% (about 40 days), while logged meals take over. The history sheet says how much of the world it still shapes.
+- The migrated blob is written on the next autosave, without the old `diet` field. `migratedAt` is kept, so the fade does not restart.
 
 Writes are single-flight. A newer save replaces the pending one. Unchanged payloads are skipped by fingerprint. Numbers are rounded to 5 decimal places before compare and write. The in-memory `saveRef` updates before the disk write, so a storage failure leaves the running world intact.
 
@@ -181,14 +230,13 @@ On each world autosave, `main.ts` also writes `localStorage` key `ecobite:world-
 
 These limits are what the TypeScript in `mobile/world/src/sim` and the shell adapters actually implement.
 
-The ecological numbers are app-side formulas. `dietToAttributes` maps five diet shares (plants, meat, dairy, seafood, processed) onto the six attributes. Food-101 profiles in `classMap.ts` are fixed share presets per dish, then the same formula. They are not a nutrition database and they are not clinical advice. The health sheet subtitle says the values are simulated until Apple Health and Health Connect exist.
+The ecological numbers are app-side formulas. `dietToAttributes` maps five food-group shares (plants, meat, dairy, seafood, processed) onto the six attributes. Food profiles in `classMap.ts` are fixed shares per kind of dish, then the same formula; photo scans and manual entry both use them. They are not a nutrition database and they are not clinical advice. The health sheet subtitle says the values are simulated until Apple Health and Health Connect exist.
 
 | Input | Code path | Effect on the world |
 | --- | --- | --- |
-| Diet sheet | `applyDiet` in `engine.ts` | Sets the attribute target. With the default non-immediate apply, the current effective attributes stay put and pending impulses are halved. `ECOLOGICAL_INERTIA_TAU_SEC` is 15, so the live drivers ease toward the target. |
-| Applied meal | `applyFood` | Blends the meal into the target (default impulse weight `0.42`) and adds a clamped impulse in `[-0.45, 0.45]`. |
-| Applied health event | `applyHealth` | Same shape as food, default impulse weight `0.45`. |
-| Sample meal | `RandomAttributeProvider('food')` | A seeded attribute roll. No photo and no classifier. |
+| Meal logged, corrected, or removed; meal weights decayed | `applyDiet` in `engine.ts`, with the attributes derived from the meal history | Sets the attribute target. With the default non-immediate apply, the current effective attributes stay put and pending impulses are halved. `ECOLOGICAL_INERTIA_TAU_SEC` is 15, so the live drivers ease toward the target. |
+| Applied health event | `applyHealth`, then `applyDiet` with the meal-derived target | `applyHealth` adds a clamped impulse in `[-0.45, 0.45]` (default impulse weight `0.45`). The `applyDiet` that follows puts the target back on the meal-derived value and halves the impulse, so the lift decays and the world settles where the meals put it. |
+| `applyFood` | Not sent by the shell | The world still implements a `food` source, but meals reach the world only through the derived `diet` target. |
 | Health sync | `createDefaultHealthSyncAdapter` | Seeded steps (about 4,200–12,000), sleep hours (6.4–8.8), and workout minutes (18–66), then `sanitizeHealthMetrics`. The sheet can also reroll `RandomAttributeProvider('health')` without calling that adapter. |
 | HealthKit / Health Connect | Not in the repo | The sheet copy says that sync is later. |
 
@@ -203,7 +251,7 @@ The sim itself:
 - Spawns stop at `MAX_TOTAL_ENTITIES = 240`. Insight and session samples keep the last 120 points.
 - A day in the life-history clock is `SECONDS_PER_SIM_DAY = 86400`.
 - On play-mode load, `shell:load` calls `advanceSessionToWallClock` when the saved session has a time anchor. `computeOfflineCatchUpPlan` ignores gaps under 0.02 seconds, uses fine steps up to 1.5 seconds, then coarse substeps. A plan uses at most `MAX_CATCHUP_SUBSTEPS` (12) substeps and at most `MAX_ECOLOGICAL_CATCHUP_WINDOW_SEC` (86,400 seconds) of ecology. In play mode, resume runs that catch-up when the gap is at least `MIN_OFFLINE_CATCHUP_SEC` (0.5 seconds). A live frame longer than that same 0.5 seconds also takes the catch-up path instead of a single tick. A load that integrates at least 60 seconds adds the “evolved while you were away” callout.
-- `shell:reset` creates a new session and the shell deletes the AsyncStorage key.
+- `shell:reset` creates a new session and the shell deletes the AsyncStorage key. A reset is a new game instance: `resetWorld` also empties the meal history (`clearMealHistory`) and drops any `legacyBaseline`, then starts the new world at the neutral baseline.
 
 ## Local development and tests
 

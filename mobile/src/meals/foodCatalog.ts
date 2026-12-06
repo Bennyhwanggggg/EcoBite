@@ -258,6 +258,14 @@ export function featuredFoods(): CatalogFood[] {
   );
 }
 
+function containsPhrase(tokens: readonly string[], phrase: readonly string[]): boolean {
+  if (phrase.length === 0 || phrase.length > tokens.length) return false;
+  for (let start = 0; start + phrase.length <= tokens.length; start += 1) {
+    if (phrase.every((word, offset) => tokens[start + offset] === word)) return true;
+  }
+  return false;
+}
+
 /**
  * Search the food list for the picker. Ranks whole-name and word-prefix
  * matches first. An empty query returns the featured everyday foods.
@@ -279,6 +287,8 @@ export function searchFoods(query: unknown, limit = 8): CatalogFood[] {
       let score = 0;
       if (phrase === joined) score = 100;
       else if (phrase.startsWith(joined)) score = 80;
+      // The query names this food outright ("chicken curry with rice" → Chicken Curry, Rice).
+      else if (containsPhrase(allTokens, term)) score = 70 + Math.min(4, term.length);
       else if (tokens.every((token) => term.some((word) => word.startsWith(token)))) score = 60;
       else if (phrase.includes(joined)) score = 40;
       else if (tokens.some((token) => token.length >= 3 && term.some((word) => word.startsWith(token)))) {

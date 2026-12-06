@@ -20,8 +20,9 @@ Rationale: mid-tier phones can hit the ≥30 FPS bar with a budgeted scene (sphe
 mobile/
   src/app/           Expo Router screens (title → tour → play)
   src/bridge/        RN ↔ WebView messages + WorldWebView
-  src/ui/            Title, FAB chrome, diet/food/health/insights/settings sheets
-  src/attributes/    Diet shares plus on-device food attributes; health input is still mocked
+  src/ui/            Title, FAB chrome, meal history/meal entry/photo scan/health/insights/settings sheets
+  src/meals/         Meal records, manual-entry food list, and the meal history → attributes model
+  src/attributes/    Food-group shares → attributes formula; health input is still mocked
   src/insights/      Callouts + land-cover helpers
   src/persistence/   Single-slot AsyncStorage autosave (interval + background)
   src/state/         Game controller (bridge + sheets + save)

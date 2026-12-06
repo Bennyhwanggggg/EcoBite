@@ -19,7 +19,7 @@ alwaysApply: false
 Follow `principles/frontend.md`.
 
 - Touch-first, safe-area aware; no hover-only UX.
-- Three.js sphere world stays primary; diet controls drive visible ecosystem change.
+- Three.js sphere world stays primary; the meal history (photo scan or manual entry) drives visible ecosystem change. No sliders or inputs that set diet or attributes directly.
 - Low-poly animated glTF assets; protect mid-tier WebGL performance (frame pacing, draw calls, background throttle).
 - Accessibility: labels, Reduce Motion, non-color status cues.
 - Keep simulation tick work off the render/UI thread when the shell allows.

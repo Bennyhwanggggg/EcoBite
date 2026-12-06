@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { MAX_FOODS_PER_MEAL, searchFoods, type CatalogFood } from '../../meals/foodCatalog';
@@ -12,6 +13,8 @@ type Props = {
   placeholder: string;
   /** Heading above the list when the search box is empty. */
   emptyQueryHeading?: string;
+  /** Rendered between the search box and the list, e.g. what the entry will count as. */
+  children?: ReactNode;
 };
 
 /**
@@ -26,9 +29,10 @@ export function FoodPicker({
   inputLabel,
   placeholder,
   emptyQueryHeading = 'COMMON FOODS',
+  children,
 }: Props) {
   const trimmed = query.trim();
-  const results = searchFoods(trimmed, 8);
+  const results = searchFoods(trimmed, 6);
   const atLimit = selectedIds.length >= MAX_FOODS_PER_MEAL;
 
   return (
@@ -44,6 +48,8 @@ export function FoodPicker({
         accessibilityLabel={inputLabel}
         style={styles.input}
       />
+
+      {children}
 
       <Text style={styles.heading}>
         {trimmed.length === 0 ? emptyQueryHeading : 'MATCHING FOODS'}
@@ -90,7 +96,7 @@ export function FoodPicker({
 
 const styles = StyleSheet.create({
   root: {
-    gap: 8,
+    gap: 10,
   },
   input: {
     minHeight: touch.min + 4,

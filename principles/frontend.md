@@ -5,13 +5,13 @@ Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stac
 ## Product surface
 
 - **Mobile-only:** design for portrait-first phones; support tablets as enhancement. No hover-dependent affordances.
-- **One primary composition:** the **sphere world** is the hero. Diet controls are secondary controls that drive the world — not a dashboard of cards.
+- **One primary composition:** the **sphere world** is the hero. Meal logging and the meal history are secondary surfaces that drive the world — not a dashboard of cards.
 - **Touch targets:** minimum ~44×44 pt interactive areas; avoid dense icon clusters over the 3D scene.
 - **Safe areas:** respect notch, home indicator, and dynamic island insets for all chrome and CTAs.
 
 ## UI / UX
 
-- Prefer **direct manipulation** (sliders, toggles, drag) for diet levers so cause→effect stays obvious.
+- **No direct diet or environment controls.** Players log meals (photo scan or manual entry) and the world follows the meal history. Never add sliders, presets, or inputs that set diet shares or attributes; a wrong meal is corrected by choosing the food. Keep cause→effect obvious by showing each meal's effect next to the meal.
 - Feedback must be **visible on the sphere world** within a short, predictable delay; pair with concise non-blocking status text when needed.
 - Prefer progressive disclosure: advanced ecology detail behind secondary screens, not the main play surface.
 - Motion explains state change (ecosystem response); avoid decorative animation that costs battery or distracts from causality.
@@ -34,7 +34,7 @@ Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stac
 
 - Support Dynamic Type / system font scaling for non-world chrome.
 - Provide non-color cues (shape, motion, labels) for ecosystem health states.
-- Screen-reader labels for all diet controls and critical status; announce significant world-state changes without spamming.
+- Screen-reader labels for all meal entry controls, meal records, and critical status; announce significant world-state changes without spamming.
 - Respect Reduce Motion: soften or skip non-essential camera/FX motion (including sphere auto-spin if present).
 - Contrast for overlays on 3D: assume busy backgrounds; use scrims or solid control regions.
 

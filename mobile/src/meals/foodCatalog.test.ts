@@ -119,6 +119,13 @@ describe('food search for the picker', () => {
     expect(searchFoods('burger').map((f) => f.id)).toContain('hamburger');
   });
 
+  it('puts foods the sentence names outright ahead of partial matches', () => {
+    const top = searchFoods('chicken curry with rice', 6).map((f) => f.id);
+    expect(top[0]).toBe('chicken_curry');
+    expect(top.slice(0, 3)).toContain('rice');
+    expect(top.indexOf('chicken_curry')).toBeLessThan(top.indexOf('chicken'));
+  });
+
   it('ignores filler words and respects the limit', () => {
     expect(searchFoods('and')).toEqual([]);
     expect(searchFoods('with the')).toEqual([]);

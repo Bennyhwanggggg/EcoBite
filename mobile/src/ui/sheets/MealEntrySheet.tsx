@@ -134,57 +134,57 @@ export function MealEntrySheet({
         placeholder={
           correcting ? 'Search foods, e.g. lentil soup' : 'e.g. chicken curry with rice'
         }
-      />
-
-      <View style={styles.card}>
-        <Text style={styles.sectionCaps}>
-          {correcting ? 'THIS MEAL WILL COUNT AS' : 'WE WILL COUNT THIS AS'}
-        </Text>
-        {picked.length > 0 ? (
-          <View style={styles.pickedWrap}>
-            {picked.map((food) => (
-              <Pressable
-                key={food.id}
-                onPress={() => togglePicked(food)}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove chosen food ${food.name}`}
-                style={({ pressed }) => [styles.pickedChip, pressed && styles.pressed]}
-              >
-                <Text style={styles.pickedChipText}>{food.name}</Text>
-                <Text style={styles.pickedChipX}>×</Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : countedNames.length > 0 ? (
-          <>
-            <Text style={styles.mealName}>{countedNames.join(' + ')}</Text>
+      >
+        <View style={styles.card}>
+          <Text style={styles.sectionCaps}>
+            {correcting ? 'THIS MEAL WILL COUNT AS' : 'WE WILL COUNT THIS AS'}
+          </Text>
+          {picked.length > 0 ? (
+            <View style={styles.pickedWrap}>
+              {picked.map((food) => (
+                <Pressable
+                  key={food.id}
+                  onPress={() => togglePicked(food)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove chosen food ${food.name}`}
+                  style={({ pressed }) => [styles.pickedChip, pressed && styles.pressed]}
+                >
+                  <Text style={styles.pickedChipText}>{food.name}</Text>
+                  <Text style={styles.pickedChipX}>×</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : countedNames.length > 0 ? (
+            <>
+              <Text style={styles.mealName}>{countedNames.join(' + ')}</Text>
+              <Text style={styles.body}>
+                Matched from your words. Choose a food below if that is not right.
+              </Text>
+            </>
+          ) : draft ? (
             <Text style={styles.body}>
-              Matched from your words. Choose a food above if that is not right.
+              Nothing in the food list matches “{draft.name}” yet. Choose a food below, or add it as
+              a neutral estimate (an average, balanced meal) and correct it later.
             </Text>
-          </>
-        ) : draft ? (
-          <Text style={styles.body}>
-            Nothing in the food list matches “{draft.name}” yet. Choose a food above, or add it as
-            a neutral estimate (an average, balanced meal) and correct it later.
-          </Text>
-        ) : (
-          <Text style={styles.body}>
-            {correcting
-              ? 'Choose up to four foods from the list above.'
-              : 'Start typing, or choose up to four foods from the list above.'}
-          </Text>
-        )}
+          ) : (
+            <Text style={styles.body}>
+              {correcting
+                ? 'Choose up to four foods from the list below.'
+                : 'Start typing, or choose up to four foods from the list below.'}
+            </Text>
+          )}
 
-        {impact ? (
-          <View style={styles.impactBlock}>
-            <Text style={styles.impactCaps}>ESTIMATED EFFECT ON YOUR WORLD</Text>
-            <ImpactChips
-              badges={impact.badges}
-            />
-            <Text style={styles.footnote}>Your world eases toward this gradually.</Text>
-          </View>
-        ) : null}
-      </View>
+          {impact ? (
+            <View style={styles.impactBlock}>
+              <Text style={styles.impactCaps}>ESTIMATED EFFECT ON YOUR WORLD</Text>
+              <ImpactChips
+                badges={impact.badges}
+              />
+              <Text style={styles.footnote}>Your world eases toward this gradually.</Text>
+            </View>
+          ) : null}
+        </View>
+      </FoodPicker>
     </BottomSheet>
   );
 }

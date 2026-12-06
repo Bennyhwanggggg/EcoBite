@@ -62,7 +62,7 @@ export function MealHistorySheet({
       footer={
         <View style={styles.addRow}>
           <PrimaryButton
-            label="Scan Meal Photo"
+            label="Scan Photo"
             leadingIcon={<CameraShutterIcon size={18} color={colors.mist} />}
             onPress={onScanMeal}
             style={styles.addButton}

@@ -186,7 +186,7 @@ Camera and photo-library scans read the selected image bytes and classify them i
 | Packaged weights | `mobile/assets/models/food101/food101-mobilenet-v2.bin`, 2,456,316 bytes (about 2.3 MiB). Per-output-channel int8 weights, float32 biases, batch-norm fused. License and source notes: `mobile/assets/models/food101/NOTICE.md` and `LICENSE`. |
 | Runtime | TypeScript convolution in `mobile/src/foodRecognition/`. No custom native module, so Expo Go can still open the app and run recognition. A development build is not required for this model. |
 | Input | The photo is resized on device (shorter side 256, then a 224 center crop) and classified from those pixels. |
-| Fallback | Confidence below 0.30, or a model that fails to load or run, applies one stable neutral meal estimate. That estimate does not depend on the URI. Sample Meal Scan is still a no-photo simulation. |
+| Fallback | Confidence below 0.30, or a model that fails to load or run, is logged as one stable neutral meal estimate, which the player can correct by choosing the food. That estimate does not depend on the URI. There is no sample scan; a meal that cannot be photographed is entered by hand from the Meals sheet. |
 | Permissions | `expo-image-picker` in `mobile/app.json` asks for camera and photo library access. The microphone permission is off. |
 
 Inference runs on the JavaScript thread and yields between layer groups. It does not need a GPU. iPhone 13+ and recent Android phones are the target; the first photo scan pays the model load, then later scans reuse it.
