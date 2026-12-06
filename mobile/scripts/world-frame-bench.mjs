@@ -1,14 +1,14 @@
 /**
- * Headless frame bench for the EcoBite world page.
+ * Headless world frame bench and CI budget check.
  *
- * Reports main-thread JS time separately from SwiftShader frame time.
- * SwiftShader frame milliseconds are not a Pixel 6 result. The phone gate is
- * `EcoBitePerf` in `adb logcat` while panning (`?perf=1`).
- *
- * Usage (from mobile/):
+ * From mobile/:
  *   node scripts/world-frame-bench.mjs
- *   WORLD_URL=http://127.0.0.1:5173 node scripts/world-frame-bench.mjs
+ *
+ * SwiftShader wall-clock frame time is printed and is not a budget. The phone
+ * bars stay in the EcoBitePerf logcat readout. Budgets live in
+ * world/perf-budgets.json.
  */
+import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 
@@ -86,39 +86,58 @@ function round(n) {
 }
 
 function reportBlock(name, samples) {
-  const js = series(samples, 'jsMs');
-  const frame = series(samples, 'frameMs');
-  const render = series(samples, 'renderMs');
-  const last = samples[samples.length - 1] ?? {};
+  const warmed = samples.slice(Math.min(5, Math.max(0, samples.length - 8)));
+  const js = series(warmed, 'jsMs');
+  const frame = series(warmed, 'frameMs');
+  const calls = series(warmed, 'calls');
+  const triangles = series(warmed, 'triangles');
+  const creatures = series(warmed, 'creatures');
+  const flora = series(warmed, 'flora');
   return {
     name,
+    n: warmed.length,
     jsMs: { p50: round(js.p50), p95: round(js.p95), mean: round(js.mean) },
     frameMs: { p50: round(frame.p50), p95: round(frame.p95), mean: round(frame.mean) },
-    renderMs: { p50: round(render.p50), p95: round(render.p95) },
-    calls: last.calls ?? null,
-    triangles: last.triangles ?? null,
-    creatures: last.creatures ?? null,
-    flora: last.flora ?? null,
-    partsMs: {
-      camera: round(series(samples, 'cameraMs').p50),
-      atmo: round(series(samples, 'atmoMs').p50),
-      biome: round(series(samples, 'biomeMs').p50),
-      flora: round(series(samples, 'floraMs').p50),
-      animals: round(series(samples, 'animalMs').p50),
-      inspector: round(series(samples, 'inspectorMs').p50),
-      sim: round(series(samples, 'simMs').p50),
-      snap: round(series(samples, 'snapMs').p50),
-      snapLand: round(series(samples, 'snapLand').p50),
-      snapFlora: round(series(samples, 'snapFlora').p50),
-      snapAnimals: round(series(samples, 'snapAnimals').p50),
-    },
-    jsGoal: js.p50 != null && js.p50 <= 6 && js.p95 != null && js.p95 <= 10,
+    calls: { p50: round(calls.p50), p95: round(calls.p95), max: round(calls.p95 == null ? null : Math.max(...warmed.map((s) => s.calls))) },
+    triangles: { p50: round(triangles.p50), p95: round(triangles.p95), max: warmed.length ? Math.max(...warmed.map((s) => s.triangles)) : null },
+    creatures: { p50: round(creatures.p50), min: warmed.length ? Math.min(...warmed.map((s) => s.creatures)) : null },
+    flora: { p50: round(flora.p50), min: warmed.length ? Math.min(...warmed.map((s) => s.flora)) : null },
+    snapMs: { p50: round(series(warmed, 'snapMs').p50), p95: round(series(warmed, 'snapMs').p95) },
   };
 }
 
+function loadBudgets() {
+  const raw = readFileSync(new URL('../world/perf-budgets.json', import.meta.url), 'utf8');
+  return JSON.parse(raw);
+}
+
+function violations(result, budgets) {
+  const problems = [];
+  const over = (label, value, max) => {
+    if (value == null || value > max) problems.push(`${label} ${value} exceeds ${max}`);
+  };
+  const under = (label, value, min) => {
+    if (value == null || value < min) problems.push(`${label} ${value} is below ${min}`);
+  };
+  for (const phase of ['idle', 'pan']) {
+    const block = result[phase];
+    const cap = budgets[phase];
+    over(`${phase} jsMs p50`, block.jsMs.p50, cap.jsMsP50Max);
+    over(`${phase} jsMs p95`, block.jsMs.p95, cap.jsMsP95Max);
+    over(`${phase} snapshot ms p50`, block.snapMs.p50, cap.snapMsP50Max);
+    over(`${phase} snapshot ms p95`, block.snapMs.p95, cap.snapMsP95Max);
+    over(`${phase} draw calls p95`, block.calls.p95, cap.callsP95Max);
+    over(`${phase} triangles p95`, block.triangles.p95, cap.trianglesP95Max);
+  }
+  const live = budgets.liveliness;
+  under('animal count', result.counts.animals, live.animalsMin);
+  under('in-cap flora', result.counts.capFlora, live.capFloraMin);
+  under('creatures visible while panning', result.counts.capAnimals, live.capAnimalsMin);
+  return problems;
+}
+
 const server = await ensureServer();
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+const launchOptions = {
   headless: true,
   args: [
     '--use-gl=angle',
@@ -129,7 +148,9 @@ const browser = await chromium.launch({
     '--disable-dev-shm-usage',
     '--no-sandbox',
   ],
-});
+};
+if (process.env.CHROME_PATH) launchOptions.executablePath = process.env.CHROME_PATH;
+const browser = await chromium.launch(launchOptions);
 
 try {
   const page = await browser.newPage({
@@ -197,16 +218,19 @@ try {
 
   const result = {
     viewport: VIEW,
-    note: 'frameMs includes SwiftShader raster and is not the Pixel 6 gate. jsMs is the main-thread work before and excluding GPU draw. Phone goal is EcoBitePerf frame p50 <= 16.7 and floor p50 <= 33 / p95 <= 50.',
+    note: 'frameMs is SwiftShader wall-clock and is not gated. Phone bars stay on the EcoBitePerf logcat readout. Budgets are world/perf-budgets.json.',
     idle: reportBlock('idle', idle),
     pan: reportBlock('pan', pan),
     counts,
-    headlessJsGoal: false,
   };
-  result.headlessJsGoal = Boolean(result.idle.jsGoal && result.pan.jsGoal);
-  result.creaturesHeld = counts.animals >= 200 && counts.capAnimals >= 140 && counts.flora >= 1500;
+  const problems = violations(result, loadBudgets());
+  result.ok = problems.length === 0;
+  result.violations = problems;
   console.log(JSON.stringify(result, null, 2));
-  if (!result.headlessJsGoal || !result.creaturesHeld) process.exitCode = 2;
+  if (problems.length > 0) {
+    console.error(problems.map((line) => `budget: ${line}`).join('\n'));
+    process.exitCode = 1;
+  }
 } finally {
   await browser.close();
   server.stop();

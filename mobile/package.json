@@ -54,6 +54,7 @@
     "test:unit": "vitest run --exclude 'src/__tests__/fuzz/**' --exclude 'world/src/__tests__/fuzz/**' --exclude 'src/__tests__/journeys/**' --exclude 'world/src/__tests__/journeys/**'",
     "test:fuzz": "vitest run src/__tests__/fuzz world/src/__tests__/fuzz",
     "test:journeys": "vitest run --no-file-parallelism src/__tests__/journeys world/src/__tests__/journeys",
-    "ci": "npm run world:build && npm run lint && npm run typecheck && npm run test:unit && npm run test:fuzz && npm run test:journeys"
+    "perf:gate": "node scripts/world-frame-bench.mjs",
+    "ci": "npm run world:build && npm run lint && npm run typecheck && npm run test:unit && npm run test:fuzz && npm run test:journeys && npm run perf:gate"
   }
 }
