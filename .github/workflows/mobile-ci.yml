@@ -38,5 +38,5 @@ jobs:
       - name: Run Core Mobile User Journey & WebView WebGL Tests
         run: npm run test:journeys
       - name: World frame budget
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: node scripts/world-frame-bench.mjs

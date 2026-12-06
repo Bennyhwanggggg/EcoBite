@@ -98,7 +98,9 @@ Each `EcoBitePerf frame` line is one frame (`pan=0` idle, `pan=1` while the fing
 
 ### Headless frame budget (CI gate)
 
-Mobile CI runs this after the unit, fuzz, and journey gates, on every pull request and every push that touches `mobile/**` or `.github/workflows/mobile-ci.yml`, including merges to `main`. It fails the check when a budget is crossed. SwiftShader wall-clock frame time is printed and is not a budget: across three local runs its p50 moved between 107ms and 163ms.
+Mobile CI runs this after the unit, fuzz, and journey gates, on every pull request and every push that touches `mobile/**` or `.github/workflows/mobile-ci.yml`, including merges to `main`. It fails the check when a budget is crossed. The step runs the bench three times (`WORLD_FRAME_REPEATS`, default 3, each in a fresh page) and prints every repeat.
+
+SwiftShader wall-clock frame time is printed and is not a budget. Percentile tails of the render tick and of the ecology snapshot are printed and are not budgets either. Across fifteen Mobile CI runs of one unchanged world bundle, idle snapshot p95 moved through 22–107ms and pan snapshot p95 reached 118ms, while snapshot p50 on those runs stayed between 12ms and 24ms. A single slow frame on a shared runner was failing the old p95 ceiling.
 
 From `mobile/`, with Playwright's Chromium installed (`npx playwright install chromium`):
 
@@ -106,7 +108,13 @@ From `mobile/`, with Playwright's Chromium installed (`npx playwright install ch
 npm run perf:gate
 ```
 
-Budgets live in one file, `mobile/world/perf-budgets.json`. Ceilings are `jsMsP50Max`, `jsMsP95Max` (the world render tick), `snapMsP50Max`, `snapMsP95Max` (the ecology snapshot on that same thread), `callsP95Max`, and `trianglesP95Max`, each for idle and for the scripted pan. Floors (`animalsMin`, `capFloraMin`, `capAnimalsMin`) keep the world populated, including creatures visible while panning. To change a budget on purpose, edit that file and say in the pull request which measurement moved and why. Do not raise a ceiling to hide a regression, and do not lower a floor to make the world emptier. The JS ceilings sit about 3× above the worst local percentile so a slower CI runner does not flake. Rebuilding the whole globe height field on every sim tick fails the snapshot ceiling.
+Budgets live in one file, `mobile/world/perf-budgets.json`. What is gated:
+
+- Median across the repeats of `jsMs` p50 and `snapMs` p50, for idle and for the scripted pan. The ceilings are 40ms. The worst CI p50 of the unchanged bundle was 26.8ms for the render tick and 23.9ms for the snapshot, so 40ms clears that band. A full-globe height resample still lands near 470ms snapshot p50 and fails.
+- `callsP95Max` and `trianglesP95Max` on every repeat. These barely moved in CI (draw calls about 339–432, triangles about 844k–889k) and stay at the previous ceilings.
+- Floors (`animalsMin`, `capFloraMin`, `capAnimalsMin`) on every repeat, so one repeat that empties the globe still fails.
+
+To change a budget on purpose, edit that file and say in the pull request which measurement moved and why. Do not raise a ceiling to hide a regression, and do not lower a floor to make the world emptier.
 
 ## Components
 
