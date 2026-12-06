@@ -96,6 +96,18 @@ node scripts/parse-ecobite-perf-log.mjs perf.log
 
 Each `EcoBitePerf frame` line is one frame (`pan=0` idle, `pan=1` while the finger or a scripted pan is driving the camera) and includes draw calls, triangles, and the visible creature count. `EcoBitePerf summary` lines are a rolling window and are not what the parser uses. The phone bars are frame p50 ≤ 33ms and p95 ≤ 50ms, with p50 ≤ 16.7ms as the goal. A headless Chrome run is not that measurement.
 
+### Headless frame budget (CI gate)
+
+Mobile CI runs this after the unit, fuzz, and journey gates, on every pull request and every push that touches `mobile/**` or `.github/workflows/mobile-ci.yml`, including merges to `main`. It fails the check when a budget is crossed. SwiftShader wall-clock frame time is printed and is not a budget: across three local runs its p50 moved between 107ms and 163ms.
+
+From `mobile/`, with Playwright's Chromium installed (`npx playwright install chromium`):
+
+```bash
+npm run perf:gate
+```
+
+Budgets live in one file, `mobile/world/perf-budgets.json`. Ceilings are `jsMsP50Max`, `jsMsP95Max` (the world render tick), `snapMsP50Max`, `snapMsP95Max` (the ecology snapshot on that same thread), `callsP95Max`, and `trianglesP95Max`, each for idle and for the scripted pan. Floors (`animalsMin`, `capFloraMin`, `capAnimalsMin`) keep the world populated, including creatures visible while panning. To change a budget on purpose, edit that file and say in the pull request which measurement moved and why. Do not raise a ceiling to hide a regression, and do not lower a floor to make the world emptier. The JS ceilings sit about 3× above the worst local percentile so a slower CI runner does not flake. Rebuilding the whole globe height field on every sim tick fails the snapshot ceiling.
+
 ## Components
 
 ### Mobile Expo app (`mobile/`)
