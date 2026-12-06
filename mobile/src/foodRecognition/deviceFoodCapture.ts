@@ -11,10 +11,10 @@ export type MealPickResult =
   | { status: 'error'; message: string };
 
 const CAMERA_DENIED =
-  'Camera access is turned off. EcoBite recognizes meals on this device and does not upload photos. You can still run a Sample Meal Scan.';
+  'Camera access is turned off. EcoBite recognizes meals on this device and does not upload photos. You can still enter meals by hand.';
 const LIBRARY_DENIED =
-  'Photo library access is turned off. EcoBite recognizes meals on this device and does not upload photos. You can still run a Sample Meal Scan.';
-const PICK_FAILED = 'Could not open the camera or photo library. Try a Sample Meal Scan.';
+  'Photo library access is turned off. EcoBite recognizes meals on this device and does not upload photos. You can still enter meals by hand.';
+const PICK_FAILED = 'Could not open the camera or photo library. You can enter the meal by hand instead.';
 
 export async function captureMealPhoto(source: 'camera' | 'library'): Promise<MealPickResult> {
   try {
@@ -78,8 +78,8 @@ function pickResult(
       status: 'error',
       message:
         source === 'camera'
-          ? 'The camera did not return a photo. Try again or run a Sample Meal Scan.'
-          : 'That photo could not be opened. Try another one or run a Sample Meal Scan.',
+          ? 'The camera did not return a photo. Try again or enter the meal by hand.'
+          : 'That photo could not be opened. Try another one or enter the meal by hand.',
     };
   }
   return {

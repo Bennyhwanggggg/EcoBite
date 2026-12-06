@@ -1,4 +1,3 @@
-import { randomFoodChips, RandomAttributeProvider } from '../attributes/random';
 import { mergeAttributes } from '../attributes/merge';
 import { DEFAULT_ATTRIBUTES } from '../attributes/types';
 import type { AttributeVector } from '../attributes/types';
@@ -12,10 +11,10 @@ import {
 import type { ImageRecognition } from '../foodRecognition/recognizeImage';
 import type { MealPickResult } from '../foodRecognition/deviceFoodCapture';
 
-export type FoodScanSource = 'sample' | 'camera' | 'library';
+export type FoodScanSource = 'camera' | 'library';
 
 export type FoodRecognitionInfo = {
-  mode: 'model' | 'fallback' | 'sample';
+  mode: 'model' | 'fallback';
   label?: string;
   confidence?: number;
   fallbackReason?: 'model_unavailable' | 'low_confidence' | 'inference_failed';
@@ -47,7 +46,6 @@ export type FoodScanOutcome =
     };
 
 export type FoodScanAdapter = {
-  scanSample: (seed?: number) => Promise<FoodScanOutcome>;
   captureCamera: (seed?: number) => Promise<FoodScanOutcome>;
   pickFromLibrary: (seed?: number) => Promise<FoodScanOutcome>;
   analyzeUri: (
@@ -65,7 +63,7 @@ export type FoodScanDependencies = {
 };
 
 const ALLOWED_URI_RE = /^(file|content|ph|assets-library|data|ecobite-mock):\/\/?[^\s]+$/i;
-const READ_ERROR = 'Could not read that meal photo. Try another photo or run a sample scan.';
+const READ_ERROR = 'Could not read that meal photo. Try another photo or enter the meal by hand.';
 
 export function isValidPhotoUri(uri: unknown): uri is string {
   if (typeof uri !== 'string') return false;
@@ -74,19 +72,6 @@ export function isValidPhotoUri(uri: unknown): uri is string {
   if (/[\u0000-\u001F\u007F]/.test(trimmed)) return false;
   if (/corrupt|invalid|broken|truncated/i.test(trimmed)) return false;
   return ALLOWED_URI_RE.test(trimmed);
-}
-
-function buildSampleScanResult(seed: number): FoodScanOutcome {
-  const safeSeed = Number.isFinite(seed) ? seed >>> 0 : 0xf00d_a11e;
-  const provider = new RandomAttributeProvider('food', safeSeed);
-  return {
-    status: 'ok',
-    attrs: mergeAttributes(DEFAULT_ATTRIBUTES, provider.reroll()),
-    chips: randomFoodChips(safeSeed),
-    source: 'sample',
-    recognition: { mode: 'sample' },
-    message: 'Sample meal — no photo was recognized.',
-  };
 }
 
 function buildRecognizedResult(
@@ -221,7 +206,7 @@ export function createDefaultFoodScanAdapter(
       return {
         status: 'error',
         source,
-        message: 'Could not open the camera or photo library. Try a Sample Meal Scan.',
+        message: 'Could not open the camera or photo library. You can enter the meal by hand instead.',
       };
     }
     if (picked.status === 'permission_denied') {
@@ -233,10 +218,6 @@ export function createDefaultFoodScanAdapter(
   };
 
   return {
-    scanSample: async (seed = Date.now()) => {
-      await wait();
-      return buildSampleScanResult(seed);
-    },
     captureCamera: (seed) => captureFrom('camera', seed),
     pickFromLibrary: (seed) => captureFrom('library', seed),
     analyzeUri,
@@ -248,6 +229,7 @@ export const defaultFoodScanAdapter: FoodScanAdapter = createDefaultFoodScanAdap
 /**
  * Execute any food scan action without ever throwing or rejecting.
  * Sanitizes attributes into `[0, 1]` and guarantees non-empty chip labels.
+ * Every result comes from a photo; there is no sample or random meal.
  * Photo fallbacks stay on the neutral meal estimate and do not invent foods from the URI.
  */
 export async function runFoodScanSafely(
@@ -262,17 +244,15 @@ export async function runFoodScanSafely(
       outcome = await adapter.analyzeUri(options.uri, source, seed);
     } else if (source === 'camera') {
       outcome = await adapter.captureCamera(seed);
-    } else if (source === 'library') {
-      outcome = await adapter.pickFromLibrary(seed);
     } else {
-      outcome = await adapter.scanSample(seed);
+      outcome = await adapter.pickFromLibrary(seed);
     }
 
     if (!outcome || typeof outcome !== 'object' || typeof outcome.status !== 'string') {
       return {
         status: 'error',
         source,
-        message: 'Meal scan returned an unexpected response. Try a sample scan instead.',
+        message: 'Meal scan returned an unexpected response. You can enter the meal by hand instead.',
       };
     }
 
@@ -284,12 +264,7 @@ export async function runFoodScanSafely(
             .slice(0, 6)
         : [];
       const recognition = sanitizeRecognition(outcome.recognition);
-      const chips =
-        safeChips.length > 0
-          ? safeChips
-          : recognition?.mode === 'model' || recognition?.mode === 'fallback'
-            ? [...UNRECOGNIZED_MEAL_CHIPS]
-            : randomFoodChips(seed);
+      const chips = safeChips.length > 0 ? safeChips : [...UNRECOGNIZED_MEAL_CHIPS];
       return {
         status: 'ok',
         attrs: safeAttrs,
@@ -310,7 +285,7 @@ export async function runFoodScanSafely(
         message:
           typeof outcome.message === 'string' && outcome.message.trim().length > 0
             ? outcome.message
-            : 'Camera or photo library access is turned off. You can still run a Sample Meal Scan anytime.',
+            : 'Camera or photo library access is turned off. You can still enter meals by hand.',
       };
     }
 
@@ -324,20 +299,20 @@ export async function runFoodScanSafely(
       message:
         typeof outcome.message === 'string' && outcome.message.trim().length > 0
           ? outcome.message
-          : 'Meal scan could not complete. Try again or run a Sample Meal Scan.',
+          : 'Meal scan could not complete. Try again or enter the meal by hand.',
     };
   } catch {
     return {
       status: 'error',
       source,
-      message: 'Meal scan encountered a device error. Try a Sample Meal Scan instead.',
+      message: 'Meal scan encountered a device error. You can enter the meal by hand instead.',
     };
   }
 }
 
 function sanitizeRecognition(value: FoodRecognitionInfo | undefined): FoodRecognitionInfo | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  if (value.mode !== 'model' && value.mode !== 'fallback' && value.mode !== 'sample') {
+  if (value.mode !== 'model' && value.mode !== 'fallback') {
     return undefined;
   }
   const confidence =

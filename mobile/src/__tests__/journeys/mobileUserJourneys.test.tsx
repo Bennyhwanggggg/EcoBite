@@ -6,6 +6,13 @@ import type { FoodScanAdapter } from '../../adapters/foodScanAdapter';
 import type { HealthSyncAdapter } from '../../adapters/healthSyncAdapter';
 import { dietToAttributes } from '../../attributes/diet';
 import { DEFAULT_DIET, DIET_PRESETS } from '../../attributes/types';
+import { attributesForFoodClass, unrecognizedMealAttributes } from '../../foodRecognition/classMap';
+import {
+  deriveEnvironmentAttributes,
+  LEGACY_HALF_LIFE_DAYS,
+  NEUTRAL_ATTRIBUTES,
+} from '../../meals/mealModel';
+import type { MealDraft } from '../../meals/types';
 import {
   extractShellMessagesFromInjectedScript,
   FaultInjectingAsyncStorage,
@@ -421,7 +428,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await app.unmount();
   });
 
-  it('Journey 3: Diet Logging Journey (Plant-rich, Balanced, Meat-heavy & Custom Meal with immediate preview + gradual world shift)', async () => {
+  it('Journey 3: Meal History Journey (empty state -> manual entry by text & by pick -> neutral fallback -> correction -> removal, world eases every time)', async () => {
     const app = await mountMobileElement(React.createElement(HomeScreen));
     await act(async () => {
       webViewCtrl.triggerLoadEnd();
@@ -431,77 +438,149 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await app.pressByLabel('Skip tour');
 
     webViewCtrl.injectedScripts.length = 0;
+    const attributeMessages = () =>
+      webViewCtrl.injectedScripts
+        .flatMap(extractShellMessagesFromInjectedScript)
+        .filter((m) => m.type === 'shell:setAttributes');
 
-    // 1. Log Plant-Forward meal
-    expect(await app.pressByLabel('Diet')).toBe(true);
-    expect(app.getTextContent()).toContain('ECOLOGICAL IMPACT PREVIEW');
-    expect(await app.pressByLabel('Preset Plant-Forward')).toBe(true);
-    expect(await app.pressByLabel('Apply Diet')).toBe(true);
+    // 1. The dock opens a meal history, not diet controls. Nothing here sets attributes directly.
+    expect(app.findByLabel('Diet')).toBeNull();
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    const emptyText = app.getTextContent();
+    expect(emptyText).toContain('MEAL HISTORY');
+    expect(emptyText).toContain('No meals yet');
+    expect(emptyText).toContain('YOUR WORLD FROM RECENT MEALS');
+    expect(emptyText).toContain('neutral, balanced starting point');
+    for (const removed of ['PRESETS', 'Apply Diet', 'slider', 'Plant-Forward', 'High-Meat']) {
+      expect(emptyText).not.toContain(removed);
+    }
+    expect(app.findAllByLabel(/Increase|Decrease|slider|Preset/i)).toEqual([]);
+    expect(app.container.querySelectorAll('[role="adjustable"]').length).toBe(0);
+    expect(attributeMessages()).toHaveLength(0);
 
-    // 2. Log Balanced meal
-    expect(await app.pressByLabel('Diet')).toBe(true);
-    expect(await app.pressByLabel('Preset Balanced')).toBe(true);
-    expect(await app.pressByLabel('Apply Diet')).toBe(true);
-
-    // 3. Log High-Meat meal
-    expect(await app.pressByLabel('Diet')).toBe(true);
-    expect(await app.pressByLabel('Preset High-Meat')).toBe(true);
-    expect(await app.pressByLabel('Apply Diet')).toBe(true);
-
-    // 4. Log Custom slider adjustments + Custom Meal Note with emoji
-    expect(await app.pressByLabel('Diet')).toBe(true);
-    expect(await app.pressByLabel('Increase Plants & Legumes')).toBe(true);
-    expect(await app.pressByLabel('Increase Plants & Legumes')).toBe(true);
-    expect(await app.pressByLabel('Decrease Red Meat & Poultry')).toBe(true);
+    // 2. Manual entry from free text: several foods are read out of one sentence.
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(app.getTextContent()).toContain('Enter a meal');
+    expect((app.findByLabel('Add Meal') as HTMLButtonElement).disabled).toBe(true);
     expect(
       await app.changeTextByLabel(
-        'Custom meal note',
-        '  🌱 Herbed Lentil & Citrus Bowl  ',
+        'What did you eat',
+        '  grilled chicken with rice and a side salad  ',
       ),
     ).toBe(true);
-    expect(await app.pressByLabel('Apply Diet')).toBe(true);
+    expect(app.getTextContent()).toContain('Chicken & Poultry + Rice + Greek Salad');
+    expect(app.getTextContent()).toContain('ESTIMATED EFFECT ON YOUR WORLD');
+    expect(app.container.querySelectorAll('[role="adjustable"]').length).toBe(0);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
 
-    // Verify all `shell:setAttributes` messages used gradual inertia (`immediate` is NOT true!)
-    const setAttrMsgs = webViewCtrl.injectedScripts
-      .flatMap(extractShellMessagesFromInjectedScript)
-      .filter((m) => m.type === 'shell:setAttributes');
-    expect(setAttrMsgs.length).toBe(4);
-    for (const msg of setAttrMsgs) {
+    let text = app.getTextContent();
+    expect(text).toContain('MEAL HISTORY');
+    expect(text).toContain('grilled chicken with rice and a side salad');
+    expect(text).toContain('Manual entry');
+    expect(text).toContain('Counted as Chicken & Poultry + Rice + Greek Salad');
+    expect(text).toContain('Today, ');
+    expect(text).toContain('EFFECT ON YOUR WORLD');
+    expect(text).toContain('From 1 meal in the last 14 days');
+    expect(text).not.toContain('No meals yet');
+
+    // 3. Manual entry by picking a food from the list.
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'steak')).toBe(true);
+    expect(await app.pressByLabel('Choose Steak')).toBe(true);
+    expect(app.findByLabel('Remove chosen food Steak')).not.toBeNull();
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    // The steak's effect is spelled out per meal, with direction in words (not color alone).
+    expect(
+      app.findAllByLabel(/^Land Use up \d+ points, worse for your world$/).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      app.findAllByLabel(/^Biodiversity down \d+ points, worse for your world$/).length,
+    ).toBeGreaterThanOrEqual(1);
+
+    // 4. Unknown words fall back to a neutral estimate that barely moves the world...
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'zzz qqq 🛸')).toBe(true);
+    expect(app.getTextContent()).toContain('Nothing in the food list matches');
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(app.getTextContent()).toContain('Counted as a neutral estimate (an average, balanced meal)');
+
+    // 5. ...and is corrected by choosing the food, never by editing attributes.
+    expect(await app.pressByLabel('Change food for zzz qqq 🛸')).toBe(true);
+    expect(app.getTextContent()).toContain('MEAL TO CORRECT');
+    expect((app.findByLabel('Save Food') as HTMLButtonElement).disabled).toBe(true);
+    expect(await app.changeTextByLabel('Search foods', 'lentil')).toBe(true);
+    expect(await app.pressByLabel('Choose Lentils')).toBe(true);
+    expect(app.container.querySelectorAll('[role="adjustable"]').length).toBe(0);
+    expect(await app.pressByLabel('Save Food')).toBe(true);
+    text = app.getTextContent();
+    expect(text).toContain('Counted as Lentils');
+    expect(text).not.toContain('Counted as a neutral estimate');
+
+    // 6. Removing a meal takes two taps.
+    expect(await app.pressByLabel('Remove steak')).toBe(true);
+    expect(app.getTextContent()).toContain('Tap again to remove');
+    expect(await app.pressByLabel('Confirm remove steak')).toBe(true);
+    expect(app.findByLabel('Remove steak')).toBeNull();
+    expect(app.getTextContent()).toContain('From 2 meals in the last 14 days');
+
+    // Every change eased the world toward the re-derived target: 3 logs + 1 correction + 1 removal.
+    const msgs = attributeMessages();
+    expect(msgs).toHaveLength(5);
+    for (const msg of msgs) {
       if (msg.type === 'shell:setAttributes') {
         expect(msg.source).toBe('diet');
         expect(msg.immediate).toBeUndefined();
       }
     }
 
+    // The history is the single source of the world's target, and it persists.
+    await flushAutosaveQueue();
+    const saved = await loadShellSave();
+    expect(saved?.meals.map((meal) => meal.name)).toEqual([
+      'grilled chicken with rice and a side salad',
+      'zzz qqq 🛸',
+    ]);
+    expect(saved?.meals.map((meal) => meal.match)).toEqual(['text', 'picked']);
+    expect(saved?.meals.every((meal) => meal.source === 'manual')).toBe(true);
+    const lastMsg = msgs[msgs.length - 1]!;
+    const expected = deriveEnvironmentAttributes(saved!.meals, Date.now(), saved!.legacyBaseline);
+    if (lastMsg.type === 'shell:setAttributes') {
+      for (const [key, value] of Object.entries(expected)) {
+        expect(lastMsg.attributes[key as keyof typeof expected]).toBeCloseTo(value, 3);
+      }
+      expect(lastMsg.attributes.recovery).toBeGreaterThan(NEUTRAL_ATTRIBUTES.recovery);
+    }
+
+    // 7. A health event is a short lift: the world gets the impulse, then the meal-derived target again.
+    expect(await app.pressByLabel('Close')).toBe(true);
+    webViewCtrl.injectedScripts.length = 0;
+    expect(await app.pressByLabel('Health Sync')).toBe(true);
+    expect(await app.pressByLabel('Apply to Today')).toBe(true);
+    const healthMsgs = attributeMessages();
+    expect(healthMsgs.map((m) => (m.type === 'shell:setAttributes' ? m.source : null))).toEqual([
+      'health',
+      'diet',
+    ]);
+    const settle = healthMsgs[1]!;
+    if (settle.type === 'shell:setAttributes' && lastMsg.type === 'shell:setAttributes') {
+      for (const [key, value] of Object.entries(lastMsg.attributes)) {
+        expect(settle.attributes[key as keyof typeof settle.attributes]).toBeCloseTo(value, 3);
+      }
+      expect(settle.immediate).toBeUndefined();
+    }
+
     await app.unmount();
   });
 
-  it('Journey 4: Food Scan Journey (Permission Denied -> Canceled Picker -> Corrupt/Error Fallback -> Successful Scan & Apply)', async () => {
-    let mode: 'denied' | 'canceled' | 'error' | 'ok' = 'denied';
+  it('Journey 4: Photo Scan Journey (Permission Denied -> Canceled Picker -> Corrupt/Error -> Recognized -> Wrong Scan Corrected by Choosing the Food -> Logged)', async () => {
+    let mode: 'denied' | 'canceled' | 'error' | 'ok' | 'unsure' = 'denied';
+    const steak = attributesForFoodClass('steak')!;
     const controlledFoodAdapter: FoodScanAdapter = {
-      scanSample: async () => ({
-        status: 'ok',
-        source: 'sample',
-        chips: ['Leafy greens', 'Legumes', 'Whole grains'],
-        attrs: {
-          landIntensity: 0.21,
-          waterDemand: 0.25,
-          trophicPressure: 0.16,
-          pollution: 0.08,
-          recovery: 0.78,
-          energy: 0.68,
-        },
+      captureCamera: async () => ({
+        status: 'permission_denied',
+        source: 'camera',
+        message: 'Camera access was denied in iOS Settings.',
       }),
-      captureCamera: async () => {
-        if (mode === 'denied') {
-          return {
-            status: 'permission_denied',
-            source: 'camera',
-            message: 'Camera access was denied in iOS Settings.',
-          };
-        }
-        return controlledFoodAdapter.scanSample();
-      },
       pickFromLibrary: async () => {
         if (mode === 'canceled') {
           return { status: 'canceled', source: 'library' };
@@ -509,45 +588,57 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
         if (mode === 'error') {
           throw new Error('Corrupt HEIC container header');
         }
+        if (mode === 'unsure') {
+          return {
+            status: 'ok',
+            source: 'library',
+            chips: ['Unrecognized meal'],
+            attrs: unrecognizedMealAttributes(),
+            recognition: { mode: 'fallback', fallbackReason: 'low_confidence', label: 'pizza', confidence: 0.12 },
+            message: 'This photo was not confidently recognized. Showing a neutral meal estimate instead.',
+          };
+        }
         return {
           status: 'ok',
           source: 'library',
-          chips: ['Fish', 'Leafy greens'],
-          attrs: {
-            landIntensity: 0.24,
-            waterDemand: 0.28,
-            trophicPressure: 0.29,
-            pollution: 0.11,
-            recovery: 0.72,
-            energy: 0.64,
-          },
+          chips: steak.chips,
+          attrs: steak.attrs,
+          recognition: { mode: 'model', label: 'steak', confidence: 0.83 },
           uri: 'file:///var/mobile/Media/DCIM/meal.jpg',
         };
       },
-      analyzeUri: async () => controlledFoodAdapter.scanSample(),
+      analyzeUri: async () => ({ status: 'error', source: 'library', message: 'unused' }),
     };
 
-    const appliedMeals: { chips: string[] }[] = [];
-    let closed = false;
+    const logged: MealDraft[] = [];
+    let manualRequests = 0;
     const sheet = await mountMobileElement(
       React.createElement(FoodSheet, {
         visible: true,
+        meals: [],
+        legacyBaseline: null,
         adapter: controlledFoodAdapter,
-        onClose: () => {
-          closed = true;
+        onClose: () => undefined,
+        onLogMeal: (draft) => {
+          logged.push(draft);
         },
-        onApply: (_attrs, chips) => {
-          appliedMeals.push({ chips });
+        onEnterManually: () => {
+          manualRequests += 1;
         },
       }),
     );
 
-    // 1. Permission denied -> shows calm inline recovery notice
-    expect(await sheet.pressByLabel('Capture or scan sample meal')).toBe(true);
+    // There is no sample or simulated meal anywhere in the scan sheet.
+    expect(sheet.getTextContent()).not.toMatch(/sample/i);
+    expect(sheet.findAllByLabel(/sample/i)).toEqual([]);
+
+    // 1. Permission denied -> calm inline notice that points to manual entry
+    expect(await sheet.pressByLabel('Take meal photo')).toBe(true);
     await act(async () => {
       await Promise.resolve();
     });
     expect(sheet.getTextContent()).toContain('Camera or Photo Access Needed');
+    expect(sheet.findByLabel('Enter Meal by Hand')).not.toBeNull();
 
     // 2. Canceled photo picker -> returns cleanly to idle without error
     mode = 'canceled';
@@ -555,28 +646,59 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await act(async () => {
       await Promise.resolve();
     });
-    expect(sheet.findByLabel('Scan Sample Meal')).not.toBeNull();
+    expect(sheet.findByLabel('Pick Meal Photo')).not.toBeNull();
 
-    // 3. Thrown picker / corrupt image error -> shows inline fallback notice
+    // 3. Thrown picker / corrupt image error -> inline notice, manual entry is one tap away
     mode = 'error';
     expect(await sheet.pressByLabel('Pick Meal Photo')).toBe(true);
     await act(async () => {
       await Promise.resolve();
     });
     expect(sheet.getTextContent()).toContain('Could Not Read Meal Photo');
+    expect(await sheet.pressByLabel('Enter Meal by Hand')).toBe(true);
+    expect(manualRequests).toBe(1);
 
-    // 4. Successful photo scan -> renders Detected Foods + nutrient & biosphere bars -> Apply to Today
-    mode = 'ok';
+    // 4. An unsure photo is offered as a neutral estimate, not a guess
+    mode = 'unsure';
     expect(await sheet.pressByLabel('Try Photo Again')).toBe(true);
     await act(async () => {
       await Promise.resolve();
     });
+    expect(sheet.getTextContent()).toContain('NEUTRAL ESTIMATE');
+    expect(sheet.getTextContent()).toContain('counts as an average, balanced meal unless you choose the food');
+
+    // 5. Recognized photo -> what it was + its estimated effect on the world
+    mode = 'ok';
+    expect(await sheet.pressByLabel('Scan Another Photo')).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(sheet.getTextContent()).toContain('DETECTED FOODS');
-    expect(sheet.getTextContent()).toContain('Leafy greens');
-    expect(await sheet.pressByLabel('Apply to Today')).toBe(true);
-    expect(appliedMeals).toHaveLength(1);
-    expect(appliedMeals[0]!.chips).toEqual(['Fish', 'Leafy greens']);
-    expect(closed).toBe(true);
+    expect(sheet.getTextContent()).toContain('Steak');
+    expect(sheet.getTextContent()).toContain('ESTIMATED EFFECT ON YOUR WORLD');
+    expect(sheet.findAllByLabel(/^Land Use up \d+ points, worse for your world$/).length).toBe(1);
+
+    // 6. The scan is wrong: the player chooses the real food. No attribute values can be edited.
+    expect(await sheet.pressByLabel('Not Right? Choose the Food')).toBe(true);
+    expect(
+      await sheet.changeTextByLabel('Search foods to correct this scan', 'salmon'),
+    ).toBe(true);
+    expect(await sheet.pressByLabel('Choose Grilled Salmon')).toBe(true);
+    expect(sheet.getTextContent()).toContain('YOUR CHOICE');
+    expect(sheet.getTextContent()).toContain('Grilled Salmon');
+    expect(sheet.container.querySelectorAll('[role="adjustable"]').length).toBe(0);
+    expect(sheet.findAllByLabel(/Increase|Decrease|slider/i)).toEqual([]);
+
+    expect(await sheet.pressByLabel('Add to Meal History')).toBe(true);
+    expect(await sheet.pressByLabel('Add to Meal History')).toBe(true); // double-tap logs once
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({
+      source: 'photo',
+      match: 'picked',
+      name: 'Grilled Salmon',
+      foods: ['grilled_salmon'],
+    });
+    expect(logged[0]!.attrs).toEqual(attributesForFoodClass('grilled_salmon')!.attrs);
 
     await sheet.unmount();
   });
@@ -709,6 +831,148 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await app.unmount();
   });
 
+  it('Journey 7: Upgrade from a slider-era save (world kept, empty history, carried-over world fades, meals take over)', async () => {
+    vi.useFakeTimers();
+    const nowMs = new Date('2026-12-06T10:00:00Z').getTime();
+    vi.setSystemTime(nowMs);
+
+    // The player had pushed the old sliders to a meat-heavy diet and applied mock scans on top.
+    const sliderDiet = DIET_PRESETS.extractive.shares;
+    const worldTarget = {
+      landIntensity: 0.71,
+      waterDemand: 0.47,
+      trophicPressure: 0.52,
+      pollution: 0.38,
+      recovery: 0.16,
+      energy: 0.55,
+    };
+    storage.data.set(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 1,
+        onboardingComplete: true,
+        tourStep: 3,
+        savedAt: nowMs - 3_600_000,
+        settings: { audioEnabled: true, reduceMotion: false },
+        diet: sliderDiet,
+        session: {
+          worldSeed: 4242,
+          simTime: 5400,
+          lastSimulatedAtMs: nowMs - 3_600_000,
+          attributes: worldTarget,
+          state: {
+            entities: [{ id: 'deer-1', species: 'deer', speciesId: 'deer' }],
+            populations: [
+              { speciesId: 'deer', count: 6 },
+              { speciesId: 'wolf', count: 3 },
+            ],
+            landCover: {
+              forestArea: 0.2,
+              treeArea: 0.18,
+              waterArea: 0.2,
+              dirtArea: 0.26,
+              lavaArea: 0.11,
+              flowerArea: 0.05,
+            },
+          },
+          version: 1,
+        },
+      }),
+    );
+
+    const app = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    const attributeMessages = () =>
+      webViewCtrl.injectedScripts
+        .flatMap(extractShellMessagesFromInjectedScript)
+        .filter((m) => m.type === 'shell:setAttributes');
+
+    // No crash, and the saved world is still there to continue.
+    expect(app.findByLabel('Continue World')).not.toBeNull();
+    webViewCtrl.injectedScripts.length = 0;
+    expect(await app.pressByLabel('Continue World')).toBe(true);
+
+    // The same world is loaded with the same target: nothing snaps, nothing is lost.
+    const loadMsg = webViewCtrl.injectedScripts
+      .flatMap(extractShellMessagesFromInjectedScript)
+      .find((m) => m.type === 'shell:load');
+    expect(loadMsg?.type === 'shell:load' && loadMsg.session?.worldSeed).toBe(4242);
+    const upgradeMsgs = attributeMessages();
+    expect(upgradeMsgs).toHaveLength(1);
+    const upgradeMsg = upgradeMsgs[0]!;
+    if (upgradeMsg.type === 'shell:setAttributes') {
+      expect(upgradeMsg.attributes).toEqual(worldTarget);
+      expect(upgradeMsg.immediate).toBeUndefined();
+    }
+
+    // The history starts empty and says where the current world came from.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    let text = app.getTextContent();
+    expect(text).toContain('No meals yet');
+    expect(text).toContain('Your earlier diet settings still shape about 100% of your world');
+    expect(app.container.querySelectorAll('[role="adjustable"]').length).toBe(0);
+
+    // Logging a meal moves the target from the carried-over world toward the meal, gradually.
+    webViewCtrl.injectedScripts.length = 0;
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'lentil soup')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    const afterMeal = attributeMessages();
+    expect(afterMeal).toHaveLength(1);
+    const mealMsg = afterMeal[0]!;
+    if (mealMsg.type === 'shell:setAttributes') {
+      expect(mealMsg.source).toBe('diet');
+      expect(mealMsg.immediate).toBeUndefined();
+      expect(mealMsg.attributes.recovery).toBeGreaterThan(worldTarget.recovery);
+      expect(mealMsg.attributes.landIntensity).toBeLessThan(worldTarget.landIntensity);
+      // One meal against a baseline worth two: a third of the way, not a jump to the meal.
+      expect(mealMsg.attributes.landIntensity).toBeGreaterThan(worldTarget.landIntensity - 0.2);
+    }
+    text = app.getTextContent();
+    expect(text).toContain('Your earlier diet settings still shape about 67% of your world');
+
+    // The migrated save is on disk in the new shape; the old diet shares are gone.
+    await flushAutosaveQueue();
+    const onDisk = JSON.parse(storage.data.get(SAVE_KEY)!);
+    expect(onDisk.version).toBe(3);
+    expect(onDisk).not.toHaveProperty('diet');
+    expect(onDisk.meals).toHaveLength(1);
+    expect(onDisk.legacyBaseline.attributes).toEqual(worldTarget);
+    expect(onDisk.legacyBaseline.migratedAt).toBe(nowMs);
+    expect(onDisk.session.worldSeed).toBe(4242);
+
+    // A month later the carried-over world and the old meal have faded: coming back to the
+    // app eases the world to the neutral baseline, again without `immediate`.
+    expect(await app.pressByLabel('Close')).toBe(true);
+    webViewCtrl.injectedScripts.length = 0;
+    vi.setSystemTime(nowMs + (LEGACY_HALF_LIFE_DAYS * 6 + 1) * 86_400_000);
+    await act(async () => {
+      appState.emit('background');
+      appState.emit('active');
+    });
+    const later = attributeMessages();
+    expect(later).toHaveLength(1);
+    const laterMsg = later[0]!;
+    if (laterMsg.type === 'shell:setAttributes') {
+      expect(laterMsg.source).toBe('diet');
+      expect(laterMsg.immediate).toBeUndefined();
+      for (const [key, value] of Object.entries(NEUTRAL_ATTRIBUTES)) {
+        expect(laterMsg.attributes[key as keyof typeof laterMsg.attributes]).toBeCloseTo(value, 6);
+      }
+    }
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    text = app.getTextContent();
+    expect(text).not.toContain('Your earlier diet settings');
+    expect(text).toContain('eased back to its neutral starting point');
+    expect(text).toContain('no longer counts');
+
+    await app.unmount();
+  });
+
   it('Journey 8: Settings, Preferences, Replay Tutorial & Confirmed Reset World with zero orphan timers', async () => {
     const app = await mountMobileElement(React.createElement(HomeScreen));
     await act(async () => {
@@ -717,6 +981,16 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     });
     await app.pressByLabel('Enter Ecosystem');
     await app.pressByLabel('Skip tour');
+
+    // Log a meal first so the reset has a meal history to clear.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'cheeseburger')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(app.getTextContent()).toContain('cheeseburger');
+    expect(await app.pressByLabel('Close')).toBe(true);
+    await flushAutosaveQueue();
+    expect((await loadShellSave())?.meals).toHaveLength(1);
 
     // Open Settings -> toggle Audio & Reduce Motion -> verify persistence & bridge message
     expect(await app.pressByLabel('Settings')).toBe(true);
@@ -751,8 +1025,24 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     );
     expect(resetMsgs.some((m) => m.type === 'shell:reset')).toBe(true);
 
+    // The new world starts from the neutral baseline, like a first launch.
+    const resetAttrMsgs = resetMsgs.filter((m) => m.type === 'shell:setAttributes');
+    expect(resetAttrMsgs).toHaveLength(1);
+    const resetAttrs = resetAttrMsgs[0]!;
+    if (resetAttrs.type === 'shell:setAttributes') {
+      expect(resetAttrs.immediate).toBe(true);
+      expect(resetAttrs.attributes).toEqual(NEUTRAL_ATTRIBUTES);
+    }
+
     const postResetSave = await loadShellSave();
     expect(postResetSave?.session).toBeNull();
+    // A reset is a new game instance: the meal history goes with the old world.
+    expect(postResetSave?.meals).toEqual([]);
+    expect(postResetSave?.legacyBaseline).toBeNull();
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(app.getTextContent()).toContain('No meals yet');
+    expect(app.getTextContent()).not.toContain('cheeseburger');
+    expect(await app.pressByLabel('Close')).toBe(true);
     expect(postResetSave?.settings).toEqual({
       audioEnabled: true,
       reduceMotion: false,

@@ -108,7 +108,24 @@ const PROFILES = {
   },
 } as const satisfies Record<string, { shares: DietShares; chips: readonly string[] }>;
 
-type ProfileId = keyof typeof PROFILES;
+export type FoodProfileId = keyof typeof PROFILES;
+type ProfileId = FoodProfileId;
+
+export function isFoodProfileId(value: unknown): value is FoodProfileId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PROFILES, value);
+}
+
+/** Food-group shares and group chips for one profile. Shared by photo scan and manual entry. */
+export function foodProfile(profileId: FoodProfileId): { shares: DietShares; chips: string[] } {
+  const profile = PROFILES[profileId];
+  return { shares: normalizeDiet(profile.shares), chips: [...profile.chips] };
+}
+
+export function foodClassProfileId(label: string): FoodProfileId | null {
+  return Object.prototype.hasOwnProperty.call(CLASS_PROFILES, label)
+    ? CLASS_PROFILES[label]!
+    : null;
+}
 
 const CLASS_PROFILES: Record<string, ProfileId> = {
   apple_pie: 'dessertFruit',
@@ -231,7 +248,7 @@ export function foodClassDisplayName(label: string): string {
 }
 
 export function attributesForFoodClass(label: string): MappedFoodClass | null {
-  const profileId = CLASS_PROFILES[label];
+  const profileId = foodClassProfileId(label);
   if (!profileId) return null;
   const profile = PROFILES[profileId];
   const shares = normalizeDiet(profile.shares);

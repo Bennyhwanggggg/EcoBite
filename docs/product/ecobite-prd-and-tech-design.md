@@ -69,7 +69,7 @@ Open app (resume one save) → See living sphere patch → Change diet / mock at
   → Open Insights (counts, areas, charts) → Keep playing (autosave)
 ```
 
-1. **Inputs** — diet controls + **Food photo** entry + **Health / exercise** entry (MVP: random attribute vectors).  
+1. **Inputs** — **meal history** (each meal added by **Food photo** scan or **manual entry**) + **Health / exercise** entry (MVP: simulated). Players never set diet or environment values directly (product decision 2026-12-06).  
 2. **Simulation** — attributes → habitat pressures + resource availability → agent/population dynamics.  
 3. **Presentation** — animated glTF entities on sphere surface; land cover morphs (forest, dirt, water, lava).  
 4. **Insights** — detailed counts, areas, growth charts.  
@@ -103,8 +103,8 @@ The world must feel **rich**, not a single sparse meadow. Expand reasonably for 
 
 | ID | Feature | Acceptance criteria |
 |---|---|---|
-| P0-1 | **Onboarding** | Title → short tour (move camera, change diet, open insights) → free play. Skippable after first step. |
-| P0-2 | **Diet controls** | ≥5 food-group controls; apply ≤1s to attribute/pressure targets; normalize shares. |
+| P0-1 | **Onboarding** | Title → short tour (move camera, log a meal, open insights) → free play. Skippable after first step. |
+| P0-2 | **Meal history drives the world** | No direct diet or attribute controls. Meals are logged by photo scan or manual entry (fully on device); the diet screen is a history of meal records with each meal's effect on the environment; attribute targets are derived only from that history (recency-weighted, ≥5 food groups behind the food profiles) and update ≤1s after a meal is logged, with the world easing toward them. |
 | P0-3 | **Food photo surface (mock)** | Visible entry point (button/sheet). On use: pick/capture image **or** skip to “analyze”; **does not run a real model** — generates **random attribute numbers**; applies to sim; shows fake “detected” chips so UX is real. |
 | P0-4 | **Health / exercise surface (mock)** | Visible entry point. On use: **no real Health permission required in MVP** (or soft “Connect later”); generates **random exercise-derived attributes**; applies to sim. Copy states values are simulated until Health ships. |
 | P0-5 | **Sphere world + camera** | Large sphere; visible patch nearly flat; touch orbit/pan/zoom constrained to surface patch; no seeing whole planet by default. |
@@ -152,7 +152,7 @@ Example attribute vector *(tune in data files)*:
 
 | Source | UI | Value production |
 |---|---|---|
-| Diet sliders / presets | Real | Deterministic map diet → attributes |
+| Meal history (photo scan or manual entry) | Real | Deterministic map: meal → food profile → attributes, recency-weighted over the history |
 | Food photo | Real surface | **`RandomAttributeProvider`** (seeded optional) |
 | Health / exercise | Real surface | **`RandomAttributeProvider`** |
 
@@ -260,8 +260,8 @@ flowchart LR
 | Moment | Intent |
 |---|---|
 | Title | Brand + one line + Play (resumes save) |
-| World | Full-bleed sphere patch; animated life; FABs: Diet, Food, Health, Insights |
-| Diet | Bottom sheet; presets; sliders |
+| World | Full-bleed sphere patch; animated life; FABs: Meals, Food, Health, Insights |
+| Meals | Bottom sheet; meal history (what, when, photo scan or manual entry) with each meal's effect on the environment; add by photo scan or manual entry; correct a meal by choosing the food; no sliders or presets |
 | Food (mock) | Capture/upload → “analyzing” → random attributes chips → Apply |
 | Health (mock) | “Exercise influence” → random attributes → Apply; note: simulated until Health ships |
 | Insights | Counts, areas, growth charts, cause log |

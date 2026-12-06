@@ -5,14 +5,17 @@ import Svg, { Circle, Ellipse, Path, Polygon } from 'react-native-svg';
 import {
   defaultFoodScanAdapter,
   runFoodScanSafely,
-  type FoodRecognitionInfo,
   type FoodScanAdapter,
   type FoodScanSource,
 } from '../../adapters/foodScanAdapter';
-import { formatAttributeLabel } from '../../attributes/random';
-import type { AttributeVector } from '../../attributes/types';
+import { buildCorrectedFood, type CatalogFood } from '../../meals/foodCatalog';
+import { previewMealImpact } from '../../meals/mealModel';
+import { mealDraftFromScan } from '../../meals/scanMeal';
+import type { LegacyBaseline, MealDraft, MealRecord } from '../../meals/types';
 import { colors, fonts, radii, spacing } from '../../theme/tokens';
 import { ArrowRightIcon, CameraShutterIcon, SproutCrestIcon } from '../Icons';
+import { FoodPicker } from '../meals/FoodPicker';
+import { ImpactChips } from '../meals/ImpactChips';
 import { PrimaryButton } from '../PrimaryButton';
 import { BottomSheet } from './BottomSheet';
 
@@ -20,36 +23,32 @@ type Phase = 'idle' | 'analyzing' | 'result' | 'permission_denied' | 'error';
 
 type Props = {
   visible: boolean;
+  meals: readonly MealRecord[];
+  legacyBaseline: LegacyBaseline | null;
   onClose: () => void;
-  onApply: (attrs: AttributeVector, chips: string[]) => void;
+  /** Adds the scanned (or corrected) meal to the meal history. */
+  onLogMeal: (draft: MealDraft) => void;
+  /** Switches to manual entry when a photo is not an option. */
+  onEnterManually: () => void;
   adapter?: FoodScanAdapter;
 };
 
 const CHIP_DESCRIPTIONS: Record<string, { detail: string; accent: string }> = {
-  'Leafy greens': { detail: 'Field spinach & garden herbs', accent: '#2F6B4F' },
-  'Whole grains': { detail: 'Toasted harvest grains, fiber-rich', accent: '#C98A3B' },
-  Legumes: { detail: 'Seasoned black beans & lentils', accent: '#5FA86B' },
-  Dairy: { detail: 'Cultured yogurt or soft cheese', accent: '#B85D43' },
-  Poultry: { detail: 'Roasted poultry portion', accent: '#9D6B4B' },
-  'Red meat': { detail: 'Braised pasture beef cut', accent: '#8B4A3A' },
-  Fish: { detail: 'Seared fillet, omega-rich', accent: '#3A8BB8' },
-  Fruit: { detail: 'Fresh seasonal citrus & berries', accent: '#E07A5F' },
-  'Processed snack': { detail: 'Salted corn crisps, packaged', accent: '#C45A2A' },
-  Nuts: { detail: 'Roasted almonds & seeds', accent: '#8B6A4A' },
-  'Unrecognized meal': {
-    detail: 'Neutral estimate — this photo was not confidently recognized',
+  'Leafy greens': { detail: 'Vegetables, herbs & greens', accent: '#2F6B4F' },
+  'Whole grains': { detail: 'Grains, bread, rice & pasta', accent: '#C98A3B' },
+  Legumes: { detail: 'Beans, lentils & plant protein', accent: '#5FA86B' },
+  Dairy: { detail: 'Milk, cheese, yogurt & eggs', accent: '#B85D43' },
+  Poultry: { detail: 'Chicken & other poultry', accent: '#9D6B4B' },
+  'Red meat': { detail: 'Beef, pork & lamb', accent: '#8B4A3A' },
+  Fish: { detail: 'Fish & seafood', accent: '#3A8BB8' },
+  Fruit: { detail: 'Fresh fruit', accent: '#E07A5F' },
+  'Processed snack': { detail: 'Sweets, fried & packaged food', accent: '#C45A2A' },
+  Nuts: { detail: 'Nuts & seeds', accent: '#8B6A4A' },
+  'Neutral estimate': {
+    detail: 'This photo was not confidently recognized',
     accent: '#8A8175',
   },
 };
-
-const ATTRIBUTE_ORDER: (keyof AttributeVector)[] = [
-  'recovery',
-  'landIntensity',
-  'waterDemand',
-  'trophicPressure',
-  'pollution',
-  'energy',
-];
 
 function MealViewfinderArt() {
   return (
@@ -76,23 +75,25 @@ function MealViewfinderArt() {
 
 export function FoodSheet({
   visible,
+  meals,
+  legacyBaseline,
   onClose,
-  onApply,
+  onLogMeal,
+  onEnterManually,
   adapter = defaultFoodScanAdapter,
 }: Props) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [progress, setProgress] = useState(0);
-  const [chips, setChips] = useState<string[]>([]);
-  const [attrs, setAttrs] = useState<AttributeVector | null>(null);
+  const [scanned, setScanned] = useState<MealDraft | null>(null);
+  const [scannedAt, setScannedAt] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [recognitionMode, setRecognitionMode] = useState<FoodRecognitionInfo['mode'] | null>(
-    null,
-  );
-  const [activeSource, setActiveSource] = useState<FoodScanSource>('sample');
+  const [correcting, setCorrecting] = useState(false);
+  const [correctionQuery, setCorrectionQuery] = useState('');
+  const [correctionFoods, setCorrectionFoods] = useState<CatalogFood[]>([]);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mountedRef = useRef(true);
   const scanSeqRef = useRef(0);
-  const appliedRef = useRef(false);
+  const loggedRef = useRef(false);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach(clearTimeout);
@@ -113,7 +114,7 @@ export function FoodSheet({
       scanSeqRef.current += 1;
       clearTimers();
     } else {
-      appliedRef.current = false;
+      loggedRef.current = false;
     }
   }, [clearTimers, visible]);
 
@@ -122,10 +123,8 @@ export function FoodSheet({
       clearTimers();
       scanSeqRef.current += 1;
       const reqId = scanSeqRef.current;
-      appliedRef.current = false;
+      loggedRef.current = false;
       setStatusNotice(null);
-      setRecognitionMode(null);
-      setActiveSource(source);
       setPhase('analyzing');
       setProgress(28);
 
@@ -143,9 +142,11 @@ export function FoodSheet({
           clearTimers();
 
           if (outcome.status === 'ok') {
-            setChips(outcome.chips);
-            setAttrs(outcome.attrs);
-            setRecognitionMode(outcome.recognition?.mode ?? null);
+            setScanned(mealDraftFromScan(outcome));
+            setScannedAt(Date.now());
+            setCorrecting(false);
+            setCorrectionQuery('');
+            setCorrectionFoods([]);
             setStatusNotice(outcome.message ?? null);
             setProgress(100);
             setPhase('result');
@@ -154,7 +155,7 @@ export function FoodSheet({
 
           if (outcome.status === 'canceled') {
             setProgress(0);
-            setPhase(attrs ? 'result' : 'idle');
+            setPhase(scanned ? 'result' : 'idle');
             return;
           }
 
@@ -173,12 +174,32 @@ export function FoodSheet({
           if (!mountedRef.current || scanSeqRef.current !== reqId) return;
           clearTimers();
           setProgress(0);
-          setStatusNotice('Meal scan encountered an error. Try a Sample Meal Scan.');
+          setStatusNotice('Meal scan encountered an error. You can enter the meal by hand instead.');
           setPhase('error');
         });
     },
-    [adapter, attrs, clearTimers],
+    [adapter, clearTimers, scanned],
   );
+
+  // A wrong scan is fixed by choosing the food, never by editing its attributes.
+  const corrected = buildCorrectedFood(correctionFoods.map((food) => food.id));
+  const draft: MealDraft | null =
+    scanned && corrected ? { source: 'photo', ...corrected } : scanned;
+  const isNeutral = draft?.match === 'neutral';
+  const wasCorrected = draft?.match === 'picked';
+  const impact =
+    draft && phase === 'result'
+      ? previewMealImpact(meals, { ...draft, id: 'preview', at: scannedAt }, legacyBaseline)
+      : null;
+  const attrs = draft?.attrs ?? null;
+
+  const toggleCorrection = (food: CatalogFood) => {
+    setCorrectionFoods((prev) =>
+      prev.some((f) => f.id === food.id)
+        ? prev.filter((f) => f.id !== food.id)
+        : [...prev, food].slice(0, 4),
+    );
+  };
 
   const estCalories = attrs ? Math.round(360 + attrs.energy * 340) : 0;
   const estProtein = attrs ? Math.round(12 + attrs.trophicPressure * 24) : 0;
@@ -188,20 +209,19 @@ export function FoodSheet({
   return (
     <BottomSheet
       visible={visible}
-      title="What you ate"
-      subtitle="Snap a photo or run a sample scan. We translate meal attributes into biosphere pressure."
+      title="Scan a meal"
+      subtitle="Take or pick a photo of what you ate. EcoBite recognizes it and adds it to your meal history."
       onClose={onClose}
-      disclaimer="Meal photos are recognized on this device and are not uploaded. If the model is unsure, EcoBite uses a neutral estimate. Sample Meal Scan does not use a photo. These figures are ecological estimates, not nutrition advice."
+      disclaimer="Meal photos are recognized on this device and are not uploaded. If the model is unsure, EcoBite logs a neutral estimate that you can correct by choosing the food. These figures are ecological estimates, not nutrition advice."
       footer={
-        phase === 'result' && attrs ? (
+        phase === 'result' && draft ? (
           <PrimaryButton
-            label="Apply to Today"
+            label="Add to Meal History"
             trailingIcon={<ArrowRightIcon size={17} color={colors.mist} />}
             onPress={() => {
-              if (appliedRef.current) return;
-              appliedRef.current = true;
-              onApply(attrs, chips);
-              onClose();
+              if (loggedRef.current) return;
+              loggedRef.current = true;
+              onLogMeal(draft);
             }}
           />
         ) : null
@@ -214,20 +234,18 @@ export function FoodSheet({
           <View style={styles.viewfinderTextCol}>
             <Text style={styles.viewfinderTitle}>
               {phase === 'result'
-                ? recognitionMode === 'model'
-                  ? 'Meal recognized'
-                  : recognitionMode === 'fallback'
+                ? wasCorrected
+                  ? 'Food chosen by you'
+                  : isNeutral
                     ? 'Neutral estimate'
-                    : 'Sample meal captured'
+                    : 'Meal recognized'
                 : 'Meal viewfinder'}
             </Text>
             <Text style={styles.viewfinderSub}>
               {phase === 'result'
-                ? recognitionMode === 'model'
-                  ? 'Recognized on this device'
-                  : recognitionMode === 'fallback'
-                    ? 'The photo stayed on this device'
-                    : 'Sample meal, not a photo'
+                ? isNeutral
+                  ? 'The photo stayed on this device'
+                  : 'Recognized on this device'
                 : 'Camera and library photos stay on this device'}
             </Text>
           </View>
@@ -235,7 +253,7 @@ export function FoodSheet({
           <Pressable
             onPress={() => startScan('camera')}
             accessibilityRole="button"
-            accessibilityLabel="Capture or scan sample meal"
+            accessibilityLabel="Take meal photo"
             style={({ pressed }) => [
               styles.shutterBtn,
               pressed && { transform: [{ scale: 0.94 }], opacity: 0.9 },
@@ -249,15 +267,15 @@ export function FoodSheet({
       {phase === 'idle' ? (
         <View style={styles.idleActions}>
           <PrimaryButton
-            label="Scan Sample Meal"
-            onPress={() => startScan('sample')}
-            accessibilityHint="Builds a sample meal without using the camera or the on-device model"
-          />
-          <PrimaryButton
             label="Pick Meal Photo"
-            variant="secondary"
             onPress={() => startScan('library')}
             accessibilityHint="Opens your photo library. Recognition runs on this device and the photo is not uploaded."
+          />
+          <PrimaryButton
+            label="Enter Meal by Hand"
+            variant="secondary"
+            onPress={onEnterManually}
+            accessibilityHint="Type what you ate or choose it from the food list instead of using a photo."
           />
         </View>
       ) : null}
@@ -270,18 +288,14 @@ export function FoodSheet({
               : 'Could Not Read Meal Photo'}
           </Text>
           <Text style={styles.noticeBody}>
-            {statusNotice ??
-              'Use a Sample Meal Scan instead to keep shaping your biosphere.'}
+            {statusNotice ?? 'You can enter the meal by hand instead.'}
           </Text>
           <View style={styles.idleActions}>
+            <PrimaryButton label="Try Photo Again" onPress={() => startScan('library')} />
             <PrimaryButton
-              label="Use Sample Meal Scan"
-              onPress={() => startScan('sample')}
-            />
-            <PrimaryButton
-              label="Try Photo Again"
+              label="Enter Meal by Hand"
               variant="secondary"
-              onPress={() => startScan('library')}
+              onPress={onEnterManually}
             />
           </View>
         </View>
@@ -296,49 +310,36 @@ export function FoodSheet({
           <View style={styles.progressTrack}>
             <View style={[styles.progressFill, { width: `${progress}%` }]} />
           </View>
-          <Text style={styles.progressHint}>
-            {activeSource === 'sample'
-              ? 'Building a sample meal for the biosphere'
-              : 'Running the on-device food model'}
-          </Text>
+          <Text style={styles.progressHint}>Running the on-device food model</Text>
         </View>
       ) : null}
 
-      {phase === 'result' && attrs ? (
+      {phase === 'result' && draft && attrs ? (
         <View style={styles.resultStack}>
           {/* Detected Foods Card */}
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
               <Text style={styles.sectionCaps}>
-                {recognitionMode === 'fallback'
-                  ? 'NEUTRAL ESTIMATE'
-                  : recognitionMode === 'sample'
-                    ? 'SAMPLE MEAL'
-                    : 'DETECTED FOODS'}
+                {wasCorrected ? 'YOUR CHOICE' : isNeutral ? 'NEUTRAL ESTIMATE' : 'DETECTED FOODS'}
               </Text>
               <View style={styles.simPill}>
                 <Text style={styles.simPillText}>
-                  {recognitionMode === 'model'
-                    ? 'On device'
-                    : recognitionMode === 'fallback'
-                      ? 'Estimate'
-                      : recognitionMode === 'sample'
-                        ? 'Sample'
-                        : 'Simulated'}
+                  {wasCorrected ? 'Corrected' : isNeutral ? 'Estimate' : 'On device'}
                 </Text>
               </View>
             </View>
 
-            {recognitionMode === 'fallback' && statusNotice ? (
-              <Text style={styles.foodDetail}>{statusNotice}</Text>
+            <Text style={styles.mealName}>{draft.name}</Text>
+            {isNeutral ? (
+              <Text style={styles.foodDetail}>
+                {statusNotice ? `${statusNotice} ` : ''}
+                It counts as an average, balanced meal unless you choose the food.
+              </Text>
             ) : null}
 
-            {chips.map((chip) => {
+            {draft.chips.map((chip) => {
               const meta = CHIP_DESCRIPTIONS[chip] ?? {
-                detail:
-                  recognitionMode === 'model'
-                    ? 'Recognized on this device'
-                    : 'Mixed culinary ingredient',
+                detail: 'Recognized on this device',
                 accent: colors.moss,
               };
               return (
@@ -355,20 +356,40 @@ export function FoodSheet({
                     <Text style={styles.foodName}>{chip}</Text>
                     <Text style={styles.foodDetail}>{meta.detail}</Text>
                   </View>
-                  <View style={styles.tagBadge}>
-                    <Text style={[styles.tagBadgeText, { color: meta.accent }]}>
-                      {recognitionMode === 'model'
-                        ? 'Seen'
-                        : recognitionMode === 'fallback'
-                          ? 'Estimate'
-                          : recognitionMode === 'sample'
-                            ? 'Sample'
-                            : 'Mock'}
-                    </Text>
-                  </View>
                 </View>
               );
             })}
+
+            <PrimaryButton
+              label={correcting ? 'Hide Food List' : 'Not Right? Choose the Food'}
+              variant="secondary"
+              onPress={() => setCorrecting((prev) => !prev)}
+              accessibilityHint="Pick what this meal really was from the food list."
+            />
+            {correcting ? (
+              <FoodPicker
+                query={correctionQuery}
+                onQueryChange={setCorrectionQuery}
+                selectedIds={correctionFoods.map((food) => food.id)}
+                onToggle={toggleCorrection}
+                inputLabel="Search foods to correct this scan"
+                placeholder="Search foods, e.g. lentil soup"
+              />
+            ) : null}
+          </View>
+
+          {/* Effect of this meal on the world, on top of the existing history */}
+          <View style={styles.card}>
+            <Text style={styles.sectionCaps}>ESTIMATED EFFECT ON YOUR WORLD</Text>
+            <ImpactChips
+              badges={impact?.badges ?? []}
+              emptyLabel={
+                isNeutral
+                  ? 'No noticeable change. Choose the food to count it properly.'
+                  : 'No noticeable change to your world'
+              }
+            />
+            <Text style={styles.foodDetail}>Your world eases toward this gradually.</Text>
           </View>
 
           {/* Key Meal Summary Grid */}
@@ -391,45 +412,10 @@ export function FoodSheet({
             </View>
           </View>
 
-          {/* Ecological Attribute Impact Bars */}
-          <View style={styles.card}>
-            <Text style={styles.sectionCaps}>BIOSPHERE ATTRIBUTE IMPACT</Text>
-            {ATTRIBUTE_ORDER.map((key) => {
-              const val = Number.isFinite(attrs[key]) ? attrs[key] : 0;
-              const pct = Math.round(val * 100);
-              const positive = key === 'recovery' || key === 'energy';
-              const barColor = positive
-                ? colors.leaf
-                : val > 0.55
-                  ? colors.lava
-                  : colors.moss;
-              return (
-                <View key={key} style={styles.attrItem}>
-                  <View style={styles.attrHeader}>
-                    <Text style={styles.attrLabel}>
-                      {formatAttributeLabel(key)}
-                    </Text>
-                    <Text style={[styles.attrValue, { color: barColor }]}>
-                      {val.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View style={styles.attrTrack}>
-                    <View
-                      style={[
-                        styles.attrFill,
-                        { width: `${pct}%`, backgroundColor: barColor },
-                      ]}
-                    />
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-
           <PrimaryButton
-            label="Scan Another Sample"
+            label="Scan Another Photo"
             variant="secondary"
-            onPress={() => startScan('sample')}
+            onPress={() => startScan('library')}
           />
         </View>
       ) : null}
@@ -574,6 +560,11 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     color: colors.moss,
   },
+  mealName: {
+    fontFamily: fonts.displaySoft,
+    fontSize: 19,
+    color: colors.ink,
+  },
   foodRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -601,16 +592,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.ash,
   },
-  tagBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radii.sm,
-    backgroundColor: colors.mist,
-  },
-  tagBadgeText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-  },
   summaryGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -636,33 +617,5 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 11.5,
     color: colors.ash,
-  },
-  attrItem: {
-    gap: 5,
-  },
-  attrHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  attrLabel: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13,
-    color: colors.ink,
-  },
-  attrValue: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
-  },
-  attrTrack: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: 'rgba(92, 83, 76, 0.13)',
-    overflow: 'hidden',
-  },
-  attrFill: {
-    height: '100%',
-    borderRadius: 4,
   },
 });

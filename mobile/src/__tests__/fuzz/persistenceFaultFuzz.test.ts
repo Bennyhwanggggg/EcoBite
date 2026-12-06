@@ -34,13 +34,31 @@ const {
   saveSession,
   saveShellSave,
 } = await import('../../persistence/autosave');
+const { buildManualMealDraft } = await import('../../meals/foodCatalog');
+const { createMealRecord, deriveEnvironmentAttributes, MEAL_HISTORY_LIMIT } = await import(
+  '../../meals/mealModel'
+);
+
+const FUZZ_MEAL_TEXTS = [
+  'lentil soup',
+  'steak and fries',
+  'sushi',
+  'mystery special',
+  '🥗🌱🔥',
+  'pizza'.repeat(40),
+] as const;
+
+function fuzzMeal(text: string, at: number) {
+  const draft = buildManualMealDraft({ text }) ?? buildManualMealDraft({ pickedFoodIds: ['salad'] })!;
+  return createMealRecord(draft, at);
+}
 
 function assertValidShellSaveInvariants(
   save: Awaited<ReturnType<typeof loadShellSave>>,
   nowMs: number,
 ): void {
   if (save === null) return;
-  expect(save.version).toBe(1);
+  expect(save.version).toBe(3);
   expect(typeof save.onboardingComplete).toBe('boolean');
   expect(Number.isInteger(save.tourStep)).toBe(true);
   expect(save.tourStep).toBeGreaterThanOrEqual(0);
@@ -51,7 +69,39 @@ function assertValidShellSaveInvariants(
   expect(save.savedAt).toBeGreaterThanOrEqual(0);
   expect(save.savedAt).toBeLessThanOrEqual(nowMs);
 
-  for (const val of Object.values(save.diet)) {
+  expect(save).not.toHaveProperty('diet');
+  expect(Array.isArray(save.meals)).toBe(true);
+  expect(save.meals.length).toBeLessThanOrEqual(MEAL_HISTORY_LIMIT);
+  const mealIds = new Set<string>();
+  for (const meal of save.meals) {
+    expect(typeof meal.id).toBe('string');
+    expect(mealIds.has(meal.id)).toBe(false);
+    mealIds.add(meal.id);
+    expect(Number.isFinite(meal.at)).toBe(true);
+    expect(meal.at).toBeGreaterThanOrEqual(0);
+    expect(meal.at).toBeLessThanOrEqual(nowMs);
+    expect(['photo', 'manual']).toContain(meal.source);
+    expect(['model', 'picked', 'text', 'neutral']).toContain(meal.match);
+    expect(meal.name.length).toBeGreaterThan(0);
+    expect(Array.from(meal.name).length).toBeLessThanOrEqual(80);
+    for (const val of Object.values(meal.attrs)) {
+      expect(Number.isFinite(val)).toBe(true);
+      expect(val).toBeGreaterThanOrEqual(0);
+      expect(val).toBeLessThanOrEqual(1);
+    }
+  }
+  if (save.legacyBaseline) {
+    expect(save.legacyBaseline.migratedAt).toBeLessThanOrEqual(nowMs);
+    for (const val of Object.values(save.legacyBaseline.attributes)) {
+      expect(Number.isFinite(val)).toBe(true);
+      expect(val).toBeGreaterThanOrEqual(0);
+      expect(val).toBeLessThanOrEqual(1);
+    }
+  }
+  // Whatever was on disk, the environment the shell derives from it is always usable.
+  for (const val of Object.values(
+    deriveEnvironmentAttributes(save.meals, nowMs, save.legacyBaseline),
+  )) {
     expect(Number.isFinite(val)).toBe(true);
     expect(val).toBeGreaterThanOrEqual(0);
     expect(val).toBeLessThanOrEqual(1);
@@ -118,7 +168,7 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     // 1. Initial healthy write succeeds.
     const initial = createEmptyShellSave();
     initial.onboardingComplete = true;
-    initial.diet.plants = 0.52;
+    initial.meals = [fuzzMeal('lentil soup', Date.now() - 5_000)];
     const okRes = await saveShellSave(initial);
     expect(okRes.ok).toBe(true);
     expect(storage.setItemCalls).toBe(1);
@@ -132,7 +182,7 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     storage.mode = 'out_of_space_640';
     const nextSave = {
       ...initial,
-      diet: { ...initial.diet, plants: 0.68 },
+      meals: [...initial.meals, fuzzMeal('steak and fries', Date.now() - 4_000)],
     };
     const fail1 = await saveShellSave(nextSave);
     expect(fail1.ok).toBe(false);
@@ -160,7 +210,7 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     vi.advanceTimersByTime(INITIAL_SAVE_BACKOFF_MS + 50);
     const fail2 = await saveShellSave({
       ...nextSave,
-      diet: { ...nextSave.diet, plants: 0.72 },
+      meals: [...nextSave.meals, fuzzMeal('sushi', Date.now() - 3_000)],
     });
     expect(fail2.ok).toBe(false);
     expect(getAutosaveStatus().consecutiveFailures).toBe(2);
@@ -177,7 +227,7 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     vi.advanceTimersByTime(INITIAL_SAVE_BACKOFF_MS * 2 + 100);
     const recoveredSave = {
       ...nextSave,
-      diet: { ...nextSave.diet, plants: 0.77 },
+      meals: [...nextSave.meals, fuzzMeal('pizza', Date.now() - 2_000)],
     };
     const recovered = await saveShellSave(recoveredSave);
     expect(recovered.ok).toBe(true);
@@ -185,7 +235,11 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     expect(getAutosaveStatus().consecutiveFailures).toBe(0);
 
     const loaded = await loadShellSave();
-    expect(loaded?.diet.plants).toBe(0.77);
+    expect(loaded?.meals.map((meal) => meal.name)).toEqual([
+      'lentil soup',
+      'steak and fries',
+      'pizza',
+    ]);
   });
 
   it('coalesces concurrent overlapping writes into single-flight execution and respects clearShellSave epoch cancellation', async () => {
@@ -196,13 +250,9 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
       const s = createEmptyShellSave();
       s.onboardingComplete = true;
       s.tourStep = idx % 4;
-      s.diet = {
-        plants: 0.2 + idx * 0.02,
-        meat: 0.2,
-        dairy: 0.2,
-        seafood: 0.2,
-        processed: 0.2,
-      };
+      s.meals = Array.from({ length: idx + 1 }, (_unused, mealIdx) =>
+        fuzzMeal('lentil soup', Date.now() - (idx + 1 - mealIdx) * 1_000),
+      );
       return saveShellSave(s);
     });
 
@@ -210,13 +260,13 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     // Single-flight coalescing: only the initial write + the final coalesced write hit AsyncStorage!
     expect(storage.setItemCalls).toBeLessThanOrEqual(2);
     const finalLoaded = await loadShellSave();
-    expect(finalLoaded?.diet.plants).toBeCloseTo(0.2 + 24 * 0.02, 4);
+    expect(finalLoaded?.meals).toHaveLength(25);
 
     // Mid-write clearShellSave cancels queued stale writes so old world cannot resurrect.
     storage.writeDelayMs = 25;
     const staleSave = createEmptyShellSave();
     staleSave.onboardingComplete = true;
-    staleSave.diet.meat = 0.85;
+    staleSave.meals = [fuzzMeal('steak and fries', Date.now() - 1_000)];
     const inFlightWrite = saveShellSave(staleSave, { force: true });
     const cleared = await clearShellSave();
     expect(cleared).toBe(true);
@@ -226,10 +276,10 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     // Fresh reset save immediately after clear succeeds cleanly.
     const freshSave = createEmptyShellSave();
     freshSave.onboardingComplete = true;
-    freshSave.diet.plants = 0.61;
     await saveShellSave(freshSave, { force: true });
     const postReset = await loadShellSave();
-    expect(postReset?.diet.plants).toBe(0.61);
+    expect(postReset?.meals).toEqual([]);
+    expect(postReset?.legacyBaseline).toBeNull();
   });
 
   it('recovers safely from truncated mid-write JSON, __proto__ payloads, NaN/Infinity, clock rollbacks, and multi-year jumps', async () => {
@@ -238,6 +288,7 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
     // Build a realistic rich save and test 60 random mid-write byte truncations.
     const richSave = createEmptyShellSave(nowMs - 60_000);
     richSave.onboardingComplete = true;
+    richSave.meals = FUZZ_MEAL_TEXTS.map((text, idx) => fuzzMeal(text, nowMs - (idx + 1) * 3_600_000));
     richSave.session = {
       worldSeed: 20261130,
       simTime: 4820.123456789,
@@ -337,6 +388,63 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
           version: 1,
         },
       }),
+      // Meal-history envelope with hostile meal records and a hostile carried-over baseline
+      JSON.stringify({
+        version: 3,
+        onboardingComplete: true,
+        tourStep: 3,
+        savedAt: nowMs - 1000,
+        settings: { audioEnabled: true, reduceMotion: false },
+        legacyBaseline: {
+          attributes: { landIntensity: 'max', waterDemand: -9, recovery: Number.MAX_VALUE },
+          migratedAt: nowMs + 86_400_000 * 400,
+        },
+        meals: [
+          null,
+          7,
+          'steak',
+          [],
+          { at: 'noon' },
+          { id: 'dup', at: nowMs - 10, name: 'A', source: 'photo', match: 'model', attrs: {} },
+          { id: 'dup', at: nowMs - 9, name: 'B', source: 'manual', match: 'picked', attrs: null },
+          { id: '__proto__', at: nowMs + 86_400_000 * 9, name: { toString: 1 }, attrs: [] },
+          {
+            id: 'x'.repeat(5000),
+            at: -5,
+            name: 'neg',
+            foods: 'steak',
+            chips: [null, 4, 'ok'],
+            attrs: { landIntensity: 1e308, pollution: -1e308 },
+          },
+          {
+            id: 'long',
+            at: nowMs - 5,
+            name: '🌿'.repeat(4000),
+            note: 'n'.repeat(9000),
+            foods: Array.from({ length: 500 }, (_unused, i) => `food-${i}`),
+            chips: Array.from({ length: 500 }, (_unused, i) => `chip-${i}`),
+            source: 'telepathy',
+            match: '__proto__',
+            confidence: -3,
+            attrs: { landIntensity: '0.5', energy: null },
+          },
+          ...Array.from({ length: 400 }, (_unused, i) => ({
+            id: `bulk-${i}`,
+            at: nowMs - 100_000 + i,
+            name: `Bulk ${i}`,
+            source: 'manual',
+            match: 'text',
+            attrs: { recovery: i / 400 },
+          })),
+        ],
+      }),
+      // Meal-history envelope where `meals` is not even an array
+      JSON.stringify({
+        version: 3,
+        onboardingComplete: true,
+        meals: { length: 3, 0: 'a' },
+        legacyBaseline: 'none',
+      }),
       // Multi-year (5 years ago) v2 save envelope
       JSON.stringify({
         version: 2,
@@ -422,13 +530,26 @@ describe('Fuzz Suite 1: Persistence & I/O Fault-Injection Fuzzing', () => {
           const save = createEmptyShellSave(baseNow + step * 1000);
           save.onboardingComplete = rng() > 0.3;
           save.tourStep = Math.floor(rng() * 5);
-          save.diet = {
-            plants: rng(),
-            meat: rng(),
-            dairy: rng(),
-            seafood: rng(),
-            processed: rng(),
-          };
+          const mealCount = Math.floor(rng() * 70);
+          save.meals = Array.from({ length: mealCount }, (_unused, mealIdx) =>
+            fuzzMeal(
+              FUZZ_MEAL_TEXTS[Math.floor(rng() * FUZZ_MEAL_TEXTS.length)]!,
+              baseNow + step * 1000 - (mealCount - mealIdx) * 60_000,
+            ),
+          );
+          if (rng() > 0.7) {
+            save.legacyBaseline = {
+              attributes: {
+                landIntensity: rng(),
+                waterDemand: rng(),
+                trophicPressure: rng(),
+                pollution: rng(),
+                recovery: rng(),
+                energy: rng(),
+              },
+              migratedAt: baseNow + step * 1000 - Math.floor(rng() * 30 * 86_400_000),
+            };
+          }
           if (rng() > 0.35) {
             save.session = {
               worldSeed: Math.floor(rng() * 100_000),

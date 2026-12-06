@@ -1,7 +1,6 @@
-import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Polygon, Rect } from 'react-native-svg';
 
 import type { HabitatDomainId } from '../insights/insightsModel';
-import type { DietShares } from '../attributes/types';
 
 type IconProps = {
   size?: number;
@@ -333,48 +332,16 @@ export function DomainHabitatIcon({
   return <PawIcon size={size} color={color} />;
 }
 
-export function FoodGroupGlyph({
-  group,
-  size = 18,
-  color = '#2F6B4F',
-}: {
-  group: keyof DietShares;
-  size?: number;
-  color?: string;
-}) {
-  if (group === 'plants') return <SproutCrestIcon size={size} color={color} />;
-  if (group === 'seafood') return <DomainHabitatIcon domain="water" size={size} color={color} />;
-  if (group === 'processed') {
-    return (
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Polyline
-          points="13,3.5 6.5,13 12,13 11,20.5 17.5,11 12,11 13,3.5"
-          stroke={color}
-          strokeWidth={1.85}
-          strokeLinejoin="round"
-        />
-      </Svg>
-    );
-  }
-  if (group === 'dairy') {
-    return (
-      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M12 4.5C8.5 4.5 6.5 9.2 6.5 13.5C6.5 17 8.9 19.5 12 19.5C15.1 19.5 17.5 17 17.5 13.5C17.5 9.2 15.5 4.5 12 4.5Z"
-          stroke={color}
-          strokeWidth={1.85}
-        />
-      </Svg>
-    );
-  }
+export function PencilNoteIcon({ size = 18, color = '#2F6B4F' }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
-        d="M6.5 9.5C6.5 6.8 9 5 12.5 5C16.2 5 18.5 7.4 18.5 10.6C18.5 14.5 14.8 18.5 10.2 18.5C7.8 18.5 6.5 16.8 6.5 14.5V9.5Z"
+        d="M4.5 19.5L5.4 15.6L15.8 5.2C16.6 4.4 17.9 4.4 18.7 5.2C19.5 6 19.5 7.3 18.7 8.1L8.3 18.5L4.5 19.5Z"
         stroke={color}
         strokeWidth={1.85}
+        strokeLinejoin="round"
       />
-      <Circle cx={13.5} cy={10.2} r={1.8} stroke={color} strokeWidth={1.6} />
+      <Path d="M14 7L17 10" stroke={color} strokeWidth={1.85} strokeLinecap="round" />
     </Svg>
   );
 }

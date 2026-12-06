@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
+import * as dietModule from './diet';
 import {
-  buildDietImpactPreview,
+  buildImpactBadges,
   DietAttributeProvider,
   dietToAttributes,
-  findMatchingPreset,
   normalizeDiet,
-  setFoodGroupShare,
+  sanitizeMealLabel,
 } from './diet';
-import { DIET_PRESETS, DIET_PRESET_ORDER } from './types';
+import { DEFAULT_DIET, DIET_PRESETS } from './types';
 
-describe('normalizeDiet & setFoodGroupShare', () => {
+describe('normalizeDiet', () => {
   it('sums to 1', () => {
     const n = normalizeDiet({
       plants: 2,
@@ -23,28 +23,15 @@ describe('normalizeDiet & setFoodGroupShare', () => {
     expect(sum).toBeCloseTo(1, 5);
   });
 
-  it('rebalances remaining groups when sliding a single food group', () => {
-    const updated = setFoodGroupShare(DIET_PRESETS.balanced.shares, 'plants', 0.65);
-    const sum = Object.values(updated).reduce((a, b) => a + b, 0);
-    expect(sum).toBeCloseTo(1, 5);
-    expect(updated.plants).toBeCloseTo(0.65, 2);
+  it('falls back to even shares for empty or hostile input', () => {
+    for (const bad of [null, undefined, {}, { plants: Number.NaN, meat: -3 }]) {
+      const n = normalizeDiet(bad);
+      expect(Object.values(n)).toEqual([0.2, 0.2, 0.2, 0.2, 0.2]);
+    }
   });
 });
 
-describe('diet presets & ecological impact preview', () => {
-  it('exposes all 5 presets (Plant-Forward, Mediterranean, Balanced, High-Meat, Extractive)', () => {
-    expect(DIET_PRESET_ORDER).toEqual([
-      'plant-forward',
-      'mediterranean',
-      'balanced',
-      'livestock-heavy',
-      'extractive',
-    ]);
-    for (const id of DIET_PRESET_ORDER) {
-      expect(findMatchingPreset(DIET_PRESETS[id].shares)).toBe(id);
-    }
-  });
-
+describe('diet shares → environment attributes', () => {
   it('maps plant-forward to higher recovery than livestock-heavy and extractive', () => {
     const plant = dietToAttributes(DIET_PRESETS['plant-forward'].shares);
     const livestock = dietToAttributes(DIET_PRESETS['livestock-heavy'].shares);
@@ -55,9 +42,13 @@ describe('diet presets & ecological impact preview', () => {
     expect(extractive.pollution).toBeGreaterThan(plant.pollution);
   });
 
-  it('builds immediate ecological impact badges for Land, Water, Biodiversity, and Carbon/Lava', () => {
-    const plantBadges = buildDietImpactPreview(DIET_PRESETS['plant-forward'].shares);
-    const extractiveBadges = buildDietImpactPreview(DIET_PRESETS.extractive.shares);
+  it('keeps the balanced reference diet as the neutral default', () => {
+    expect(DIET_PRESETS.balanced.shares).toEqual(DEFAULT_DIET);
+  });
+
+  it('builds read-only badges for Land, Water, Biodiversity, and Carbon/Lava', () => {
+    const plantBadges = buildImpactBadges(dietToAttributes(DIET_PRESETS['plant-forward'].shares));
+    const extractiveBadges = buildImpactBadges(dietToAttributes(DIET_PRESETS.extractive.shares));
     expect(plantBadges.map((b) => b.id)).toEqual([
       'land',
       'water',
@@ -73,5 +64,23 @@ describe('diet presets & ecological impact preview', () => {
     const shares = DIET_PRESETS.balanced.shares;
     const provider = new DietAttributeProvider(shares);
     expect(provider.getAttributes()).toEqual(dietToAttributes(shares));
+  });
+});
+
+describe('no direct diet controls', () => {
+  it('exports no helper for setting a food-group share or picking a preset', () => {
+    const exported = Object.keys(dietModule);
+    for (const removed of ['setFoodGroupShare', 'findMatchingPreset', 'mealCategoryToDiet']) {
+      expect(exported).not.toContain(removed);
+    }
+  });
+});
+
+describe('sanitizeMealLabel', () => {
+  it('strips control characters, collapses whitespace, and caps by code point', () => {
+    expect(sanitizeMealLabel('  Herbed\u0000 lentil \n bowl  ')).toBe('Herbed lentil bowl');
+    expect(Array.from(sanitizeMealLabel('🌿'.repeat(300))).length).toBe(120);
+    expect(sanitizeMealLabel(42)).toBe('');
+    expect(sanitizeMealLabel('   ')).toBe('');
   });
 });

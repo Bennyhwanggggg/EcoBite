@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { normalizeDiet } from '../attributes/diet';
+import { dietToAttributes, normalizeDiet } from '../attributes/diet';
 import { DEFAULT_DIET, type DietShares } from '../attributes/types';
 import {
   safeJsonParse,
@@ -11,7 +11,18 @@ import {
   type GameSessionSnapshot,
   type InsightsSnapshot,
 } from '../bridge/messages';
-import { DEFAULT_SETTINGS, type AppSettings, type ShellSave } from './types';
+import {
+  legacyBaselineFromAttributes,
+  sanitizeLegacyBaseline,
+  sanitizeMealRecords,
+} from '../meals/mealModel';
+import type { LegacyBaseline } from '../meals/types';
+import {
+  DEFAULT_SETTINGS,
+  SHELL_SAVE_VERSION,
+  type AppSettings,
+  type ShellSave,
+} from './types';
 
 /** Exactly one save slot per device. */
 export const SAVE_KEY = 'ecobite:single-autosave';
@@ -115,11 +126,12 @@ export async function flushAutosaveQueue(): Promise<void> {
 export function createEmptyShellSave(nowMs = Date.now()): ShellSave {
   const safeNow = Number.isFinite(nowMs) && nowMs >= 0 ? nowMs : Date.now();
   return {
-    version: 1,
+    version: SHELL_SAVE_VERSION,
     onboardingComplete: false,
     tourStep: 0,
     settings: { ...DEFAULT_SETTINGS },
-    diet: { ...DEFAULT_DIET },
+    meals: [],
+    legacyBaseline: null,
     session: null,
     insightsHistory: [],
     callouts: [],
@@ -146,7 +158,8 @@ function sanitizeSettings(raw: unknown): AppSettings {
   };
 }
 
-function sanitizeDietEnvelope(raw: unknown): DietShares {
+/** Diet shares from a save made before meal history. Read only to migrate. */
+function sanitizeLegacyDietShares(raw: unknown): DietShares {
   if (!isPlainRecord(raw)) {
     return { ...DEFAULT_DIET };
   }
@@ -210,12 +223,46 @@ function clampSessionClockToNow(
 function isShellSaveEnvelope(value: unknown): value is Record<string, unknown> {
   if (!isPlainRecord(value)) return false;
   const ver = value.version;
-  if (ver !== 1 && ver !== 2) return false;
+  if (ver !== 1 && ver !== 2 && ver !== SHELL_SAVE_VERSION) return false;
   return (
     'onboardingComplete' in value ||
     'settings' in value ||
     'diet' in value ||
+    'meals' in value ||
     'tourStep' in value
+  );
+}
+
+/** True for an envelope written after meal history replaced the diet sliders. */
+export function hasMealHistorySchema(value: unknown): boolean {
+  return (
+    isPlainRecord(value) &&
+    (value.version === SHELL_SAVE_VERSION || Array.isArray(value.meals))
+  );
+}
+
+/**
+ * Migrate a save made before meal history.
+ *
+ * Those saves hold a diet the player set with sliders or presets, and a world
+ * whose attribute target may also include mock scans. There are no meals to
+ * recover, so the history starts empty and the world the player had is carried
+ * over as a baseline: the saved world's attribute target when a world exists,
+ * otherwise the attributes of the saved diet. On the day of the upgrade the
+ * derived attributes equal that baseline, so nothing moves. The baseline then
+ * fades toward the neutral world (see `LEGACY_HALF_LIFE_DAYS`) while logged
+ * meals take over.
+ */
+function migrateLegacyBaseline(
+  rawDiet: unknown,
+  session: GameSessionSnapshot | null,
+  nowMs: number,
+): LegacyBaseline | null {
+  if (session) return legacyBaselineFromAttributes(session.attributes, nowMs);
+  if (!isPlainRecord(rawDiet)) return null;
+  return legacyBaselineFromAttributes(
+    dietToAttributes(normalizeDiet(sanitizeLegacyDietShares(rawDiet))),
+    nowMs,
   );
 }
 
@@ -275,13 +322,18 @@ export function coerceShellSave(raw: unknown, nowMs = Date.now()): ShellSave | n
       }
     }
 
+    const mealEra = hasMealHistorySchema(raw);
+
     return {
-      version: 1,
+      version: SHELL_SAVE_VERSION,
       onboardingComplete:
         typeof raw.onboardingComplete === 'boolean' ? raw.onboardingComplete : false,
       tourStep: rawTourStep,
       settings: sanitizeSettings(raw.settings),
-      diet: sanitizeDietEnvelope(raw.diet),
+      meals: mealEra ? sanitizeMealRecords(raw.meals, safeNow) : [],
+      legacyBaseline: mealEra
+        ? sanitizeLegacyBaseline(raw.legacyBaseline, safeNow)
+        : migrateLegacyBaseline(raw.diet, session, safeNow),
       session,
       insightsHistory,
       callouts,
@@ -300,6 +352,7 @@ export function coerceShellSave(raw: unknown, nowMs = Date.now()): ShellSave | n
     return {
       ...empty,
       onboardingComplete: true,
+      legacyBaseline: migrateLegacyBaseline(null, session, safeNow),
       session,
     };
   }
@@ -321,7 +374,7 @@ function compactJsonStringify(value: unknown): string {
 
 /**
  * Prepare a lean, deduplicated disk envelope:
- * - Caps `insightsHistory` (120) and `callouts` (20).
+ * - Caps `insightsHistory` (120), `callouts` (20), and `meals` (`MEAL_HISTORY_LIMIT`).
  * - Avoids storing a 3rd redundant copy of `timeSeries` inside `lastInsights` when
  *   `insightsHistory` or `session.samples` already carries it (`coerceShellSave` rehydrates it).
  */
@@ -464,9 +517,9 @@ export async function loadShellSave(nowMs = Date.now()): Promise<ShellSave | nul
   const parsed = safeJsonParse(raw);
   if (!parsed) return null;
   const coerced = coerceShellSave(parsed, nowMs);
-  if (coerced) {
-    lastWrittenFingerprint = computeSaveFingerprint(coerced);
-  }
+  // A migrated save differs from what is on disk, so the next autosave must write it.
+  lastWrittenFingerprint =
+    coerced && hasMealHistorySchema(parsed) ? computeSaveFingerprint(coerced) : null;
   return coerced;
 }
 
