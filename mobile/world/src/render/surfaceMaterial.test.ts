@@ -2,40 +2,32 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { createSession } from '../sim';
+import { BIOME_TYPES } from '../sim/types';
 import { createBiome } from './biome';
 import { landCoverToFractions } from './simAdapter';
 import { buildClosedIcosphereTopology } from './sphereMath';
 import {
-  SURFACE_CORNER_BLEND,
-  createCornerColorBlend,
+  COVER_CHANNELS,
+  createGroundMaterial,
+  createVertexMean,
   patchGroundShader,
   patchWaterShader,
+  writeCoverMaterial,
+  writePatchNoise,
 } from './surfaceMaterial';
+import { buildSurfaceNoise } from './surfaceNoise';
 import { createTerrainField } from './terrain';
 
-function facetColors(faceCount: number, pick: (face: number) => [number, number, number]): Float32Array {
-  const colors = new Float32Array(faceCount * 3);
-  for (let f = 0; f < faceCount; f += 1) colors.set(pick(f), f * 3);
-  return colors;
-}
+const SNOW = COVER_CHANNELS.indexOf('snow');
 
-function blendedCorners(
-  ico: ReturnType<typeof buildClosedIcosphereTopology>,
-  colors: Float32Array,
-  blend?: number,
-): Float32Array {
-  const blender = createCornerColorBlend(ico.cornerToUnique, ico.uniqueCount, ico.faceCount, blend);
-  const out = new Float32Array(ico.faceCount * 9);
-  blender.accumulate(colors);
-  for (let f = 0; f < ico.faceCount; f += 1) blender.write(colors, f, out, f * 9);
-  return out;
-}
-
-describe('surface corner colour blend', () => {
+describe('per-vertex mean of facet values', () => {
   const ico = buildClosedIcosphereTopology(6);
 
   it('leaves a single-cover region exactly as it was', () => {
-    const out = blendedCorners(ico, facetColors(ico.faceCount, () => [0.2, 0.5, 0.1]));
+    const mean = createVertexMean(ico.cornerToUnique, ico.uniqueCount, ico.faceCount, 3);
+    const colors = new Float32Array(ico.faceCount * 3);
+    for (let f = 0; f < ico.faceCount; f += 1) colors.set([0.2, 0.5, 0.1], f * 3);
+    const out = mean(colors);
     for (let i = 0; i < out.length; i += 3) {
       expect(out[i]).toBeCloseTo(0.2, 6);
       expect(out[i + 1]).toBeCloseTo(0.5, 6);
@@ -43,71 +35,123 @@ describe('surface corner colour blend', () => {
     }
   });
 
-  it('meets without a step at every vertex of the closed sphere when fully blended', () => {
-    const colors = facetColors(ico.faceCount, (f) => [(f * 37) % 11 / 11, (f * 17) % 7 / 7, (f * 5) % 13 / 13]);
-    const out = blendedCorners(ico, colors, 1);
-    const seen = new Map<number, [number, number, number]>();
-    for (let corner = 0; corner < ico.faceCount * 3; corner += 1) {
-      const unique = ico.cornerToUnique[corner]!;
-      const here: [number, number, number] = [out[corner * 3]!, out[corner * 3 + 1]!, out[corner * 3 + 2]!];
-      const first = seen.get(unique);
-      if (!first) {
-        seen.set(unique, here);
-        continue;
-      }
-      for (let c = 0; c < 3; c += 1) expect(here[c]).toBeCloseTo(first[c]!, 6);
-    }
-    expect(seen.size).toBe(ico.uniqueCount);
-  });
-
-  it('keeps each facet closer to its own colour than to its neighbours, and never overshoots them', () => {
+  it('spreads one odd facet only to its own three corners, and never overshoots', () => {
+    const mean = createVertexMean(ico.cornerToUnique, ico.uniqueCount, ico.faceCount, 4);
+    const values = new Float32Array(ico.faceCount * 4);
     const odd = 123;
-    const out = blendedCorners(ico, facetColors(ico.faceCount, (f) => (f === odd ? [1, 1, 1] : [0, 0, 0])));
-    for (let c = 0; c < 3; c += 1) {
-      const corner = out[odd * 9 + c * 3]!;
-      expect(corner).toBeGreaterThan(0.5);
-      expect(corner).toBeLessThan(1);
-    }
-    for (const value of out) {
-      expect(value).toBeGreaterThanOrEqual(0);
-      expect(value).toBeLessThanOrEqual(1);
+    values.set([1, 1, 1, 1], odd * 4);
+    const out = mean(values);
+    const corners = new Set([0, 1, 2].map((c) => ico.cornerToUnique[odd * 3 + c]!));
+    for (let u = 0; u < ico.uniqueCount; u += 1) {
+      const v = out[u * 4 + 3]!;
+      if (corners.has(u)) {
+        expect(v).toBeGreaterThan(0.1);
+        expect(v).toBeLessThan(0.25);
+      } else {
+        expect(v).toBe(0);
+      }
     }
   });
 
-  it('is linear, so a colour part-way through an ecology change blends to part-way', () => {
-    const from = facetColors(ico.faceCount, (f) => [(f % 5) / 5, 0.3, (f % 3) / 3]);
-    const to = facetColors(ico.faceCount, (f) => [0.9, (f % 7) / 7, 0.1]);
+  it('is linear, so a value part-way through an ecology change averages to part-way', () => {
+    const mean = createVertexMean(ico.cornerToUnique, ico.uniqueCount, ico.faceCount, 3);
+    const from = new Float32Array(ico.faceCount * 3).map((_, i) => (i % 5) / 5);
+    const to = new Float32Array(ico.faceCount * 3).map((_, i) => (i % 7) / 7);
     const mid = from.map((v, i) => v + (to[i]! - v) * 0.25);
-    const a = blendedCorners(ico, from);
-    const b = blendedCorners(ico, to);
-    const m = blendedCorners(ico, mid);
-    for (let i = 0; i < m.length; i += 97) expect(m[i]).toBeCloseTo(a[i]! + (b[i]! - a[i]!) * 0.25, 5);
+    const a = Float32Array.from(mean(from));
+    const b = Float32Array.from(mean(to));
+    const m = mean(mid);
+    for (let i = 0; i < m.length; i += 37) expect(m[i]).toBeCloseTo(a[i]! + (b[i]! - a[i]!) * 0.25, 5);
+  });
+});
+
+describe('cover channels', () => {
+  it('gives every cover at most a whole share, and snow to the snow cover alone', () => {
+    const out = new Float32Array(4);
+    for (const biome of BIOME_TYPES) {
+      writeCoverMaterial(biome, out, 0);
+      const total = out[0]! + out[1]! + out[2]! + out[3]!;
+      expect(total).toBeGreaterThanOrEqual(0);
+      expect(total).toBeLessThanOrEqual(1);
+      expect(out[SNOW]! > 0).toBe(biome === 'snow_peak');
+    }
+  });
+});
+
+describe('detail noise', () => {
+  const size = 32;
+  const data = buildSurfaceNoise(size, 7);
+  const at = (x: number, y: number, z: number, c: number) =>
+    data[((((z + size) % size) * size + ((y + size) % size)) * size + ((x + size) % size)) * 4 + c]!;
+
+  it('is the same cube every time', () => {
+    expect(buildSurfaceNoise(size, 7)).toEqual(data);
+    expect(buildSurfaceNoise(size, 8)).not.toEqual(data);
+  });
+
+  it('centres every channel on one half, so distant ground falls back to its plain colour', () => {
+    for (let c = 0; c < 4; c += 1) {
+      let sum = 0;
+      let low = 255;
+      let high = 0;
+      for (let i = c; i < data.length; i += 4) {
+        sum += data[i]!;
+        low = Math.min(low, data[i]!);
+        high = Math.max(high, data[i]!);
+      }
+      expect(sum / (data.length / 4)).toBeGreaterThan(125.5);
+      expect(sum / (data.length / 4)).toBeLessThan(129.5);
+      expect(high - low).toBeGreaterThan(120);
+    }
+  });
+
+  it('tiles: the step across each wrapped face is no larger than the steps inside the cube', () => {
+    for (let c = 0; c < 3; c += 1) {
+      let inside = 0;
+      let across = 0;
+      for (let a = 0; a < size; a += 1) {
+        for (let b = 0; b < size; b += 1) {
+          for (let k = 1; k < size; k += 1) {
+            inside = Math.max(inside, Math.abs(at(k, a, b, c) - at(k - 1, a, b, c)));
+          }
+          across = Math.max(
+            across,
+            Math.abs(at(0, a, b, c) - at(-1, a, b, c)),
+            Math.abs(at(a, 0, b, c) - at(a, -1, b, c)),
+            Math.abs(at(a, b, 0, c) - at(a, b, -1, c)),
+          );
+        }
+      }
+      expect(across).toBeLessThanOrEqual(inside);
+    }
   });
 });
 
 describe('surface shader patches', () => {
   const count = (source: string, needle: RegExp) => (source.match(needle) ?? []).length;
-  const costly = /texture2D\s*\(|texture\s*\(|\bdiscard\b|\bfor\s*\(|\bwhile\s*\(/g;
+  const reads = /\btexture(2D)?\s*\(/g;
+  const costly = /\bdiscard\b|\bfor\s*\(|\bwhile\s*\(/g;
 
-  it('shades the ground waterline from elevation without a texture read, loop or discard', () => {
+  it('gives the ground two noise reads and no loop or discard', () => {
     const base = THREE.ShaderLib.lambert;
     const shader = { vertexShader: base.vertexShader, fragmentShader: base.fragmentShader };
     patchGroundShader(shader, 264);
-    expect(shader.vertexShader).toContain('vSurfaceElev = length(vec3(position.x, position.y + 264.00, position.z)) - 264.00;');
-    expect(shader.fragmentShader).toContain('varying float vSurfaceElev;');
-    expect(shader.fragmentShader.indexOf('float swash')).toBeGreaterThan(
-      shader.fragmentShader.indexOf('#include <color_fragment>'),
-    );
+    expect(shader.vertexShader).toContain('vec3 fromCentre = vec3(position.x, position.y + 264.00, position.z);');
+    expect(shader.fragmentShader).toContain('uniform highp sampler3D uSurfaceNoise;');
+    expect(count(shader.fragmentShader, reads) - count(base.fragmentShader, reads)).toBe(2);
     expect(count(shader.fragmentShader, costly)).toBe(count(base.fragmentShader, costly));
+    expect(shader.fragmentShader.indexOf('surfaceHeight = ')).toBeLessThan(
+      shader.fragmentShader.indexOf('dFdx(surfaceHeight)'),
+    );
   });
 
   it('shades water from the depth attribute without a texture read, loop or discard', () => {
     const base = THREE.ShaderLib.standard;
     const shader = { vertexShader: base.vertexShader, fragmentShader: base.fragmentShader };
     patchWaterShader(shader);
-    expect(shader.vertexShader).toContain('attribute vec2 aWater;');
     expect(shader.vertexShader).toContain('vWater = aWater;');
     expect(shader.fragmentShader).toContain('diffuseColor.a *=');
+    expect(count(shader.fragmentShader, reads)).toBe(count(base.fragmentShader, reads));
     expect(count(shader.fragmentShader, costly)).toBe(count(base.fragmentShader, costly));
   });
 
@@ -115,6 +159,50 @@ describe('surface shader patches', () => {
     expect(() => patchGroundShader({ vertexShader: 'void main() {}', fragmentShader: 'void main() {}' }, 264)).toThrow(
       /anchor/,
     );
+  });
+
+  it('builds the noise only when a renderer asks for the program', () => {
+    const material = createGroundMaterial(264);
+    expect(material).toBeInstanceOf(THREE.MeshLambertMaterial);
+    expect(material.flatShading).toBe(false);
+    const base = THREE.ShaderLib.lambert;
+    const shader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: base.vertexShader,
+      fragmentShader: base.fragmentShader,
+    };
+    (material.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
+    const noise = shader.uniforms.uSurfaceNoise!.value as THREE.Data3DTexture;
+    expect(noise.image.width).toBe(64);
+    expect(noise.wrapS).toBe(THREE.RepeatWrapping);
+    expect(noise.wrapR).toBe(THREE.RepeatWrapping);
+    expect(noise.generateMipmaps).toBe(true);
+    material.dispose();
+  });
+});
+
+describe('slow patch variation', () => {
+  it('depends on direction alone and differs between channels', () => {
+    const a = new Uint8Array(3);
+    const b = new Uint8Array(3);
+    writePatchNoise(42, 264, 0.6, 0.0, 0.8, a, 0);
+    writePatchNoise(42, 264, 0.6, 0.0, 0.8, b, 0);
+    expect(b).toEqual(a);
+    let spread = 0;
+    let mean = 0;
+    const out = new Uint8Array(3);
+    for (let i = 0; i < 400; i += 1) {
+      const t = i * 0.37;
+      const x = Math.cos(t) * Math.sin(i * 0.11);
+      const y = Math.sin(t) * Math.sin(i * 0.11);
+      const z = Math.cos(i * 0.11);
+      writePatchNoise(42, 264, x, y, z, out, 0);
+      spread = Math.max(spread, Math.abs(out[0]! - out[1]!));
+      mean += out[0]! / 400;
+    }
+    expect(spread).toBeGreaterThan(40);
+    expect(mean).toBeGreaterThan(105);
+    expect(mean).toBeLessThan(150);
   });
 });
 
@@ -126,89 +214,100 @@ describe('drawn surface', () => {
     immediate: true,
   });
 
+  const ico = buildClosedIcosphereTopology(54);
   const master = biome.group.getObjectByName('terrain') as THREE.Mesh;
   const cells = biome.group.children.filter((child) => child.name.startsWith('terrain-cell-')) as THREE.Mesh[];
   const waterMaster = biome.group.getObjectByName('water') as THREE.Mesh;
   const waterCells = biome.group.children.filter((child) => child.name.startsWith('water-cell-')) as THREE.Mesh[];
+  const key = (x: number, y: number, z: number) => `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
 
-  const vertexCount = (meshes: THREE.Mesh[]) =>
-    meshes.reduce((sum, mesh) => sum + mesh.geometry.getAttribute('position').count, 0);
-
-  /** Largest colour step between facet corners that share a position, over a sample of positions. */
-  function largestSteps(meshes: THREE.Mesh[]): Map<string, number> {
+  /** Every drawn vertex, keyed by position, with the values the shader reads there. */
+  function drawnVertices(): Map<string, number[][]> {
     const byPosition = new Map<string, number[][]>();
-    for (const mesh of meshes) {
-      const pos = mesh.geometry.getAttribute('position');
-      const col = mesh.geometry.getAttribute('color');
+    for (const cell of cells) {
+      const g = cell.geometry;
+      const pos = g.getAttribute('position');
+      const col = g.getAttribute('color');
+      const nrm = g.getAttribute('normal');
+      const cov = g.getAttribute('aCover');
+      const pat = g.getAttribute('aPatch');
       for (let i = 0; i < pos.count; i += 1) {
-        const key = `${Math.round(pos.getX(i) * 100)},${Math.round(pos.getY(i) * 100)},${Math.round(pos.getZ(i) * 100)}`;
-        const list = byPosition.get(key) ?? [];
-        list.push([col.getX(i), col.getY(i), col.getZ(i)]);
-        byPosition.set(key, list);
+        const k = key(pos.getX(i), pos.getY(i), pos.getZ(i));
+        const list = byPosition.get(k) ?? [];
+        list.push([
+          col.getX(i), col.getY(i), col.getZ(i),
+          nrm.getX(i), nrm.getY(i), nrm.getZ(i),
+          cov.getX(i), cov.getY(i), cov.getZ(i), cov.getW(i),
+          pat.getX(i), pat.getY(i), pat.getZ(i),
+        ]);
+        byPosition.set(k, list);
       }
     }
-    const steps = new Map<string, number>();
-    for (const [key, corners] of byPosition) {
-      let step = 0;
-      for (const a of corners) {
-        for (const b of corners) {
-          step = Math.max(step, Math.abs(a[0]! - b[0]!), Math.abs(a[1]! - b[1]!), Math.abs(a[2]! - b[2]!));
-        }
-      }
-      steps.set(key, step);
-    }
-    return steps;
-  }
-
-  function expectStepsSoftened(): void {
-    const flat = largestSteps([master]);
-    const drawn = largestSteps(cells);
-    expect(drawn.size).toBe(flat.size);
-    let compared = 0;
-    for (const [key, flatStep] of flat) {
-      const drawnStep = drawn.get(key);
-      expect(drawnStep).toBeDefined();
-      expect(drawnStep!).toBeCloseTo(flatStep * (1 - SURFACE_CORNER_BLEND), 4);
-      if (flatStep > 0.05) compared += 1;
-    }
-    expect(compared).toBeGreaterThan(1000);
+    return byPosition;
   }
 
   it('adds no triangles to the ground or the water', () => {
-    expect(vertexCount(cells)).toBe(master.geometry.getAttribute('position').count);
-    expect(vertexCount(cells)).toBe(58320 * 3);
-    expect(vertexCount(waterCells)).toBe(waterMaster.geometry.getAttribute('position').count);
+    const drawn = cells.reduce((sum, cell) => sum + cell.geometry.getIndex()!.count / 3, 0);
+    expect(drawn).toBe(58320);
+    expect(drawn).toBe(master.geometry.getAttribute('position').count / 3);
+    const water = waterCells.reduce((sum, cell) => sum + cell.geometry.getAttribute('position').count, 0);
+    expect(water).toBe(waterMaster.geometry.getAttribute('position').count);
   });
 
-  it('draws the ground matte and flat shaded, with no per-vertex normals to upload', () => {
-    for (const cell of cells) {
-      const material = cell.material as THREE.MeshLambertMaterial;
-      expect(material).toBeInstanceOf(THREE.MeshLambertMaterial);
-      expect(material.flatShading).toBe(true);
-      expect(material.vertexColors).toBe(true);
-      expect(cell.geometry.getAttribute('normal')).toBeUndefined();
+  it('has no seam: wherever cells meet, colour, normal, cover and patch are identical', () => {
+    const vertices = drawnVertices();
+    expect(vertices.size).toBe(ico.uniqueCount);
+    let shared = 0;
+    for (const copies of vertices.values()) {
+      if (copies.length < 2) continue;
+      shared += 1;
+      for (const copy of copies) {
+        copy.forEach((value, n) => expect(value).toBeCloseTo(copies[0]![n]!, 6));
+      }
     }
+    expect(shared).toBeGreaterThan(500);
   });
 
-  it('softens every colour step between neighbouring facets by the blend, everywhere on the sphere', () => {
-    // Above 0 the borders soften; below 1 each facet still reads as a facet.
-    expect(SURFACE_CORNER_BLEND).toBeGreaterThan(0);
-    expect(SURFACE_CORNER_BLEND).toBeLessThan(1);
-    expectStepsSoftened();
+  it('carries snow only on vertices of a snow facet, and keeps every share within the whole', () => {
+    const snowVertex = new Set<string>();
+    let snowFacets = 0;
+    for (let f = 0; f < ico.faceCount; f += 1) {
+      const s = terrain.sampleAtDirection(ico.faceDirs[f * 3]!, ico.faceDirs[f * 3 + 1]!, ico.faceDirs[f * 3 + 2]!);
+      if (s.biome !== 'snow_peak') continue;
+      snowFacets += 1;
+      const pos = master.geometry.getAttribute('position');
+      for (let c = 0; c < 3; c += 1) snowVertex.add(key(pos.getX(f * 3 + c), pos.getY(f * 3 + c), pos.getZ(f * 3 + c)));
+    }
+    expect(snowFacets).toBeGreaterThan(100);
+    let snowy = 0;
+    for (const [position, copies] of drawnVertices()) {
+      const [turf, sand, rock, snow] = copies[0]!.slice(6, 10) as [number, number, number, number];
+      expect(turf + sand + rock + snow).toBeLessThanOrEqual(1.012);
+      if (snow > 0) {
+        snowy += 1;
+        expect(snowVertex.has(position)).toBe(true);
+      }
+    }
+    expect(snowy).toBeGreaterThan(100);
   });
 
-  it('keeps the softened steps in step with the master surface while cover changes gradually', () => {
-    const drawnColors = () =>
-      cells.map((cell) => Float32Array.from(cell.geometry.getAttribute('color').array as Float32Array));
-    const largestChange = (from: Float32Array[], to: Float32Array[]) => {
-      let largest = 0;
-      from.forEach((colors, n) => {
-        for (let i = 0; i < colors.length; i += 1) largest = Math.max(largest, Math.abs(colors[i]! - to[n]![i]!));
+  it('eases colour and cover toward a change over frames', () => {
+    const snapshot = () =>
+      cells.map((cell) => ({
+        color: Float32Array.from(cell.geometry.getAttribute('color').array as Float32Array),
+        cover: Uint8Array.from(cell.geometry.getAttribute('aCover').array as Uint8Array),
+      }));
+    const largest = (from: ReturnType<typeof snapshot>, to: ReturnType<typeof snapshot>, what: 'color' | 'cover') => {
+      let most = 0;
+      from.forEach((cell, n) => {
+        const a = cell[what];
+        const b = to[n]![what];
+        for (let i = 0; i < a.length; i += 1) most = Math.max(most, Math.abs(a[i]! - b[i]!));
       });
-      return largest;
+      return what === 'cover' ? most / 255 : most;
     };
 
-    const before = drawnColors();
+    const before = snapshot();
     const tiles = session.state.terrain.tiles.map((tile) =>
       tile.biome === 'forest' || tile.biome === 'flower_meadow'
         ? { ...tile, biome: 'dirt' as const, elevation: tile.elevation + 0.45, grassBiomass: 0.04, treeDensity: 0 }
@@ -217,32 +316,36 @@ describe('drawn surface', () => {
     biome.applyLandCover(landCoverToFractions(session.state.landCover), { ...session.state.terrain, tiles });
     biome.update(1, false);
     biome.update(1.05, false);
-    const partWay = drawnColors();
-    expectStepsSoftened();
-
+    const partWay = snapshot();
     biome.update(1.1, true);
-    const arrived = drawnColors();
-    expectStepsSoftened();
+    const arrived = snapshot();
 
-    const whole = largestChange(before, arrived);
-    expect(whole).toBeGreaterThan(0.02);
-    expect(largestChange(before, partWay)).toBeGreaterThan(0);
-    expect(largestChange(before, partWay)).toBeLessThan(whole * 0.5);
+    for (const what of ['color', 'cover'] as const) {
+      const whole = largest(before, arrived, what);
+      expect(whole).toBeGreaterThan(0.02);
+      expect(largest(before, partWay, what)).toBeGreaterThan(0);
+      expect(largest(before, partWay, what)).toBeLessThan(whole * 0.5);
+    }
   });
 
-  it('gives every water corner its bed depth and a sea or fresh-water flag', () => {
+  it('gives every water corner its bed depth, a sea or fresh-water flag, and a normal that points straight up', () => {
     expect(waterCells.length).toBeGreaterThan(0);
     let submerged = 0;
     let total = 0;
     for (const cell of waterCells) {
       const water = cell.geometry.getAttribute('aWater');
-      expect(water.itemSize).toBe(2);
-      expect(water.count).toBe(cell.geometry.getAttribute('position').count);
+      const pos = cell.geometry.getAttribute('position');
+      const nrm = cell.geometry.getAttribute('normal');
+      expect(water.count).toBe(pos.count);
       for (let i = 0; i < water.count; i += 1) {
         expect(Number.isFinite(water.getX(i))).toBe(true);
         expect([0, 1]).toContain(water.getY(i));
         if (water.getX(i) > 0) submerged += 1;
         total += 1;
+        if (i % 97 === 0) {
+          const up = new THREE.Vector3(pos.getX(i), pos.getY(i) + terrain.sphereRadius, pos.getZ(i)).normalize();
+          expect(up.dot(new THREE.Vector3(nrm.getX(i), nrm.getY(i), nrm.getZ(i)))).toBeCloseTo(1, 4);
+        }
       }
     }
     expect(submerged / total).toBeGreaterThan(0.5);
