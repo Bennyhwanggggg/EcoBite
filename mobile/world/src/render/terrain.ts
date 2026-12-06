@@ -66,6 +66,8 @@ export type TerrainField = {
   readonly elevationScale: number;
   waterLevel: number;
   getSimGrid: () => TerrainGrid;
+  /** Cheap signature of the sim grid, for throttling full-globe resamples. */
+  getGridDigest: () => number;
   /** Bind a live `session.state.terrain` grid; returns true when geometry/props need refresh. */
   setSimGrid: (grid: TerrainGrid) => boolean;
   simToRender: (sx: number, sz: number) => { x: number; z: number };
@@ -131,6 +133,11 @@ export type TerrainField = {
     yaw: number;
     pitch: number;
   };
+  /**
+   * Bumps when the sim grid changes height queries. Render caches must refresh.
+   * Steady frames do not resample the globe.
+   */
+  readonly sampleRevision: number;
 };
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -193,6 +200,8 @@ export function createTerrainField(
   let waterShiftEst = 0;
   const baselineGrid = createTerrainGrid(seed);
   let lastGridDigest = computeGridDigest(simGrid);
+  let lastHeavyDigest = lastGridDigest;
+  let sampleRevision = 1;
 
   function syncGlobalEcoDrivers(g: TerrainGrid): void {
     let bioSum = 0;
@@ -591,15 +600,24 @@ export function createTerrainField(
     horizontalScale: RENDER_HORIZONTAL_SCALE,
     elevationScale: RENDER_ELEVATION_SCALE,
     waterLevel: WORLD.waterLevel,
+    get sampleRevision() {
+      return sampleRevision;
+    },
     getSimGrid: () => simGrid,
+    getGridDigest: () => computeGridDigest(simGrid),
     setSimGrid: (nextGrid: TerrainGrid): boolean => {
       simGrid = nextGrid;
       const digest = computeGridDigest(nextGrid);
       const changed = Math.abs(digest - lastGridDigest) > 1e-4;
       if (changed) {
         lastGridDigest = digest;
-        syncGlobalEcoDrivers(nextGrid);
-        rebuildHabitatPools();
+        // Tiny per-tick drift must not invalidate height caches or rebuild spawn pools.
+        if (Math.abs(digest - lastHeavyDigest) > 25) {
+          lastHeavyDigest = digest;
+          syncGlobalEcoDrivers(nextGrid);
+          rebuildHabitatPools();
+          sampleRevision += 1;
+        }
       }
       return changed;
     },

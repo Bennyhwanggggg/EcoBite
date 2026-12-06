@@ -215,11 +215,24 @@ export type ShellToWorldMessage =
   | { type: 'shell:camera'; action: CameraAction; biome?: BiomeFocusId }
   | { type: 'shell:reset' };
 
+export type WorldPerfSummary = {
+  n: number;
+  js: { mean: number; p50: number; p95: number };
+  render: { mean: number; p50: number; p95: number };
+  frame: { mean: number; p50: number; p95: number };
+  calls: number;
+  triangles: number;
+  creatures: number;
+  flora: number;
+  panning: boolean;
+};
+
 export type WorldToShellMessage =
   | { type: 'world:ready' }
   | { type: 'world:autosave'; session: GameSessionSnapshot }
   | { type: 'world:insights'; snapshot: InsightsSnapshot }
-  | { type: 'world:error'; message: string };
+  | { type: 'world:error'; message: string }
+  | { type: 'world:perf'; summary: WorldPerfSummary };
 
 const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -643,6 +656,10 @@ export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
       const snapshot = sanitizeInsightsSnapshot(parsed.snapshot);
       if (!snapshot) return null;
       return { type: 'world:insights', snapshot };
+    }
+    case 'world:perf': {
+      if (!isPlainRecord(parsed.summary)) return null;
+      return { type: 'world:perf', summary: parsed.summary as WorldPerfSummary };
     }
     default:
       return null;

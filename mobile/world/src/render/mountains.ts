@@ -15,6 +15,7 @@ export type MountainFormationsHandle = {
   spires: THREE.InstancedMesh;
   talus: THREE.InstancedMesh;
   syncHeights: (heightAtDir: (ux: number, uy: number, uz: number) => number, sphereRadius: number) => void;
+  publishCap: (ax: number, ay: number, az: number, cos?: number) => void;
 };
 
 function smoothstep(e0: number, e1: number, x: number): number {
@@ -193,19 +194,46 @@ export function createMountainFormations(
   talus.name = 'mountain-talus'; talus.count = talusAnchors.length; talus.frustumCulled = false;
 
   const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3(), mtx = new THREE.Matrix4();
-  const syncSet = (mesh: THREE.InstancedMesh, list: Anchor[], sink: number, heightAtDir: (ux: number, uy: number, uz: number) => number, radius: number) => {
+  const spireSaved = spireAnchors.map(() => new THREE.Matrix4());
+  const talusSaved = talusAnchors.map(() => new THREE.Matrix4());
+  const syncSet = (
+    mesh: THREE.InstancedMesh,
+    list: Anchor[],
+    saved: THREE.Matrix4[],
+    sink: number,
+    heightAtDir: (ux: number, uy: number, uz: number) => number,
+    radius: number,
+  ) => {
+    mesh.count = Math.max(1, list.length);
     for (let i = 0; i < list.length; i += 1) {
       const a = list[i]!;
       directionToSpherePoint(a.ux, a.uy, a.uz, radius, heightAtDir(a.ux, a.uy, a.uz) - sink, pos);
       orientOnSphereDirection(a.ux, a.uy, a.uz, a.yaw, quat);
-      mesh.setMatrixAt(i, mtx.compose(pos, quat, scl.set(a.scale, a.scale * a.yMul, a.scale)));
+      const matrix = mtx.compose(pos, quat, scl.set(a.scale, a.scale * a.yMul, a.scale));
+      saved[i]!.copy(matrix);
+      mesh.setMatrixAt(i, matrix);
     }
     mesh.instanceMatrix.needsUpdate = true;
   };
   const syncHeights = (heightAtDir: (ux: number, uy: number, uz: number) => number, radius: number) => {
-    syncSet(spires, spireAnchors, 0.38, heightAtDir, radius);
-    syncSet(talus, talusAnchors, 0.15, heightAtDir, radius);
+    syncSet(spires, spireAnchors, spireSaved, 0.38, heightAtDir, radius);
+    syncSet(talus, talusAnchors, talusSaved, 0.15, heightAtDir, radius);
+  };
+  const publishCap = (ax: number, ay: number, az: number, cos = 0.62) => {
+    const compact = (mesh: THREE.InstancedMesh, list: Anchor[], saved: THREE.Matrix4[]) => {
+      let n = 0;
+      for (let i = 0; i < list.length; i += 1) {
+        const a = list[i]!;
+        if (a.ux * ax + a.uy * ay + a.uz * az < cos) continue;
+        mesh.setMatrixAt(n, saved[i]!);
+        n += 1;
+      }
+      mesh.count = Math.max(1, n);
+      mesh.instanceMatrix.needsUpdate = true;
+    };
+    compact(spires, spireAnchors, spireSaved);
+    compact(talus, talusAnchors, talusSaved);
   };
   syncHeights((ux, uy, uz) => sampleDir(ux, uy, uz).height, sphereRadius);
-  return { spires, talus, syncHeights };
+  return { spires, talus, syncHeights, publishCap };
 }

@@ -39,6 +39,12 @@ const PREVIEW_SHOWCASE_ATTRIBUTES: AttributeVector = {
 declare global {
   interface Window {
     ReactNativeWebView?: { postMessage: (message: string) => void };
+    __ecobiteSimMs?: number;
+    __ecobiteSnapMs?: number;
+    __ecobitePerf?: {
+      read: () => ReturnType<ReturnType<typeof createWorld>['readPerfSamples']>;
+      setEnabled: (enabled: boolean) => void;
+    };
     __ecobiteHandlesCamera?: boolean;
     __ecobiteDebug?: {
       getSession: () => GameSession;
@@ -66,15 +72,16 @@ function postToShell(payload: unknown): void {
   }
 }
 
-function parseInitialParams(): { mode: CameraMode; debug: boolean } {
+function parseInitialParams(): { mode: CameraMode; debug: boolean; perf: boolean } {
   try {
     const params = new URLSearchParams(window.location.search);
     const rawMode = params.get('mode');
     const mode: CameraMode = rawMode === 'preview' ? 'preview' : 'play';
     const debug = params.get('debug') === '1';
-    return { mode, debug };
+    const perf = debug || params.get('perf') === '1';
+    return { mode, debug, perf };
   } catch {
-    return { mode: 'play', debug: false };
+    return { mode: 'play', debug: false, perf: false };
   }
 }
 
@@ -88,12 +95,17 @@ function start(): void {
     return;
   }
 
-  const { mode: initialMode, debug } = parseInitialParams();
+  const { mode: initialMode, debug, perf } = parseInitialParams();
   if (debug) {
     document.body.classList.add('show-debug');
   }
 
   const world = createWorld(root, { initialMode });
+  if (perf) world.setPerfLogging(true);
+  window.__ecobitePerf = {
+    read: () => world.readPerfSamples(),
+    setEnabled: (enabled: boolean) => world.setPerfLogging(enabled),
+  };
   const simClock = new RealTimeSimClock(Date.now());
   let loadedFromSavedSession = false;
 
@@ -431,6 +443,8 @@ function start(): void {
 
     if (simPaused) return;
 
+    const simStart = performance.now();
+    let snapMs = 0;
     const wallNowMs = Date.now();
     const frameDelta = simClock.consumeFrameDelta(wallNowMs);
     if (frameDelta.needsCatchUp) {
@@ -448,10 +462,13 @@ function start(): void {
       session = tick(stampSessionClock(session, wallNowMs), frameDelta.liveDtSec);
     }
 
+    const tickMs = performance.now() - simStart;
     const visualBucket = Math.floor(session.simTime * 10);
     if (visualBucket !== lastVisualBucket) {
       lastVisualBucket = visualBucket;
+      const snapStart = performance.now();
       world.applySnapshot(gameSessionToVisualSnapshot(session));
+      snapMs = performance.now() - snapStart;
     }
 
     const counts = populationCounts(session);
@@ -470,6 +487,8 @@ function start(): void {
       lastSave = now;
       emitAutosave(wallNowMs);
     }
+    window.__ecobiteSimMs = tickMs;
+    window.__ecobiteSnapMs = snapMs;
   };
   loop();
 

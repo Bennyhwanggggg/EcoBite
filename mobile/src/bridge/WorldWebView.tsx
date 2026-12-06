@@ -92,6 +92,9 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
         const raw = event?.nativeEvent?.data;
         const message = parseWorldMessage(raw);
         if (!message) return;
+        if (message.type === 'world:perf') {
+          console.info(`EcoBitePerf ${JSON.stringify(message.summary)}`);
+        }
         onWorldMessage?.(message);
       } catch {
         // Never allow malformed WebView messages to crash the RN shell.

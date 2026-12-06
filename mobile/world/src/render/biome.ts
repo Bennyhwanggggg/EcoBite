@@ -34,6 +34,8 @@ export type BiomeSystem = {
     pondState?: PondWaterState,
     options?: { immediate?: boolean; marineState?: MarineWaterState },
   ) => void;
+  /** Submit globe props that face this anchor. The full placement list stays resident. */
+  setViewAnchor: (ux: number, uy: number, uz: number) => void;
   applyPondState: (
     pondState?: PondWaterState,
     options?: { immediate?: boolean; marineState?: MarineWaterState },
@@ -113,14 +115,85 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.name = 'terrain';
   terrainMesh.frustumCulled = false;
+  // Master buffer stays for land-cover morph and tests. Cells are what the GPU draws.
+  terrainMesh.visible = false;
   group.add(terrainMesh);
+
+  const TERRAIN_CELLS = 64;
+  const terrainCellCenters: THREE.Vector3[] = [];
+  for (let c = 0; c < TERRAIN_CELLS; c += 1) {
+    terrainCellCenters.push(
+      fibonacciSphereDirection(c, TERRAIN_CELLS, (seed % 97) * 0.17, new THREE.Vector3()),
+    );
+  }
+  const terrainCellFaces: number[][] = Array.from({ length: TERRAIN_CELLS }, () => []);
+  for (let f = 0; f < faceCount; f += 1) {
+    const dx = faceDirs[f * 3]!;
+    const dy = faceDirs[f * 3 + 1]!;
+    const dz = faceDirs[f * 3 + 2]!;
+    let best = 0;
+    let bestDot = -2;
+    for (let c = 0; c < TERRAIN_CELLS; c += 1) {
+      const cc = terrainCellCenters[c]!;
+      const d = dx * cc.x + dy * cc.y + dz * cc.z;
+      if (d > bestDot) {
+        bestDot = d;
+        best = c;
+      }
+    }
+    terrainCellFaces[best]!.push(f);
+  }
+  const terrainCells: {
+    mesh: THREE.Mesh;
+    pos: Float32Array;
+    norm: Float32Array;
+    color: Float32Array;
+    faces: number[];
+  }[] = [];
+  for (let c = 0; c < TERRAIN_CELLS; c += 1) {
+    const faces = terrainCellFaces[c]!;
+    if (faces.length === 0) continue;
+    const pos = new Float32Array(faces.length * 9);
+    const norm = new Float32Array(faces.length * 9);
+    const color = new Float32Array(faces.length * 9);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    const mesh = new THREE.Mesh(geo, terrainMat);
+    mesh.name = `terrain-cell-${c}`;
+    mesh.frustumCulled = true;
+    group.add(mesh);
+    terrainCells.push({ mesh, pos, norm, color, faces });
+  }
+
+  function syncTerrainCells(): void {
+    for (const cell of terrainCells) {
+      const { faces, pos, norm, color } = cell;
+      for (let i = 0; i < faces.length; i += 1) {
+        const src = faces[i]! * 9;
+        const dst = i * 9;
+        for (let k = 0; k < 9; k += 1) {
+          pos[dst + k] = posArray[src + k]!;
+          norm[dst + k] = normArray[src + k]!;
+          color[dst + k] = colorArray[src + k]!;
+        }
+      }
+      const geo = cell.mesh.geometry;
+      (geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (geo.getAttribute('normal') as THREE.BufferAttribute).needsUpdate = true;
+      (geo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+      if (!cell.mesh.userData.bounded) {
+        geo.computeBoundingSphere();
+        cell.mesh.userData.bounded = true;
+      }
+    }
+  }
 
   // --- 2. Closed 360° Spherical Faceted Water Shell (Freshwater Ponds + Marine Oceans, 1 draw call) ---
   const waterIco = buildClosedIcosphereTopology(42);
   const waterPositions: number[] = [];
-  const waterCornerDirs: number[] = [];
   const waterColors: number[] = [];
-  const waterDepths: number[] = [];
 
   const cFoam = new THREE.Color(Palette.waterFoam);
   const cShallow = new THREE.Color(Palette.waterShallow);
@@ -167,9 +240,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     for (const [ux, uy, uz] of triDirs) {
       directionToSpherePoint(ux, uy, uz, terrain.sphereRadius, WORLD.waterLevel + 0.02, scratchPos);
       waterPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
-      waterCornerDirs.push(ux, uy, uz);
       waterColors.push(cTmp.r, cTmp.g, cTmp.b);
-      waterDepths.push(avgDepth);
     }
   }
 
@@ -187,11 +258,87 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     metalness: 0.08,
     depthWrite: false,
   });
+  const waterWaveTime = { value: 0 };
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaveTime = waterWaveTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWaveTime;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vec3 radial = normalize(vec3(transformed.x, transformed.y + ${terrain.sphereRadius.toFixed(2)}, transformed.z));
+         float wave = sin(radial.x * 92.0 + radial.y * 48.0 + uWaveTime * 1.85) * cos(radial.z * 88.0 - uWaveTime * 1.45);
+         transformed += radial * wave * 0.045;`,
+      );
+  };
+  waterMat.customProgramCacheKey = () => 'ecobite-water-wave';
+
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.name = 'water';
   waterMesh.renderOrder = 2;
   waterMesh.frustumCulled = false;
+  waterMesh.visible = false;
   group.add(waterMesh);
+
+  const waterPosAttr = waterGeo.getAttribute('position') as THREE.BufferAttribute;
+  const waterColAttr = waterGeo.getAttribute('color') as THREE.BufferAttribute;
+  const waterNormAttr = waterGeo.getAttribute('normal') as THREE.BufferAttribute;
+  const waterTriCount = Math.floor(waterPosAttr.count / 3);
+  const waterCellTris: number[][] = Array.from({ length: TERRAIN_CELLS }, () => []);
+  const waterCentroid = new THREE.Vector3();
+  for (let t = 0; t < waterTriCount; t += 1) {
+    const i0 = t * 3;
+    waterCentroid
+      .set(0, 0, 0)
+      .add(new THREE.Vector3(waterPosAttr.getX(i0), waterPosAttr.getY(i0) + terrain.sphereRadius, waterPosAttr.getZ(i0)))
+      .add(new THREE.Vector3(waterPosAttr.getX(i0 + 1), waterPosAttr.getY(i0 + 1) + terrain.sphereRadius, waterPosAttr.getZ(i0 + 1)))
+      .add(new THREE.Vector3(waterPosAttr.getX(i0 + 2), waterPosAttr.getY(i0 + 2) + terrain.sphereRadius, waterPosAttr.getZ(i0 + 2)))
+      .normalize();
+    let best = 0;
+    let bestDot = -2;
+    for (let c = 0; c < TERRAIN_CELLS; c += 1) {
+      const cc = terrainCellCenters[c]!;
+      const d = waterCentroid.x * cc.x + waterCentroid.y * cc.y + waterCentroid.z * cc.z;
+      if (d > bestDot) {
+        bestDot = d;
+        best = c;
+      }
+    }
+    waterCellTris[best]!.push(t);
+  }
+  for (let c = 0; c < TERRAIN_CELLS; c += 1) {
+    const tris = waterCellTris[c]!;
+    if (tris.length === 0) continue;
+    const pos = new Float32Array(tris.length * 9);
+    const col = new Float32Array(tris.length * 9);
+    const nrm = new Float32Array(tris.length * 9);
+    let w = 0;
+    for (const tri of tris) {
+      for (let v = 0; v < 3; v += 1) {
+        const src = tri * 3 + v;
+        pos[w] = waterPosAttr.getX(src);
+        nrm[w] = waterNormAttr.getX(src);
+        col[w] = waterColAttr.getX(src);
+        pos[w + 1] = waterPosAttr.getY(src);
+        nrm[w + 1] = waterNormAttr.getY(src);
+        col[w + 1] = waterColAttr.getY(src);
+        pos[w + 2] = waterPosAttr.getZ(src);
+        nrm[w + 2] = waterNormAttr.getZ(src);
+        col[w + 2] = waterColAttr.getZ(src);
+        w += 3;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, waterMat);
+    mesh.name = `water-cell-${c}`;
+    mesh.renderOrder = 2;
+    mesh.frustumCulled = true;
+    group.add(mesh);
+  }
 
   // --- 3. Sculpted Low-Poly Alpine Spires & Talus Clusters (2 draw calls) ---
   const mountainFormations = createMountainFormations(
@@ -454,6 +601,54 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
   group.add(rocks);
 
+  const capPublishers: ((ax: number, ay: number, az: number) => void)[] = [];
+  const rememberInstances = (
+    mesh: THREE.InstancedMesh,
+    dirs: readonly { ux: number; uy: number; uz: number }[],
+    colored: boolean,
+  ) => {
+    const saved = dirs.map((_, index) => {
+      const matrix = new THREE.Matrix4();
+      if (index < mesh.count) mesh.getMatrixAt(index, matrix);
+      return matrix;
+    });
+    const savedColors = colored
+      ? dirs.map((_, index) => {
+          const color = new THREE.Color();
+          if (mesh.instanceColor && index < mesh.count) mesh.getColorAt(index, color);
+          return color;
+        })
+      : null;
+    const writeMatrix = mesh.setMatrixAt.bind(mesh);
+    const writeColor = mesh.setColorAt.bind(mesh);
+    mesh.setMatrixAt = (index: number, matrix: THREE.Matrix4) => {
+      if (index >= 0 && index < saved.length) saved[index]!.copy(matrix);
+      writeMatrix(index, matrix);
+    };
+    if (colored) {
+      mesh.setColorAt = (index: number, color: THREE.Color) => {
+        if (savedColors && index >= 0 && index < savedColors.length) savedColors[index]!.copy(color);
+        writeColor(index, color);
+      };
+    }
+    capPublishers.push((ax, ay, az) => {
+      let n = 0;
+      for (let i = 0; i < dirs.length; i += 1) {
+        const p = dirs[i]!;
+        if (p.ux * ax + p.uy * ay + p.uz * az < 0.62) continue;
+        writeMatrix(n, saved[i]!);
+        if (savedColors) writeColor(n, savedColors[i]!);
+        n += 1;
+      }
+      mesh.count = Math.max(1, n);
+      mesh.instanceMatrix.needsUpdate = true;
+      if (savedColors && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    });
+  };
+  rememberInstances(deadTrees, deadPlacements, false);
+  rememberInstances(grassMesh, grassPlacements, false);
+  rememberInstances(rocks, rockPlacements, true);
+
   // Drifting Low-Poly Sky Clouds uniformly distributed on a Fibonacci sphere around the entire 360° globe.
   const cloudLobeA = new THREE.IcosahedronGeometry(2.6, 0);
   const cloudLobeB = new THREE.IcosahedronGeometry(1.9, 0);
@@ -595,6 +790,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     meanGrass /= Math.max(1, grassPlacements.length);
     grassMat.color.setHex(Palette.grassDry).lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
     grassMesh.instanceMatrix.needsUpdate = true;
+    syncTerrainCells();
   }
 
   function computeTerrainTargets(snapImmediately: boolean): void {
@@ -745,8 +941,12 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     const snapImmediately = Boolean(options?.immediate) || !hasAppliedOnce;
     targetCover = { ...cover };
     if (simTerrain) {
+      const before = terrain.getGridDigest();
       const gridChanged = terrain.setSimGrid(simTerrain);
-      if (gridChanged || snapImmediately) terrainDirty = true;
+      const digestJump = Math.abs(terrain.getGridDigest() - before);
+      // Per-tick biomass drift must not rebuild all 58k faces. A real diet edit does.
+      if (snapImmediately || digestJump > 25) terrainDirty = true;
+      else if (gridChanged) terrainDirty = false;
     }
     if (pondState || options?.marineState) {
       applyPondState(pondState, { immediate: snapImmediately, marineState: options?.marineState });
@@ -762,24 +962,15 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   };
 
   let lastTime = 0;
-  let refreshAccum = 0;
 
   const update = (time: number, reduceMotion: boolean) => {
     const dt = Math.min(Math.max(0, time - lastTime), 0.1);
     lastTime = time;
 
     const lerpRate = reduceMotion ? 1 : 1 - Math.exp(-dt * 1.6);
-    let coverDiff = 0;
     for (const key of ['forest', 'meadow', 'dirt', 'water', 'lava'] as const) {
       const d = targetCover[key] - currentCover[key];
-      coverDiff += Math.abs(d);
       currentCover[key] += d * lerpRate;
-    }
-
-    refreshAccum += dt;
-    if ((terrainDirty || coverDiff > 0.008) && refreshAccum >= 0.2) {
-      refreshAccum = 0;
-      computeTerrainTargets(reduceMotion);
     }
 
     if (surfaceMorphing) {
@@ -820,6 +1011,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
           colorArray[vBase + 6] = nr; colorArray[vBase + 7] = ng; colorArray[vBase + 8] = nb;
         }
         colorAttr.needsUpdate = true;
+        syncTerrainCells();
 
         for (let i = 0; i < deadPlacements.length; i += 1) {
           const d = targetDeadScale[i]! - currentDeadScale[i]!;
@@ -940,25 +1132,29 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       return;
     }
 
-    const waveCoverDamp = 1 - THREE.MathUtils.clamp(currentPond.floatingCover, 0, 1) * 0.55;
-    const wPos = waterGeo.getAttribute('position') as THREE.BufferAttribute;
-    const wVertCount = wPos.count;
-    const rad = terrain.sphereRadius;
-    const wLvl = terrain.waterLevel + 0.02;
-    for (let v = 0; v < wVertCount; v += 1) {
-      const v3 = v * 3;
-      const ux = waterCornerDirs[v3]!, uy = waterCornerDirs[v3 + 1]!, uz = waterCornerDirs[v3 + 2]!;
-      const amp = Math.min(0.065, 0.015 + waterDepths[v]! * 0.02) * waveCoverDamp;
-      const wave = Math.sin(ux * 92 + uy * 48 + time * 1.85) * Math.cos(uz * 88 - time * 1.45) * amp;
-      const r = rad + wLvl + wave;
-      wPos.setXYZ(v, ux * r, uy * r - rad, uz * r);
-    }
-    wPos.needsUpdate = true;
-
+    waterWaveTime.value = time;
     waterMat.opacity = waterVisuals.baseOpacity + Math.sin(time * 1.3) * 0.025;
     lavaMat.emissiveIntensity =
       (0.56 + Math.sin(time * 2.9) * 0.18 + Math.cos(time * 5.1) * 0.07) *
       THREE.MathUtils.clamp(0.75 + currentCover.lava * 4.5, 0.7, 1.75);
+    if (viewAnchorSet) publishViewCaps();
+  };
+
+  let viewAx = 0;
+  let viewAy = 1;
+  let viewAz = 0;
+  let viewAnchorSet = false;
+  const publishViewCaps = () => {
+    for (const publish of capPublishers) publish(viewAx, viewAy, viewAz);
+    mountainFormations.publishCap(viewAx, viewAy, viewAz);
+  };
+  const setViewAnchor = (ux: number, uy: number, uz: number) => {
+    const len = Math.hypot(ux, uy, uz) || 1;
+    viewAx = ux / len;
+    viewAy = uy / len;
+    viewAz = uz / len;
+    viewAnchorSet = true;
+    publishViewCaps();
   };
 
   const getWaterVisualState = (): WaterVisualState => ({
@@ -990,6 +1186,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     applyLandCover,
     applyPondState,
     getWaterVisualState,
+    setViewAnchor,
     update,
     dispose,
   };
