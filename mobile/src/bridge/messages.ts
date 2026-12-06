@@ -227,12 +227,24 @@ export type WorldPerfSummary = {
   panning: boolean;
 };
 
+export type WorldPerfFrame = {
+  frameMs: number;
+  jsMs: number;
+  renderMs: number;
+  panning: boolean;
+  calls: number;
+  triangles: number;
+  creatures: number;
+  flora: number;
+};
+
 export type WorldToShellMessage =
   | { type: 'world:ready' }
   | { type: 'world:autosave'; session: GameSessionSnapshot }
   | { type: 'world:insights'; snapshot: InsightsSnapshot }
   | { type: 'world:error'; message: string }
-  | { type: 'world:perf'; summary: WorldPerfSummary };
+  | { type: 'world:perf'; summary: WorldPerfSummary }
+  | { type: 'world:perf'; frames: WorldPerfFrame[] };
 
 const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -260,6 +272,10 @@ function clampUnit(value: unknown, fallback: number): number {
 
 function finiteOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 export function sanitizeAttributeVector(
@@ -658,6 +674,42 @@ export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
       return { type: 'world:insights', snapshot };
     }
     case 'world:perf': {
+      if (Array.isArray(parsed.frames)) {
+        const frames: WorldPerfFrame[] = [];
+        for (const raw of parsed.frames.slice(0, 64)) {
+          if (!isPlainRecord(raw)) continue;
+          const frameMs = finiteNumber(raw.frameMs);
+          const jsMs = finiteNumber(raw.jsMs);
+          const renderMs = finiteNumber(raw.renderMs);
+          const calls = finiteNumber(raw.calls);
+          const triangles = finiteNumber(raw.triangles);
+          const creatures = finiteNumber(raw.creatures);
+          const flora = finiteNumber(raw.flora);
+          if (
+            frameMs === null ||
+            jsMs === null ||
+            renderMs === null ||
+            calls === null ||
+            triangles === null ||
+            creatures === null ||
+            flora === null
+          ) {
+            continue;
+          }
+          frames.push({
+            frameMs,
+            jsMs,
+            renderMs,
+            panning: raw.panning === true,
+            calls,
+            triangles,
+            creatures,
+            flora,
+          });
+        }
+        if (frames.length === 0) return null;
+        return { type: 'world:perf', frames };
+      }
       if (!isPlainRecord(parsed.summary)) return null;
       return { type: 'world:perf', summary: parsed.summary as WorldPerfSummary };
     }
