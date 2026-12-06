@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-06 — Document the USB phone dev loop for a Mac (3 files) (PR #29)
+
+- **What:** Document the USB phone dev loop for a Mac (3 files)
+- **Why:** A developer with a physical Android phone or iPhone plugged into this Mac can follow the local flow from the development guide. Simulator shortcuts and root `npm start` stay in place. There is still no API key, backend, web app, or Netlify 
+- **Keep in mind:** Touched components: shared/docs. Top path buckets: docs (2), README.md (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-06 — Document the on-device EcoBite tech stack (4 files) (PR #28)
 
 - **What:** Document the on-device EcoBite tech stack (4 files)
