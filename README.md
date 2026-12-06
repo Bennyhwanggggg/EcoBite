@@ -29,6 +29,8 @@ npm start
 
 The command installs `mobile/` dependencies when they are missing, builds the embedded Three.js world, and starts Expo/Metro for the mobile app. Scan the Expo QR code with Expo Go, or press the Expo CLI shortcuts to open an available Android emulator or iOS Simulator.
 
+A physical Android phone or iPhone connected to this Mac uses [Physical phones on a Mac](./docs/development.md#physical-phones-on-a-mac): a USB debug build, or Expo Go on the same Wi-Fi. `npm start -- --localhost` from `mobile/` only reaches this Mac and the simulator.
+
 EcoBite is mobile-only. Any browser URL printed by Expo is a development-tooling surface, not the product client.
 
 See [`docs/development.md`](./docs/development.md) for component-specific local development, testing, and backend/API/env-var status.
