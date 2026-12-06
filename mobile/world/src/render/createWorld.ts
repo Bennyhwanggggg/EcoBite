@@ -142,6 +142,17 @@ export type WorldHandle = SimSnapshotConsumer & {
   setMode: (mode: CameraMode) => void;
   getMode: () => CameraMode;
   handleCameraCommand: (action: string, biome?: BiomeFocusTarget) => void;
+  setPerfLogging: (enabled: boolean) => void;
+  readPerfSamples: () => {
+    jsMs: number;
+    renderMs: number;
+    frameMs: number;
+    calls: number;
+    triangles: number;
+    creatures: number;
+    flora: number;
+    panning: boolean;
+  }[];
   /** Camera/sphere ratio summary string for diagnostics. */
   greyboxLabel: string;
 };
@@ -213,11 +224,12 @@ export function createWorld(
   const normal = surfacePoint.clone().normalize();
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: true,
+    // Flat-shaded facets gain little from MSAA, and a 2× framebuffer is most of a phone fill budget.
+    antialias: false,
     powerPreference: 'high-performance',
     alpha: false,
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.shadowMap.enabled = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.04;
@@ -318,6 +330,7 @@ export function createWorld(
     const localUz = -anchorNormScratch.y;
     flora.setViewAnchorNormal(localUx, localUy, localUz);
     animals.setViewAnchorNormal(localUx, localUy, localUz);
+    biome.setViewAnchor(localUx, localUy, localUz);
   };
 
   const refreshSkyDomeIfNeeded = () => {
@@ -442,19 +455,27 @@ export function createWorld(
       snapAtmosphereToTarget();
     }
 
+    const landT = performance.now();
     biome.applyLandCover(
       snapshot.landCover,
       snapshot.terrain,
       snapshot.pondState,
       { immediate, marineState: snapshot.marineState },
     );
+    const floraT = performance.now();
     if (snapshot.floraStands !== undefined) {
       flora.syncStands(snapshot.floraStands, {
         season: snapshot.season,
         immediate,
       });
     }
+    const animalT = performance.now();
     syncAnimals(snapshot, immediate);
+    (window as Window & { __ecobiteSnapParts?: { land: number; flora: number; animals: number } }).__ecobiteSnapParts = {
+      land: floraT - landT,
+      flora: animalT - floraT,
+      animals: performance.now() - animalT,
+    };
   };
 
   applySnapshot({ ...lastSnapshot, immediate: true });
@@ -571,9 +592,60 @@ export function createWorld(
     }),
   };
 
+  type PerfSample = {
+    jsMs: number;
+    renderMs: number;
+    frameMs: number;
+    calls: number;
+    triangles: number;
+    creatures: number;
+    flora: number;
+    panning: boolean;
+    cameraMs: number;
+    atmoMs: number;
+    biomeMs: number;
+    floraMs: number;
+    animalMs: number;
+    inspectorMs: number;
+    simMs: number;
+    snapMs: number;
+    snapLand: number;
+    snapFlora: number;
+    snapAnimals: number;
+  };
+  const perfSamples: PerfSample[] = [];
+  let perfEnabled = false;
+  let lastPerfLog = 0;
+  let lastFrameStamp = 0;
+
+  const summarizePerf = (samples: PerfSample[]) => {
+    const pick = (key: 'jsMs' | 'renderMs' | 'frameMs') => {
+      const sorted = samples.map((s) => s[key]).sort((a, b) => a - b);
+      const at = (p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))] ?? 0;
+      const mean = sorted.reduce((sum, n) => sum + n, 0) / Math.max(1, sorted.length);
+      return { mean, p50: at(50), p95: at(95) };
+    };
+    const last = samples[samples.length - 1];
+    return {
+      n: samples.length,
+      js: pick('jsMs'),
+      render: pick('renderMs'),
+      frame: pick('frameMs'),
+      calls: last?.calls ?? 0,
+      triangles: last?.triangles ?? 0,
+      creatures: last?.creatures ?? 0,
+      flora: last?.flora ?? 0,
+      panning: samples.some((s) => s.panning),
+    };
+  };
+
   const tick = () => {
     frame = requestAnimationFrame(tick);
+    const now = performance.now();
+    const frameMs = lastFrameStamp > 0 ? now - lastFrameStamp : 0;
+    lastFrameStamp = now;
     if (paused) return;
+    const jsStart = performance.now();
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
     if (t - lastClockRefreshSec >= 4) {
@@ -584,14 +656,67 @@ export function createWorld(
         overrideHour: localHourOverride,
       });
     }
+    const mark = () => performance.now();
+    let cursor = mark();
     controls.update(dt, reduceMotion);
+    const cameraMs = mark() - cursor;
+    cursor = mark();
     updateAtmosphere(dt);
+    const atmoMs = mark() - cursor;
+    cursor = mark();
     biome.update(t, reduceMotion);
+    const biomeMs = mark() - cursor;
+    cursor = mark();
     flora.update(dt, t, reduceMotion);
+    const floraMs = mark() - cursor;
+    cursor = mark();
     animals.setPinnedEntityId(inspector.getSelectedEntityId());
     animals.update(dt, reduceMotion);
+    const animalMs = mark() - cursor;
+    cursor = mark();
     inspector.update(dt, reduceMotion);
+    const inspectorMs = mark() - cursor;
+    const jsMs = performance.now() - jsStart;
+    const renderStart = performance.now();
     renderer.render(scene, camera);
+    const renderMs = performance.now() - renderStart;
+    if (perfEnabled && frameMs > 0) {
+      perfSamples.push({
+        jsMs,
+        renderMs,
+        frameMs,
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        creatures: animals.getVisibleCount(),
+        flora: flora.getVisibleStandCount(),
+        panning: controls.isDrivenPan(now),
+        cameraMs,
+        atmoMs,
+        biomeMs,
+        floraMs,
+        animalMs,
+        inspectorMs,
+        simMs: (window as Window & { __ecobiteSimMs?: number }).__ecobiteSimMs ?? 0,
+        snapMs: (window as Window & { __ecobiteSnapMs?: number }).__ecobiteSnapMs ?? 0,
+        snapLand: (window as Window & { __ecobiteSnapParts?: { land: number } }).__ecobiteSnapParts?.land ?? 0,
+        snapFlora: (window as Window & { __ecobiteSnapParts?: { flora: number } }).__ecobiteSnapParts?.flora ?? 0,
+        snapAnimals: (window as Window & { __ecobiteSnapParts?: { animals: number } }).__ecobiteSnapParts?.animals ?? 0,
+      });
+      if (perfSamples.length > 180) perfSamples.shift();
+      if (now - lastPerfLog > 2000 && perfSamples.length >= 20) {
+        lastPerfLog = now;
+        const summary = summarizePerf(perfSamples);
+        const line = `EcoBitePerf ${JSON.stringify(summary)}`;
+        console.info(line);
+        try {
+          (
+            window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }
+          ).ReactNativeWebView?.postMessage(JSON.stringify({ type: 'world:perf', summary }));
+        } catch {
+          // Perf logging must not interrupt the frame.
+        }
+      }
+    }
   };
   tick();
 
@@ -613,6 +738,11 @@ export function createWorld(
     setMode,
     getMode: () => mode,
     handleCameraCommand,
+    setPerfLogging: (enabled: boolean) => {
+      perfEnabled = enabled;
+      if (!enabled) perfSamples.length = 0;
+    },
+    readPerfSamples: () => perfSamples.slice(),
     setPaused: (value: boolean) => {
       paused = value;
       controls.setEnabled(!value);

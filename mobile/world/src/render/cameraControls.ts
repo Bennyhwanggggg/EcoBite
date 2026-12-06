@@ -185,6 +185,7 @@ export class PatchCameraControls {
   private lastGestureRotation = 0;
 
   private enabled = true;
+  private lastDrivenPanMs = -1e9;
   private readonly dom: HTMLElement;
   private readonly hostWin: Window | null;
   private readonly lookTarget = new THREE.Vector3();
@@ -557,7 +558,13 @@ export class PatchCameraControls {
   }
 
   /** Rotate `frameQuat` along an exact great-circle geodesic by local tangent `(moveEast, moveNorth)` units. */
+  /** True while a finger, wheel, or scripted pan is driving the globe. */
+  isDrivenPan(now = typeof performance !== 'undefined' ? performance.now() : 0): boolean {
+    return this.activeInputCount() > 0 || now - this.lastDrivenPanMs < 250;
+  }
+
   panByTangentDelta(moveEast: number, moveNorth: number): void {
+    this.lastDrivenPanMs = typeof performance !== 'undefined' ? performance.now() : 0;
     if (!Number.isFinite(moveEast) || !Number.isFinite(moveNorth)) return;
     const ds = Math.hypot(moveEast, moveNorth);
     if (ds < 1e-9) return;

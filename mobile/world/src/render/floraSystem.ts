@@ -106,6 +106,15 @@ type TrackedStand = {
   targetBleaching: number;
   displayBleaching: number;
   elevation: number;
+  /** Cached `sampleAtDirection` so a sway frame does not re-noise the globe. */
+  hasSample: boolean;
+  sampleRevisionSeen: number;
+  cacheUx: number;
+  cacheUy: number;
+  cacheUz: number;
+  cachedHeight: number;
+  cachedBiome: BiomeType;
+  cachedLava: number;
   foliageVisible: boolean;
   blossomVisible: boolean;
   fruitVisible: boolean;
@@ -311,7 +320,7 @@ export function createFloraSystem(options?: {
   // 64-Cell Spherical Biosphere Atlas: each cell covers ~13,680 sq ru (matching the 115x115 home patch)
   // and streams ~380 botanical stands into the active camera hemisphere with home-equivalent lush density!
   const GLOBAL_CELL_COUNT = 64;
-  const CELL_ACTIVATE_COS = 0.78;
+  const CELL_ACTIVATE_COS = 0.7;
   const CELL_RADIUS_RAD = 0.38;
   const cellCenters: THREE.Vector3[] = [];
   const cellStandCache = new Map<number, GlobalSeedStand[]>();
@@ -526,7 +535,33 @@ export function createFloraSystem(options?: {
 
     let ux = stand.ux, uy = stand.uy, uz = stand.uz;
     let rx = stand.rx, rz = stand.rz;
-    let sample = terrain.sampleAtDirection(ux, uy, uz);
+    const readSample = (sx: number, sy: number, sz: number) => {
+      const rev = terrain.sampleRevision;
+      if (
+        stand.hasSample &&
+        stand.sampleRevisionSeen === rev &&
+        Math.abs(stand.cacheUx - sx) < 1e-4 &&
+        Math.abs(stand.cacheUy - sy) < 1e-4 &&
+        Math.abs(stand.cacheUz - sz) < 1e-4
+      ) {
+        return {
+          height: stand.cachedHeight,
+          biome: stand.cachedBiome,
+          lavaIntensity: stand.cachedLava,
+        };
+      }
+      const fresh = terrain.sampleAtDirection(sx, sy, sz);
+      stand.hasSample = true;
+      stand.sampleRevisionSeen = rev;
+      stand.cacheUx = sx;
+      stand.cacheUy = sy;
+      stand.cacheUz = sz;
+      stand.cachedHeight = fresh.height;
+      stand.cachedBiome = fresh.biome;
+      stand.cachedLava = fresh.lavaIntensity;
+      return fresh;
+    };
+    let sample = readSample(ux, uy, uz);
 
     if (
       sample.biome === 'lava' ||
@@ -548,7 +583,7 @@ export function createFloraSystem(options?: {
           rz = tile.z * RENDER_HORIZONTAL_SCALE;
           coordsToSphereDirection(rx, rz, terrain.sphereRadius, scratchDir);
           ux = scratchDir.x; uy = scratchDir.y; uz = scratchDir.z;
-          sample = terrain.sampleAtDirection(ux, uy, uz);
+          sample = readSample(ux, uy, uz);
         }
       }
       const wave = reduceMotion
@@ -576,7 +611,7 @@ export function createFloraSystem(options?: {
           rz = tile.z * RENDER_HORIZONTAL_SCALE;
           coordsToSphereDirection(rx, rz, terrain.sphereRadius, scratchDir);
           ux = scratchDir.x; uy = scratchDir.y; uz = scratchDir.z;
-          sample = terrain.sampleAtDirection(ux, uy, uz);
+          sample = readSample(ux, uy, uz);
         }
       }
       if (stand.isGlobal && sample.height > terrain.waterLevel - 0.08) {
@@ -681,6 +716,13 @@ export function createFloraSystem(options?: {
           1 - stand.displayHealth + (stand.senescing ? (1 - stand.spawnBlend) * 0.45 : 0),
         );
 
+        // Draw the cap in front of the camera (~52°). Stands past that stay in
+        // memory, keep swaying phase, and come back when the globe turns.
+        const facing = stand.ux * vx + stand.uy * vy + stand.uz * vz;
+        if (facing < 0.62) continue;
+        // Horizon plants keep their trunk. Foliage, blossom, and fruit stay on the near cap.
+        const detailed = facing >= 0.84;
+
         directionToSpherePoint(
           stand.ux,
           stand.uy,
@@ -691,8 +733,7 @@ export function createFloraSystem(options?: {
         );
         orientOnSphereDirection(stand.ux, stand.uy, stand.uz, stand.yaw, baseQuat);
 
-        const inFrontCap = stand.ux * vx + stand.uy * vy + stand.uz * vz >= 0.65;
-        if (!reduceMotion && inFrontCap && !isFloating && !isCoralSpecies(speciesId)) {
+        if (!reduceMotion && !isFloating && !isCoralSpecies(speciesId)) {
           const swayAmp = SUBMERGED_AQUATIC_SPECIES.has(speciesId) ? 0.042 : 0.016;
           const sway = Math.sin(elapsedTime * 1.4 + stand.swayPhase) * swayAmp;
           tiltQuat.setFromAxisAngle(
@@ -708,8 +749,8 @@ export function createFloraSystem(options?: {
           bucket.structureMesh.setMatrixAt(structureIdx++, scratchMat);
         }
 
-        stand.foliageVisible = Boolean(bucket.foliageMesh && !winterBare);
-        if (bucket.foliageMesh && !winterBare) {
+        stand.foliageVisible = Boolean(detailed && bucket.foliageMesh && !winterBare);
+        if (bucket.foliageMesh && !winterBare && detailed) {
           subQuat.copy(baseQuat);
           if (stress > 0.02 && !isFloating && !isCoralSpecies(speciesId)) {
             tiltQuat.setFromEuler(
@@ -738,7 +779,8 @@ export function createFloraSystem(options?: {
         }
 
         const showBlossom = Boolean(
-          bucket.blossomMesh &&
+          detailed &&
+            bucket.blossomMesh &&
             spec.palette.blossom !== null &&
             stand.displayFlowering >= 0.08 &&
             !winterBare,
@@ -762,7 +804,8 @@ export function createFloraSystem(options?: {
         }
 
         const showFruit = Boolean(
-          bucket.fruitMesh &&
+          detailed &&
+            bucket.fruitMesh &&
             spec.palette.fruitSeed !== null &&
             stand.displayFruiting >= 0.08,
         );
@@ -860,6 +903,14 @@ export function createFloraSystem(options?: {
         targetBleaching: clampedBleaching,
         displayBleaching: clampedBleaching,
         elevation: 0,
+        hasSample: false,
+        sampleRevisionSeen: -1,
+        cacheUx: 0,
+        cacheUy: 0,
+        cacheUz: 0,
+        cachedHeight: 0,
+        cachedBiome: 'grass',
+        cachedLava: 0,
         foliageVisible: true,
         blossomVisible: false,
         fruitVisible: false,
@@ -960,7 +1011,7 @@ export function createFloraSystem(options?: {
       for (let c = 0; c < cellCenters.length; c += 1) {
         const cc = cellCenters[c]!;
         const dot = cc.x * vx + cc.y * vy + cc.z * vz;
-        const keepCos = activeCellIds.has(c) ? 0.72 : CELL_ACTIVATE_COS;
+        const keepCos = activeCellIds.has(c) ? 0.64 : CELL_ACTIVATE_COS;
         if (dot >= keepCos) {
           desiredCells.add(c);
         }
@@ -1045,9 +1096,26 @@ export function createFloraSystem(options?: {
         tracked.gridY < simGrid.height
           ? simGrid.tiles[tracked.gridY * simGrid.width + tracked.gridX]
           : undefined;
-      const onLava =
-        Boolean(tile && tile.biome === 'lava') ||
-        terrain.sampleAtDirection(tracked.ux, tracked.uy, tracked.uz).biome === 'lava';
+      let sampledLava = tracked.cachedBiome === 'lava' || tracked.cachedLava >= 0.32;
+      const sampleFresh =
+        !tracked.hasSample ||
+        tracked.sampleRevisionSeen !== terrain.sampleRevision ||
+        Math.abs(tracked.cacheUx - tracked.ux) > 1e-4 ||
+        Math.abs(tracked.cacheUy - tracked.uy) > 1e-4 ||
+        Math.abs(tracked.cacheUz - tracked.uz) > 1e-4;
+      if (sampleFresh) {
+        const fresh = terrain.sampleAtDirection(tracked.ux, tracked.uy, tracked.uz);
+        tracked.hasSample = true;
+        tracked.sampleRevisionSeen = terrain.sampleRevision;
+        tracked.cacheUx = tracked.ux;
+        tracked.cacheUy = tracked.uy;
+        tracked.cacheUz = tracked.uz;
+        tracked.cachedHeight = fresh.height;
+        tracked.cachedBiome = fresh.biome;
+        tracked.cachedLava = fresh.lavaIntensity;
+        sampledLava = fresh.biome === 'lava' || fresh.lavaIntensity >= 0.32;
+      }
+      const onLava = Boolean(tile && tile.biome === 'lava') || sampledLava;
 
       if (immediate || onLava) {
         activeStands.delete(id);
@@ -1063,15 +1131,19 @@ export function createFloraSystem(options?: {
     uploadInstances(lastElapsedTime, Boolean(syncOpts?.immediate));
   };
 
+  let floraBacklog = false;
+
   function streamFloraToAnchor(): void {
     if (!enableGlobalBiosphere || cachedEcoVigor.validHomeCount <= 0) return;
+    const anchorJump = lastFloraStreamAnchor.dot(viewAnchorDir);
+    const fillNow = anchorJump < 0.92;
     lastFloraStreamAnchor.copy(viewAnchorDir);
     const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
     const desiredCells = new Set<number>();
     for (let c = 0; c < cellCenters.length; c += 1) {
       const cc = cellCenters[c]!;
       const dot = cc.x * vx + cc.y * vy + cc.z * vz;
-      const keepCos = activeCellIds.has(c) ? 0.72 : CELL_ACTIVATE_COS;
+      const keepCos = activeCellIds.has(c) ? 0.64 : CELL_ACTIVATE_COS;
       if (dot >= keepCos) desiredCells.add(c);
     }
 
@@ -1093,8 +1165,25 @@ export function createFloraSystem(options?: {
     const seasonFruitBoost =
       currentSeason === 'autumn' ? 1.25 : currentSeason === 'summer' ? 0.85 : 0.15;
 
-    for (const c of desiredCells) {
+    floraBacklog = false;
+    let builtCells = 0;
+    const cellBudget = fillNow ? 8 : 1;
+    const nearestFirst = [...desiredCells].sort((a, b) => {
+      const ca = cellCenters[a]!;
+      const cb = cellCenters[b]!;
+      const da = ca.x * vx + ca.y * vy + ca.z * vz;
+      const db = cb.x * vx + cb.y * vy + cb.z * vz;
+      return db - da;
+    });
+    for (const c of nearestFirst) {
       if (activeCellIds.has(c)) continue;
+      if (!cellStandCache.has(c)) {
+        if (builtCells >= cellBudget) {
+          floraBacklog = true;
+          continue;
+        }
+        builtCells += 1;
+      }
       activeCellIds.add(c);
       changed = true;
       const cellList = getOrBuildCellStands(c);
@@ -1141,6 +1230,7 @@ export function createFloraSystem(options?: {
   let animAccum = 0;
 
   const update: FloraRenderSystem['update'] = (dt, elapsedTime, reduceMotion) => {
+    if (floraBacklog) streamFloraToAnchor();
     lastElapsedTime = elapsedTime;
     let anyDamped = false;
 
