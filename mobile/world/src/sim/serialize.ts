@@ -24,6 +24,7 @@ import {
 import {
   isMarineFloraSpecies,
 } from '../flora/marineFlora';
+import { normalizeGeneratorVersion } from '../environment/rules';
 import { DEFAULT_LAND_COVER } from './landCover';
 import {
   computeIndividualLifeExpectancyDays,
@@ -52,6 +53,7 @@ import {
   isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
+  migrateTerrainGrid,
   SPHERE_RADIUS,
   wrapSimCoord,
   wrapSimDelta,
@@ -106,6 +108,7 @@ function serializeTerrain(grid: TerrainGrid): SerializedTerrainGrid {
     grassBiomass: grid.tiles.map((t) => t.grassBiomass),
     treeDensity: grid.tiles.map((t) => t.treeDensity),
     successionAccum: grid.successionAccum ?? 0,
+    generatorVersion: normalizeGeneratorVersion(grid.generatorVersion),
   };
 }
 
@@ -177,7 +180,9 @@ function deserializeTerrain(
     };
   });
 
-  return {
+  // The saved grid is the environment. A grid from before generators were versioned keeps
+  // its landforms and has only its impossible borders corrected; later versions load as saved.
+  return migrateTerrainGrid({
     width: base.width,
     height: base.height,
     patchSize: base.patchSize,
@@ -187,7 +192,8 @@ function deserializeTerrain(
     successionAccum: isFiniteNumber(s.successionAccum)
       ? Math.max(0, s.successionAccum)
       : 0,
-  };
+    generatorVersion: normalizeGeneratorVersion(s.generatorVersion),
+  });
 }
 
 function sanitizeEntities(

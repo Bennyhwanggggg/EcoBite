@@ -382,6 +382,8 @@ export type TerrainGrid = {
   tiles: TerrainTile[];
   /** Accumulated sim-seconds toward the next bounded frontier biome succession pulse. */
   successionAccum?: number;
+  /** Environment generator this grid was made with. Absent on grids saved before versioning. */
+  generatorVersion?: number;
 };
 
 /** Compact wire format for TerrainGrid inside single-slot autosave. */
@@ -395,6 +397,7 @@ export type SerializedTerrainGrid = {
   grassBiomass: number[];
   treeDensity: number[];
   successionAccum?: number;
+  generatorVersion?: number;
 };
 
 export const ANIMAL_STATES = [

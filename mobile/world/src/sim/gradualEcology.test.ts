@@ -360,8 +360,28 @@ describe('ecological inertia reservoir & zero frame-0 jumps', () => {
       },
     };
 
+    // The terrain now heals a hand-placed impossible tile within a pulse or two, so hold the
+    // snow in place: this test is about what a stand does while its tile stays frozen.
+    const stepOnSnow = (current: GameSession): GameSession => {
+      const next = step(current);
+      return {
+        ...next,
+        state: {
+          ...next.state,
+          terrain: {
+            ...next.state.terrain,
+            tiles: next.state.terrain.tiles.map((t) =>
+              t.gx === forestTile.gx && t.gy === forestTile.gy
+                ? { ...t, biome: 'snow_peak' as const, elevation: 2.6 }
+                : t,
+            ),
+          },
+        },
+      };
+    };
+
     // After 1 tick: lava stand is consumed immediately, while snow_peak stand survives with slightly reduced health!
-    session = step(session);
+    session = stepOnSnow(session);
     expect(
       session.state.floraStands.find((s) => s.id === 'oak-lava-contact'),
     ).toBeUndefined();
@@ -373,7 +393,7 @@ describe('ecological inertia reservoir & zero frame-0 jumps', () => {
     expect(afterOneStep!.health).toBeGreaterThan(0.8);
 
     // Across subsequent ticks (~5s = 100 steps), health & growth decline progressively until senescence completes.
-    for (let i = 0; i < 40; i += 1) session = step(session);
+    for (let i = 0; i < 40; i += 1) session = stepOnSnow(session);
     const midSenescence = session.state.floraStands.find(
       (s) => s.id === 'maple-snow-senesce',
     );
@@ -381,7 +401,7 @@ describe('ecological inertia reservoir & zero frame-0 jumps', () => {
     expect(midSenescence!.health).toBeLessThan(0.55);
     expect(midSenescence!.growth).toBeLessThan(0.85);
 
-    for (let i = 0; i < 70; i += 1) session = step(session);
+    for (let i = 0; i < 70; i += 1) session = stepOnSnow(session);
     expect(
       session.state.floraStands.find((s) => s.id === 'maple-snow-senesce'),
     ).toBeUndefined();

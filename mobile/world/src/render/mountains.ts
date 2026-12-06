@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+import type { GroundType } from '../environment/rules';
 import type { BiomeType } from '../sim/types';
 import { Palette } from './palette';
 import {
@@ -77,12 +78,16 @@ const C = {
   basalt: new THREE.Color(Palette.basalt),
   ash: new THREE.Color(Palette.ash),
   lava: new THREE.Color(Palette.lavaCore),
+  mud: new THREE.Color(0x7b6850),
+  shingle: new THREE.Color(0x8f8a80),
+  scrub: new THREE.Color(0x8f9160),
 };
 
 /** Slope- and altitude-aware low-poly facet color with alpine snowcaps & exposed granite cliffs. */
 export function computeSculptedFacetColor(
   biome: BiomeType, height: number, grassBiomass: number, treeDensity: number,
   lavaIntensity: number, facetSteepness: number, jitter: number, out: THREE.Color,
+  ground?: GroundType,
 ): THREE.Color {
   switch (biome) {
     case 'snow_peak': {
@@ -92,10 +97,20 @@ export function computeSculptedFacetColor(
       break;
     }
     case 'mountain': {
-      const snowDust = smoothstep(7.4, 8.7, height) * (1 - smoothstep(0.32, 0.58, facetSteepness));
+      if (ground === 'basalt') {
+        out.copy(C.basalt).lerp(C.ash, 0.3);
+        break;
+      }
+      // Snow belongs to the snow cover alone. Alpine rock stays rock-coloured however tall it
+      // is, so the belt between a snowfield and the land below it reads as a belt.
+      const snowDust =
+        ground === undefined
+          ? smoothstep(7.4, 8.7, height) * (1 - smoothstep(0.32, 0.58, facetSteepness))
+          : 0;
       out.copy(C.rock).lerp(C.highland, (1 - smoothstep(3.8, 5.8, height)) * 0.45);
       out.lerp(C.cliff, smoothstep(0.35, 0.7, facetSteepness));
       out.lerp(C.slate, smoothstep(4.6, 8.6, height) * 0.68).lerp(C.snowShade, snowDust * 0.65);
+      if (ground === 'scree') out.lerp(C.ash, 0.18);
       break;
     }
     case 'forest':
@@ -105,11 +120,18 @@ export function computeSculptedFacetColor(
       out.copy(C.meadowLush).lerp(C.dry, (1 - grassBiomass) * 0.55);
       break;
     case 'grass':
+      if (ground === 'pioneer_scrub') {
+        // Thin young soil: olive tussock over ash, not lawn.
+        out.copy(C.scrub).lerp(C.ash, 0.22).lerp(C.meadow, grassBiomass * 0.3);
+        break;
+      }
       out.copy(C.meadow).lerp(C.meadowLush, grassBiomass * 0.58).lerp(C.dry, (1 - grassBiomass) * 0.58);
       if (facetSteepness > 0.46) out.lerp(C.cliff, (facetSteepness - 0.46) * 1.2);
       break;
     case 'shore':
-      out.copy(height < 0.22 ? C.sandWet : C.sand);
+      if (ground === 'mud') out.copy(C.mud).lerp(C.sandWet, height < 0.22 ? 0.15 : 0.4);
+      else if (ground === 'shingle') out.copy(C.shingle).lerp(C.sandWet, 0.3);
+      else out.copy(height < 0.22 ? C.sandWet : C.sand);
       break;
     case 'coastal_shelf':
       out.copy(C.sand).lerp(C.shelf, smoothstep(0, -1.8, height));
@@ -128,7 +150,9 @@ export function computeSculptedFacetColor(
       out.copy(C.sand).lerp(C.seabed, smoothstep(0, -2.5, height));
       break;
     case 'dirt':
-      out.copy(C.dry).lerp(C.ash, 0.4);
+      if (ground === 'basalt') out.copy(C.basalt).lerp(C.ash, 0.3);
+      else if (ground === 'ash_scree') out.copy(C.ash).lerp(C.dry, 0.22);
+      else out.copy(C.dry).lerp(C.ash, 0.3);
       break;
     case 'lava':
       out.copy(C.basalt).lerp(C.ash, 0.2).lerp(C.lava, smoothstep(0.46, 0.85, lavaIntensity) * 0.88);
@@ -183,7 +207,7 @@ export function createMountainFormations(
     const hHash = Math.abs(Math.sin(i * 12.9898 + seed * 0.017) * 43758.5453) % 1;
     if ((s.biome === 'snow_peak' || (s.biome === 'mountain' && s.height > 6.0)) && spireAnchors.length < 340 && hHash < 0.72) {
       spireAnchors.push({ ux, uy, uz, scale: 0.85 + hHash * 0.85, yMul: s.biome === 'snow_peak' ? 1.32 : 0.96, yaw: hHash * Math.PI * 2 });
-    } else if ((s.biome === 'mountain' || (s.height > 2.6 && s.slope > 0.36 && s.biome !== 'lava')) && talusAnchors.length < 420 && hHash < 0.58) {
+    } else if ((s.biome === 'mountain' || (s.height > 2.6 && s.slope > 0.36 && s.biome !== 'lava' && s.biome !== 'snow_peak')) && talusAnchors.length < 420 && hHash < 0.58) {
       talusAnchors.push({ ux, uy, uz, scale: 0.7 + hHash * 0.75, yMul: 0.82, yaw: hHash * Math.PI * 2 });
     }
   }

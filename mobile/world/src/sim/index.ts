@@ -57,6 +57,11 @@ export {
   isMountainBiome,
   isSafeForDomain,
   isSafeForSpecies,
+  isHabitableForSpecies,
+  describeTerrainEnvironment,
+  tileGround,
+  migrateTerrainGrid,
+  terrainEnvironmentIdentity,
   canAerialPerchOn,
   terrainSpeedMultiplier,
   targetTileBiomass,
@@ -156,6 +161,12 @@ export {
 } from './marineSpecies';
 
 export { SpatialEntityIndex } from './spatialIndex';
+
+export {
+  ENVIRONMENT_GENERATOR_VERSION,
+  LEGACY_GENERATOR_VERSION,
+  type EnvironmentIdentity,
+} from '../environment';
 
 export {
   DEFAULT_LAND_COVER,

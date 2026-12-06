@@ -62,6 +62,7 @@ import {
   AUTOSAVE_INTERVAL_MS,
   clearShellSave,
   createEmptyShellSave,
+  pickNewEnvironmentSeed,
   readShellSave,
   saveShellSave,
   type PersistenceWriteResult,
@@ -355,14 +356,17 @@ export function useGameController({
       reduceMotion: saveRef.current.settings.reduceMotion,
     });
 
+    // Every load names the instance's environment, so the preview and a world whose
+    // session was lost are both built on the planet this player already has.
+    const environment = { seed: saveRef.current.environment.seed };
     if (savedHasLife) {
-      bridgeRef.current?.post({ type: 'shell:load', session: savedSession });
+      bridgeRef.current?.post({ type: 'shell:load', session: savedSession, environment });
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
         attributes: savedSession.attributes,
       });
     } else {
-      bridgeRef.current?.post({ type: 'shell:load', session: null });
+      bridgeRef.current?.post({ type: 'shell:load', session: null, environment });
       bridgeRef.current?.post({
         type: 'shell:setAttributes',
         attributes: PREVIEW_SHOWCASE_ATTRIBUTES,
@@ -411,6 +415,7 @@ export function useGameController({
       bridgeRef.current?.post({
         type: 'shell:load',
         session: usableSavedSession,
+        environment: { seed: saveRef.current.environment.seed },
         savedAtMs,
         nowMs,
       });
@@ -422,9 +427,12 @@ export function useGameController({
       const targetAttrs = deriveTarget();
       attrsRef.current = targetAttrs;
       lastEnvironmentSyncRef.current = Date.now();
+      // No usable world yet: build one on this instance's seed, already settled on the target.
       bridgeRef.current?.post({
         type: 'shell:load',
         session: null,
+        environment: { seed: saveRef.current.environment.seed },
+        attributes: targetAttrs,
         nowMs: Date.now(),
       });
       bridgeRef.current?.post({
@@ -673,6 +681,10 @@ export function useGameController({
           return;
         }
         ignoredPreResetSeedRef.current = null;
+        // A world on any other seed is not this instance's environment and is never saved over it.
+        if (sanitized.worldSeed !== saveRef.current.environment.seed) {
+          return;
+        }
 
         attrsRef.current = sanitized.attributes;
         persist(
@@ -949,8 +961,13 @@ export function useGameController({
     ignoredPreResetSeedRef.current = saveRef.current.session?.worldSeed ?? null;
     clearTrackedTimers();
 
-    // A reset starts a new game instance, so the meal history goes with the world.
+    // A reset starts a new game instance: the one place a new environment seed is drawn,
+    // and the meal history goes with the world.
     const empty = createEmptyShellSave();
+    empty.environment = {
+      seed: pickNewEnvironmentSeed(saveRef.current.environment.seed),
+      createdAt: empty.savedAt,
+    };
     empty.onboardingComplete = true;
     empty.meals = clearMealHistory();
     empty.legacyBaseline = null;
@@ -974,8 +991,14 @@ export function useGameController({
     setPhase('play');
 
     bridgeRef.current?.post({ type: 'shell:mode', mode: 'play' });
-    bridgeRef.current?.post({ type: 'shell:reset' });
+    // The world generates the new environment once, from this seed, at the neutral baseline.
+    bridgeRef.current?.post({
+      type: 'shell:reset',
+      seed: empty.environment.seed,
+      attributes: { ...NEUTRAL_ATTRIBUTES },
+    });
     // No meals yet: the new world starts from the neutral baseline, like a first launch.
+    // The world is already there, so this confirms the target without rebuilding anything.
     bridgeRef.current?.post({
       type: 'shell:setAttributes',
       attributes: { ...NEUTRAL_ATTRIBUTES },

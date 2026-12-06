@@ -8,8 +8,28 @@ import {
   isMarineAnimal,
   isMarineBiome,
 } from '../sim/marineWater';
-import { createTerrainGrid, wrapGridIndex, wrapSimCoord } from '../sim/terrain';
-import type { BiomeType, TerrainGrid, TerrainTile } from '../sim/types';
+import {
+  GLOBE_CANOPY_MID,
+  GLOBE_FERTILITY_OFFSET,
+  GLOBE_MOISTURE_GAIN,
+  GLOBE_MOISTURE_MID,
+  createGlobeEnvironment,
+  globeElevation,
+  sampleGlobeLandform,
+  type GlobeDrivers,
+  type GlobeElevation,
+  type GlobeEnvironment,
+  type GlobeLandform,
+} from '../environment/globe';
+import { groundIsWalkable, groundTurfFactor } from '../environment/ground';
+import { GROUND_TYPES, getEnvironmentRules, type GroundType } from '../environment/rules';
+import {
+  createTerrainGrid,
+  describeTerrainEnvironment,
+  isWaterBiome,
+  wrapSimCoord,
+} from '../sim/terrain';
+import { BIOME_TYPES, type BiomeType, type TerrainGrid, type TerrainTile } from '../sim/types';
 import { sculptSphericalRelief } from './mountains';
 import {
   RENDER_ELEVATION_SCALE,
@@ -20,10 +40,8 @@ import {
   computeSphereTangentBasis,
   coordsToSphereDirection,
   directionToSpherePoint,
-  fbm3D,
   fibonacciSphereDirection,
   noise3D,
-  ridgedFbm3D,
   sphereDirectionToCoords,
 } from './sphereMath';
 
@@ -56,6 +74,10 @@ export type TerrainSample = {
   slope: number;
   /** Exact biome type from `sim/types.ts`. */
   biome: BiomeType;
+  /** Ground under the cover, from the environment rules. */
+  ground: GroundType;
+  /** Rings from open lava: 0 on lava, 1 touching it, 5 or more is far. */
+  lavaRing: number;
 };
 
 export type TerrainField = {
@@ -138,6 +160,8 @@ export type TerrainField = {
    * Steady frames do not resample the globe.
    */
   readonly sampleRevision: number;
+  /** Ecology cells for the whole planet. Cover outside the home patch comes from here. */
+  readonly globe: GlobeEnvironment;
 };
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -162,29 +186,10 @@ const BIOME_DIGEST_WEIGHT: Record<BiomeType, number> = {
   lava: 17.3,
 };
 
-const GLOBAL_MASSIFS: readonly [number, number, number, number, number][] = [
-  [-0.18, -0.94, -0.28, 0.948, 2.15], // Antipodal Alpine Sierra (`snow_peak` > 9.0 ru at (-0.18,-0.94,-0.28), lush valley at (0,-1,0)!)
-  [0.86, 0.24, -0.45, 0.88, 1.85],    // +90° East Scenic Background Cordillera
-  [-0.86, -0.22, -0.46, 0.88, 1.82],  // -90° West Scenic Mist Range
-  [0.24, -0.18, -0.954, 0.88, 1.88],  // North Polar Fjord Summit
-  [-0.24, 0.18, 0.954, 0.88, 1.84],   // South Polar Glacier Peak
-  [0.58, -0.68, 0.45, 0.88, 1.72],    // SE Back-hemisphere Ridge
-  [-0.62, -0.64, -0.45, 0.88, 1.72],  // NW Back-hemisphere Ridge
-];
-
-const GLOBAL_INLAND_LAKES: readonly [number, number, number][] = [
-  [0.16, -0.95, 0.26],   // Antipodal Highland Lake
-  [0.89, -0.18, 0.42],   // Eastern Archipelago Lake
-  [-0.87, 0.22, 0.44],   // Western Valley Lake
-  [-0.22, -0.26, -0.94], // Northern Boreal Lake
-  [0.24, -0.24, 0.94],   // Southern Tarn Lake
-];
-
-const GLOBAL_VOLCANO_VENTS: readonly [number, number, number][] = [
-  [-0.52, -0.32, 0.79],
-  [0.46, -0.76, -0.46],
-  [-0.78, -0.48, 0.40],
-];
+/** Facets at or above these render heights read as alpine rock and as snow. */
+const ALPINE_HEIGHT = 4.9;
+const SNOW_HEIGHT = 8.5;
+const SNOW_LAVA_RING = getEnvironmentRules().minLavaDistance.snow_peak;
 
 export function createTerrainField(
   seed = 20261128,
@@ -193,22 +198,20 @@ export function createTerrainField(
   worldRadius = WORLD.worldRadius,
 ): TerrainField {
   let simGrid: TerrainGrid = initialGrid ?? createTerrainGrid(seed);
-  let meanBiomass = 0.68;
-  let meanTreeVigor = 0.55;
-  let lavaFrac = 0.01;
-  let dirtFrac = 0.12;
-  let waterShiftEst = 0;
+  let homeEnvironment = describeTerrainEnvironment(simGrid);
   const baselineGrid = createTerrainGrid(seed);
+  const globe = createGlobeEnvironment(seed, simGrid.generatorVersion);
   let lastGridDigest = computeGridDigest(simGrid);
   let lastHeavyDigest = lastGridDigest;
+  let lastSeamDigest = computeSeamDigest(simGrid);
   let sampleRevision = 1;
+  let lastDriverStep = '';
 
-  function syncGlobalEcoDrivers(g: TerrainGrid): void {
+  function gridMeans(g: TerrainGrid): { tree: number; biomass: number; dirt: number; lava: number } {
     let bioSum = 0;
     let treeSum = 0;
     let lavaCount = 0;
     let dirtCount = 0;
-    let elevDiffSum = 0;
     const len = Math.max(1, g.tiles.length);
     for (let i = 0; i < g.tiles.length; i += 1) {
       const t = g.tiles[i]!;
@@ -216,17 +219,65 @@ export function createTerrainField(
       treeSum += t.treeDensity;
       if (t.biome === 'lava') lavaCount += 1;
       if (t.biome === 'dirt') dirtCount += 1;
+    }
+    return {
+      tree: THREE.MathUtils.clamp(treeSum / len / 0.22, 0.14, 1.32),
+      biomass: THREE.MathUtils.clamp(bioSum / len / 0.42, 0.18, 1.28),
+      dirt: dirtCount / len,
+      lava: lavaCount / len,
+    };
+  }
+  const rest = gridMeans(baselineGrid);
+  const drivers: GlobeDrivers = {
+    waterShift: 0,
+    lavaFraction: rest.lava,
+    dirtFraction: rest.dirt,
+    treeVigor: rest.tree,
+    biomass: rest.biomass,
+    restDirtFraction: rest.dirt,
+    restTreeVigor: rest.tree,
+    restBiomass: rest.biomass,
+  };
+
+  /** Home tiles are the authority inside the home patch; everywhere else the globe cells are. */
+  function homeCoverAtDirection(ux: number, uy: number, uz: number): BiomeType | null {
+    if (uy <= 0.82) return null;
+    const coords = sphereDirectionToCoords(ux, uy, uz, sphereRadius);
+    const patchHalf = simGrid.patchSize * 0.5 * RENDER_HORIZONTAL_SCALE;
+    const boxDist = Math.max(Math.abs(coords.x), Math.abs(coords.z));
+    if (smoothstep(patchHalf - 1.2, patchHalf + 11.4, boxDist) >= 0.5) return null;
+    return nearestHomeTile(coords.x, coords.z).biome;
+  }
+
+  /** The rest of the planet follows what the home patch has actually become. */
+  function syncGlobalEcoDrivers(g: TerrainGrid, force = false): void {
+    const now = gridMeans(g);
+    let elevDiffSum = 0;
+    const len = Math.max(1, g.tiles.length);
+    for (let i = 0; i < g.tiles.length; i += 1) {
       if (baselineGrid.tiles[i]) {
-        elevDiffSum += t.elevation - baselineGrid.tiles[i]!.elevation;
+        elevDiffSum += g.tiles[i]!.elevation - baselineGrid.tiles[i]!.elevation;
       }
     }
-    meanBiomass = THREE.MathUtils.clamp(bioSum / len / 0.42, 0.18, 1.28);
-    meanTreeVigor = THREE.MathUtils.clamp(treeSum / len / 0.22, 0.14, 1.32);
-    lavaFrac = lavaCount / len;
-    dirtFrac = dirtCount / len;
-    waterShiftEst = THREE.MathUtils.clamp(elevDiffSum / len, -0.35, 0.35);
+    drivers.treeVigor = now.tree;
+    drivers.biomass = now.biomass;
+    drivers.lavaFraction = now.lava;
+    drivers.dirtFraction = now.dirt;
+    drivers.waterShift = THREE.MathUtils.clamp(elevDiffSum / len, -0.35, 0.35);
+    // Cover is re-derived only when a driver has moved a visible step; biomass drift that
+    // changes nothing on the map does not walk all the cells again.
+    const stepKey = [
+      Math.round((now.lava * len) / 3),
+      Math.round((now.dirt * len) / 6),
+      Math.round(now.tree * 40),
+      Math.round(now.biomass * 40),
+      Math.round(drivers.waterShift * 150),
+    ].join('|');
+    if (stepKey === lastDriverStep && !force) return;
+    lastDriverStep = stepKey;
+    globe.resolve(drivers, homeCoverAtDirection);
   }
-  syncGlobalEcoDrivers(simGrid);
+  syncGlobalEcoDrivers(simGrid, true);
 
   function computeGridDigest(g: TerrainGrid): number {
     let acc = g.tiles.length;
@@ -241,36 +292,72 @@ export function createTerrainField(
     return acc;
   }
 
-  function tileWrapped(gx: number, gy: number): TerrainTile {
-    const cx = wrapGridIndex(gx, simGrid.width);
-    const cy = wrapGridIndex(gy, simGrid.height);
-    return simGrid.tiles[cy * simGrid.width + cx]!;
+  /** Cover along the rim of the home patch, where it meets the globe cells. */
+  function computeSeamDigest(g: TerrainGrid): number {
+    let acc = 0;
+    const { width, height, tiles } = g;
+    for (let i = 0; i < tiles.length; i += 1) {
+      const gx = i % width;
+      const gy = (i - gx) / width;
+      if (gx > 1 && gx < width - 2 && gy > 1 && gy < height - 2) continue;
+      acc += BIOME_DIGEST_WEIGHT[tiles[i]!.biome] * (1 + (i % 11) * 0.37);
+    }
+    return acc;
   }
 
-  function interpolateHomeGrid(rx: number, rz: number): {
+  /**
+   * Past the rim of the home patch the nearest rim tile carries on, so the
+   * strip that blends into the globe continues the land beside it.
+   */
+  function tileIndexClamped(gx: number, gy: number): number {
+    const cx = Math.min(simGrid.width - 1, Math.max(0, gx));
+    const cy = Math.min(simGrid.height - 1, Math.max(0, gy));
+    return cy * simGrid.width + cx;
+  }
+
+  function tileClamped(gx: number, gy: number): TerrainTile {
+    return simGrid.tiles[tileIndexClamped(gx, gy)]!;
+  }
+
+  function nearestHomeTileIndex(rx: number, rz: number): number {
+    const half = simGrid.patchSize * 0.5;
+    const fx = ((rx / RENDER_HORIZONTAL_SCALE + half) / simGrid.patchSize) * simGrid.width - 0.5;
+    const fy = ((rz / RENDER_HORIZONTAL_SCALE + half) / simGrid.patchSize) * simGrid.height - 0.5;
+    return tileIndexClamped(Math.round(fx), Math.round(fy));
+  }
+
+  function nearestHomeTile(rx: number, rz: number): TerrainTile {
+    return simGrid.tiles[nearestHomeTileIndex(rx, rz)]!;
+  }
+
+  type PointCover = {
     simElev: number;
     grassBiomass: number;
     treeDensity: number;
     slope: number;
-    lavaWeight: number;
-    nearestBiome: BiomeType;
-  } {
-    const sx = wrapSimCoord(rx / RENDER_HORIZONTAL_SCALE, simGrid.patchSize);
-    const sz = wrapSimCoord(rz / RENDER_HORIZONTAL_SCALE, simGrid.patchSize);
-    const half = simGrid.patchSize * 0.5;
+    biome: BiomeType;
+    ground: GroundType;
+    lavaRing: number;
+    /** High facets here may carry snow. */
+    alpineCore: boolean;
+    /** Water cover a submerged spot here takes. */
+    wet: BiomeType;
+  };
 
-    const fx = ((sx + half) / simGrid.patchSize) * simGrid.width - 0.5;
-    const fy = ((sz + half) / simGrid.patchSize) * simGrid.height - 0.5;
+  function interpolateHomeGrid(rx: number, rz: number): PointCover {
+    const half = simGrid.patchSize * 0.5;
+    const fx = ((rx / RENDER_HORIZONTAL_SCALE + half) / simGrid.patchSize) * simGrid.width - 0.5;
+    const fy = ((rz / RENDER_HORIZONTAL_SCALE + half) / simGrid.patchSize) * simGrid.height - 0.5;
 
     const gx0 = Math.floor(fx);
     const gy0 = Math.floor(fy);
     const tx = smoothstep(0, 1, fx - gx0);
     const ty = smoothstep(0, 1, fy - gy0);
 
-    const t00 = tileWrapped(gx0, gy0);
-    const t10 = tileWrapped(gx0 + 1, gy0);
-    const t01 = tileWrapped(gx0, gy0 + 1);
-    const t11 = tileWrapped(gx0 + 1, gy0 + 1);
+    const t00 = tileClamped(gx0, gy0);
+    const t10 = tileClamped(gx0 + 1, gy0);
+    const t01 = tileClamped(gx0, gy0 + 1);
+    const t11 = tileClamped(gx0 + 1, gy0 + 1);
 
     const bilerp = (a: number, b: number, c: number, d: number) => {
       const top = a + (b - a) * tx;
@@ -278,179 +365,80 @@ export function createTerrainField(
       return top + (bot - top) * ty;
     };
 
-    const simElev = bilerp(t00.elevation, t10.elevation, t01.elevation, t11.elevation);
-    const grassBiomass = bilerp(t00.grassBiomass, t10.grassBiomass, t01.grassBiomass, t11.grassBiomass);
-    const treeDensity = bilerp(t00.treeDensity, t10.treeDensity, t01.treeDensity, t11.treeDensity);
-    const slope = bilerp(t00.slope, t10.slope, t01.slope, t11.slope);
-    const lavaWeight = bilerp(
-      t00.biome === 'lava' ? 1 : 0,
-      t10.biome === 'lava' ? 1 : 0,
-      t01.biome === 'lava' ? 1 : 0,
-      t11.biome === 'lava' ? 1 : 0,
-    );
-    const nearest = tileWrapped(Math.round(fx), Math.round(fy));
+    const nearestIdx = tileIndexClamped(Math.round(fx), Math.round(fy));
+    const nearest = simGrid.tiles[nearestIdx]!;
+    const ground = GROUND_TYPES[homeEnvironment.ground[nearestIdx]!]!;
     return {
-      simElev,
-      grassBiomass,
-      treeDensity,
-      slope,
-      lavaWeight,
-      nearestBiome: nearest.biome,
+      simElev: bilerp(t00.elevation, t10.elevation, t01.elevation, t11.elevation),
+      // Cover follows the nearest tile; blending biomass across a border would grow grass on ash.
+      grassBiomass: nearest.grassBiomass,
+      treeDensity: nearest.treeDensity,
+      slope: bilerp(t00.slope, t10.slope, t01.slope, t11.slope),
+      biome: nearest.biome,
+      ground,
+      lavaRing: homeEnvironment.lavaRing[nearestIdx]!,
+      alpineCore: homeEnvironment.alpineCore[nearestIdx] === 1,
+      wet:
+        isMarineBiome(nearest.biome) || homeEnvironment.marineEdge[nearestIdx] === 1
+          ? 'coastal_shelf'
+          : 'water_shallow',
     };
   }
 
+  const landScratch: GlobeLandform = {
+    landBase: 0, massif: 0, lakeCarve: 0, inlandLake: false, kettle: 0, ridge: 0, volcanic: 0,
+  };
+  const elevScratch: GlobeElevation = { simElev: 0, marine: false, slope: 0 };
+
   /**
-   * Seamless 360° unit-sphere archipelago, continent, alpine cordillera, inland lake,
-   * coral reef & kelp forest biosphere evaluated purely from `(ux, uy, uz)` (`0` UV seam,
-   * `0` polar pinch, `0` barren hemisphere — rich multi-biome mosaic every 1–2 swipes!).
+   * Seamless 360° landform evaluated from `(ux, uy, uz)`, with cover read from
+   * the globe's ecology cells so borders obey the shared rules.
    */
-  function evaluateGlobalSpherePoint(ux: number, uy: number, uz: number): {
-    simElev: number;
-    grassBiomass: number;
-    treeDensity: number;
-    slope: number;
-    lavaWeight: number;
-    biome: BiomeType;
-  } {
-    const macro = fbm3D(ux * 2.5, uy * 2.5, uz * 2.5, seed + 101, 3);
-    const arch = fbm3D(ux * 6.2, uy * 6.2, uz * 6.2, seed + 229, 4);
-    const det = fbm3D(ux * 13.5, uy * 13.5, uz * 13.5, seed + 313, 3);
-    const ridge = ridgedFbm3D(ux * 7.4, uy * 7.4, uz * 7.4, seed + 577, 3);
+  function evaluateGlobalSpherePoint(ux: number, uy: number, uz: number): PointCover {
+    sampleGlobeLandform(seed, ux, uy, uz, landScratch);
+    globeElevation(landScratch, drivers.waterShift, elevScratch);
 
-    // Sculpted mountain massifs across all 6 cardinal hemispheres so every quadrant has alpine vistas.
-    let massifBoost = 0;
-    for (const [mx, my, mz, startDot, heightScale] of GLOBAL_MASSIFS) {
-      const d = ux * mx + uy * my + uz * mz;
-      if (d > startDot) {
-        massifBoost = Math.max(
-          massifBoost,
-          smoothstep(startDot, 0.988, d) * (heightScale + ridge * 1.35),
-        );
-      }
-    }
-
-    // Isolated inland freshwater lakes protected by raised continental divides (never touch marine basins).
-    let lakeCarve = 0;
-    let lakeRim = 0;
-    let isInlandLakeBasin = false;
-    for (const [lx, ly, lz] of GLOBAL_INLAND_LAKES) {
-      const ld = ux * lx + uy * ly + uz * lz;
-      if (ld > 0.945) {
-        isInlandLakeBasin = true;
-        lakeRim = Math.max(lakeRim, smoothstep(0.945, 0.968, ld) * 0.45);
-        lakeCarve = Math.max(lakeCarve, smoothstep(0.968, 0.994, ld) * 1.48);
-      }
-    }
-
-    // Balanced ~62% land / ~38% marine lagoons & ocean channels across every longitude & latitude.
-    const landSignal =
-      (arch - 0.445) * 1.92 +
-      (macro - 0.47) * 0.78 +
-      (det - 0.5) * 0.36 +
-      massifBoost * 0.32 +
-      lakeRim +
-      waterShiftEst;
-
-    // Additional procedural inland ponds inside broad continents (`landSignal > 0.42`, buffered from sea).
-    const kettleNoise = fbm3D(ux * 11.2, uy * 11.2, uz * 11.2, seed + 733, 2);
-    if (!isInlandLakeBasin && landSignal > 0.42 && massifBoost < 0.35 && kettleNoise > 0.72) {
-      isInlandLakeBasin = true;
-      lakeCarve = Math.max(lakeCarve, smoothstep(0.72, 0.86, kettleNoise) * 1.25);
-    }
-
-    const contRidge =
-      landSignal > 0.2 ? Math.max(0, ridge - 0.54) * (2.6 + smoothstep(0.2, 0.65, landSignal) * 1.1) : 0;
-
-    let simElev: number;
-    let marineBasin = false;
-    if (!isInlandLakeBasin && landSignal < 0 && massifBoost < 0.25) {
-      marineBasin = true;
-      simElev = landSignal * 1.48 - Math.max(0, -landSignal - 0.38) * 0.92;
-    } else {
-      const rawLand =
-        0.16 +
-        Math.max(0, landSignal) * 0.82 +
-        massifBoost +
-        contRidge -
-        lakeCarve;
-      simElev = isInlandLakeBasin ? Math.max(-1.12, rawLand) : Math.max(0.06, rawLand);
-    }
-
-    // Volcanic basalt vents on elevated islands (never inside water).
-    let lavaWeight = 0;
-    if (simElev > 0.1) {
-      const ventThresh = 0.974 - lavaFrac * 0.16;
-      for (const [vx, vy, vz] of GLOBAL_VOLCANO_VENTS) {
-        const vd = ux * vx + uy * vy + uz * vz;
-        if (vd > ventThresh) {
-          lavaWeight = Math.max(lavaWeight, smoothstep(ventThresh, 0.994, vd));
-        }
-      }
-    }
-
-    const slope = THREE.MathUtils.clamp(
-      Math.abs(ridge - 0.48) * 1.35 + (massifBoost + contRidge) * 0.24,
-      0.04,
-      0.95,
-    );
-    const canopyNoise = fbm3D(ux * 9.2, uy * 9.2, uz * 9.2, seed + 1201, 3);
-    const meadowNoise = fbm3D(ux * 11.8, uy * 11.8, uz * 11.8, seed + 1553, 2);
-    const reefMosaic = fbm3D(ux * 8.6, uy * 8.6, uz * 8.6, seed + 2311, 2);
-
-    let biome: BiomeType;
-    if (lavaWeight > 0.42) {
-      biome = 'lava';
-    } else if (simElev < 0) {
-      if (marineBasin) {
-        if (simElev < -1.28) {
-          biome = 'open_ocean';
-        } else if (simElev < -0.34) {
-          biome = reefMosaic + uz * 0.14 > 0.5 ? 'coral_reef' : 'kelp_forest';
-        } else {
-          biome = 'coastal_shelf';
-        }
-      } else {
-        biome = simElev < -0.48 ? 'water_deep' : 'water_shallow';
-      }
-    } else if (simElev >= 2.32) {
-      biome = 'snow_peak';
-    } else if (simElev >= 1.34) {
-      biome = 'mountain';
-    } else if (simElev < 0.2) {
-      biome = 'shore';
-    } else if (
-      lavaWeight > 0.12 ||
-      (canopyNoise < 0.30 + dirtFrac * 0.22 && meadowNoise < 0.34 + dirtFrac * 0.18)
-    ) {
-      biome = 'dirt';
-    } else if (canopyNoise * meanTreeVigor > 0.44 && canopyNoise >= meadowNoise - 0.06) {
-      biome = 'forest';
-    } else if (meadowNoise * meanBiomass > 0.46) {
-      biome = 'flower_meadow';
-    } else {
-      biome = 'grass';
-    }
+    const cell = globe.cellIndexOf(ux, uy, uz);
+    const biome = BIOME_TYPES[globe.cover[cell]!]!;
+    const ground = GROUND_TYPES[globe.ground[cell]!]!;
+    const turf = groundTurfFactor(ground);
+    const canopy =
+      (globe.moisture[cell]! - GLOBE_MOISTURE_MID) / GLOBE_MOISTURE_GAIN + GLOBE_CANOPY_MID;
+    const meadow = globe.fertility[cell]! - GLOBE_FERTILITY_OFFSET;
 
     const grassBiomass =
       biome === 'lava' || biome === 'snow_peak'
         ? 0
-        : THREE.MathUtils.clamp((0.54 + meadowNoise * 0.38) * meanBiomass, 0.08, 0.96);
+        : THREE.MathUtils.clamp((0.54 + meadow * 0.38) * drivers.biomass, 0.08, 0.96) *
+          (isWaterBiome(biome) ? 1 : turf);
     const treeDensity =
       biome === 'forest'
-        ? THREE.MathUtils.clamp((0.56 + canopyNoise * 0.38) * meanTreeVigor, 0.14, 0.96)
-        : biome === 'grass' || biome === 'flower_meadow'
-          ? THREE.MathUtils.clamp(canopyNoise * 0.15 * meanTreeVigor, 0, 0.28)
-          : biome === 'mountain'
-            ? THREE.MathUtils.clamp(0.08 * meanTreeVigor, 0, 0.16)
+        ? THREE.MathUtils.clamp((0.56 + canopy * 0.38) * drivers.treeVigor, 0.14, 0.96)
+        : (biome === 'grass' && ground === 'turf') || biome === 'flower_meadow'
+          ? THREE.MathUtils.clamp(canopy * 0.15 * drivers.treeVigor, 0, 0.28)
+          : biome === 'mountain' && ground === 'alpine_turf'
+            ? THREE.MathUtils.clamp(0.08 * drivers.treeVigor, 0, 0.16)
             : 0;
 
-    return { simElev, grassBiomass, treeDensity, slope, lavaWeight, biome };
+    return {
+      simElev: elevScratch.simElev,
+      grassBiomass,
+      treeDensity,
+      slope: elevScratch.slope,
+      biome,
+      ground,
+      lavaRing: globe.lavaRing[cell]!,
+      alpineCore: globe.alpineCore[cell] === 1,
+      wet: BIOME_TYPES[globe.wetCover[cell]!]!,
+    };
   }
 
   function evaluateDirection(ux: number, uy: number, uz: number): {
     height: number;
     lavaIntensity: number;
     biome: BiomeType;
+    ground: GroundType;
+    lavaRing: number;
     grassBiomass: number;
     treeDensity: number;
     slope: number;
@@ -472,84 +460,87 @@ export function createTerrainField(
       globalBlend = smoothstep(patchHalf - 1.2, patchHalf + 11.4, boxDist);
     }
 
+    let point: PointCover;
     let simElev: number;
-    let grassBiomass: number;
-    let treeDensity: number;
     let slope: number;
-    let lavaWeight: number;
-    let nearestBiome: BiomeType;
-
     if (globalBlend >= 0.999) {
-      const gl = evaluateGlobalSpherePoint(nx, ny, nz);
-      simElev = gl.simElev;
-      grassBiomass = gl.grassBiomass;
-      treeDensity = gl.treeDensity;
-      slope = gl.slope;
-      lavaWeight = gl.lavaWeight;
-      nearestBiome = gl.biome;
+      point = evaluateGlobalSpherePoint(nx, ny, nz);
+      simElev = point.simElev;
+      slope = point.slope;
     } else if (globalBlend <= 0.001) {
-      const hm = interpolateHomeGrid(rx, rz);
-      simElev = hm.simElev;
-      grassBiomass = hm.grassBiomass;
-      treeDensity = hm.treeDensity;
-      slope = hm.slope;
-      lavaWeight = hm.lavaWeight;
-      nearestBiome = hm.nearestBiome;
+      point = interpolateHomeGrid(rx, rz);
+      simElev = point.simElev;
+      slope = point.slope;
     } else {
       const hm = interpolateHomeGrid(rx, rz);
       const gl = evaluateGlobalSpherePoint(nx, ny, nz);
       simElev = THREE.MathUtils.lerp(hm.simElev, gl.simElev, globalBlend);
-      grassBiomass = THREE.MathUtils.lerp(hm.grassBiomass, gl.grassBiomass, globalBlend);
-      treeDensity = THREE.MathUtils.lerp(hm.treeDensity, gl.treeDensity, globalBlend);
       slope = THREE.MathUtils.lerp(hm.slope, gl.slope, globalBlend);
-      lavaWeight = THREE.MathUtils.lerp(hm.lavaWeight, gl.lavaWeight, globalBlend);
-      nearestBiome = globalBlend < 0.5 ? hm.nearestBiome : gl.biome;
+      // Height blends across the seam; cover never does, so each side keeps a legal map.
+      point = globalBlend < 0.5 ? hm : gl;
+      // Rim land that the blend pulls under a neighbouring sea floods as sea shelf, not as a pond.
+      if (point === hm && (isMarineBiome(gl.biome) || gl.wet === 'coastal_shelf')) {
+        hm.wet = 'coastal_shelf';
+      }
     }
+    const nearestBiome = point.biome;
 
     let h = sculptSphericalRelief(nx, ny, nz, simElev, nearestBiome, seed);
 
+    // The home volcano's cone is a landform and stands whether or not lava is flowing.
     const calderaX = -13.2 * RENDER_HORIZONTAL_SCALE;
     const calderaZ = 12.2 * RENDER_HORIZONTAL_SCALE;
     const distCaldera = globalBlend < 0.95 ? Math.hypot(rx - calderaX, rz - calderaZ) : 999;
     const calderaGlow =
       distCaldera < 40 ? Math.exp(-(distCaldera * distCaldera) / (2 * 9.5 * 9.5)) * (1 - globalBlend) : 0;
+    const craterCore = smoothstep(4.2, 1.2, distCaldera);
+    if (calderaGlow > 0.15 && h > -0.02) {
+      h = Math.max(0.1, h + calderaGlow * 1.4 - craterCore * 0.9);
+    }
 
+    // Molten glow exists only on ground the rules call open lava.
     let lavaIntensity = 0;
-    const volcanicPresence = Math.max(lavaWeight, calderaGlow * 0.52);
-    if (volcanicPresence > 0.08 && h > -0.02) {
+    if (nearestBiome === 'lava') {
       const crackWeb = Math.pow(
         Math.max(0, 1 - Math.abs(noise3D(nx * 58, ny * 58, nz * 58, seed + 909)) * 2.5),
         1.5,
       );
-      const craterCore = smoothstep(4.2, 1.2, distCaldera);
-      lavaIntensity = THREE.MathUtils.clamp(
-        lavaWeight * (0.44 + crackWeb * 0.56) +
-          calderaGlow * crackWeb * 0.65 +
-          craterCore * 0.72,
-        0,
-        1,
-      );
-      h = Math.max(0.1, h + calderaGlow * 1.4 - craterCore * 0.9 - lavaIntensity * 0.24);
+      lavaIntensity = THREE.MathUtils.clamp(0.5 + Math.max(crackWeb, craterCore) * 0.5, 0, 1);
+      h = Math.max(0.1, h - lavaIntensity * 0.24);
     }
 
+    // Height refines cover inside a cell, and only toward covers the cell may border.
     let biome: BiomeType = nearestBiome;
-    if (lavaIntensity > 0.3 || nearestBiome === 'lava') {
-      biome = 'lava';
+    let ground: GroundType = point.ground;
+    if (nearestBiome === 'lava' || nearestBiome === 'snow_peak') {
+      // Open lava and permanent snow are decided by the cells alone.
     } else if (h < 0) {
-      if (isMarineBiome(nearestBiome)) {
-        biome = h < -4.6 ? 'open_ocean' : nearestBiome;
-      } else {
-        biome = h < -1.8 ? 'water_deep' : 'water_shallow';
+      if (!isWaterBiome(nearestBiome) && isWaterBiome(point.wet)) {
+        biome = point.wet;
+        ground = biome === 'coastal_shelf' ? 'shelf_sand' : 'lake_silt';
       }
-    } else if (h >= 8.5) {
-      biome = 'snow_peak';
-    } else if (h >= 4.9) {
-      biome = 'mountain';
-    } else if (isMarineBiome(nearestBiome) || isFreshwaterBiome(nearestBiome)) {
+    } else if (isWaterBiome(nearestBiome)) {
       biome = 'shore';
+      ground = isMarineBiome(nearestBiome) ? 'sand' : 'mud';
+    } else if (h >= SNOW_HEIGHT && point.alpineCore && point.lavaRing >= SNOW_LAVA_RING) {
+      biome = 'snow_peak';
+      ground = 'snow';
+    } else if (h >= ALPINE_HEIGHT && nearestBiome !== 'mountain') {
+      biome = 'mountain';
+      ground = point.lavaRing <= 1 ? 'basalt' : 'scree';
     }
+    const refined = biome !== nearestBiome;
 
-    return { height: h, lavaIntensity, biome, grassBiomass, treeDensity, slope };
+    return {
+      height: h,
+      lavaIntensity,
+      biome,
+      ground,
+      lavaRing: point.lavaRing,
+      grassBiomass: refined ? 0 : point.grassBiomass,
+      treeDensity: refined ? 0 : point.treeDensity,
+      slope,
+    };
   }
 
   const _dirScratch = new THREE.Vector3();
@@ -603,20 +594,29 @@ export function createTerrainField(
     get sampleRevision() {
       return sampleRevision;
     },
+    globe,
     getSimGrid: () => simGrid,
     getGridDigest: () => computeGridDigest(simGrid),
     setSimGrid: (nextGrid: TerrainGrid): boolean => {
       simGrid = nextGrid;
+      homeEnvironment = describeTerrainEnvironment(nextGrid);
       const digest = computeGridDigest(nextGrid);
       const changed = Math.abs(digest - lastGridDigest) > 1e-4;
       if (changed) {
         lastGridDigest = digest;
+        const seamDigest = computeSeamDigest(nextGrid);
         // Tiny per-tick drift must not invalidate height caches or rebuild spawn pools.
         if (Math.abs(digest - lastHeavyDigest) > 25) {
           lastHeavyDigest = digest;
-          syncGlobalEcoDrivers(nextGrid);
+          const seamMoved = seamDigest !== lastSeamDigest;
+          lastSeamDigest = seamDigest;
+          syncGlobalEcoDrivers(nextGrid, seamMoved);
           rebuildHabitatPools();
           sampleRevision += 1;
+        } else if (seamDigest !== lastSeamDigest) {
+          // Cover changed on the rim of the home patch: the cells beside it must agree with it.
+          lastSeamDigest = seamDigest;
+          if (globe.resolve(drivers, homeCoverAtDirection)) sampleRevision += 1;
         }
       }
       return changed;
@@ -647,6 +647,8 @@ export function createTerrainField(
         treeDensity: res.treeDensity,
         slope: res.slope,
         biome: res.biome,
+        ground: res.ground,
+        lavaRing: res.lavaRing,
       };
     },
     heightAt: (rx, rz) => {
@@ -800,6 +802,19 @@ export function createTerrainField(
     return globalDirPools[habitat];
   }
 
+  /**
+   * Ground an animal can be homed on: not open lava or snow, not the bare basalt beside a
+   * flow or the bare rock beside a snowfield, and below the height where facets turn to snow.
+   */
+  function groundIsHabitable(s: TerrainSample): boolean {
+    return (
+      groundIsWalkable(s.ground) &&
+      s.ground !== 'basalt' &&
+      s.ground !== 'bare_rock' &&
+      s.height < SNOW_HEIGHT - 0.9
+    );
+  }
+
   function isValidHabitat(s: TerrainSample, habitat: HabitatCategory, speciesId?: string): boolean {
     const relH = s.height - field.waterLevel;
     if (speciesId) {
@@ -812,15 +827,15 @@ export function createTerrainField(
         if (speciesId && isFreshwaterAnimal(speciesId)) return relH <= -0.04 && isFreshwaterBiome(s.biome);
         return relH <= -0.04;
       case 'amphibious':
-        if (s.biome === 'lava' || s.lavaIntensity >= 0.25 || s.biome === 'snow_peak') return false;
+        if (!groundIsHabitable(s)) return false;
         if (speciesId && isMarineAnimal(speciesId)) {
           return isMarineBiome(s.biome) || s.biome === 'shore';
         }
         return true;
       case 'terrestrial':
-        return relH >= 0.0 && s.biome !== 'lava' && s.biome !== 'snow_peak' && s.lavaIntensity < 0.25;
+        return relH >= 0.0 && groundIsHabitable(s);
       case 'aerial':
-        return s.biome !== 'lava' && s.lavaIntensity < 0.35;
+        return s.ground !== 'molten_lava';
     }
   }
 
@@ -867,8 +882,7 @@ export function createTerrainField(
       if (
         !isFreshwaterBiome(tile.biome) &&
         !isMarineBiome(tile.biome) &&
-        tile.biome !== 'lava' &&
-        tile.biome !== 'snow_peak'
+        isValidHabitat(s, 'terrestrial')
       ) {
         pools.terrestrial.push({ x: rx, z: rz });
       }
@@ -907,7 +921,12 @@ export function createTerrainField(
           globalDirPools.amphibious_fresh.push(entry);
         }
       }
-      if (s.height >= 0.02 && !isFreshwaterBiome(s.biome) && !isMarineBiome(s.biome) && s.biome !== 'lava' && s.biome !== 'snow_peak') {
+      if (
+        s.height >= 0.02 &&
+        !isFreshwaterBiome(s.biome) &&
+        !isMarineBiome(s.biome) &&
+        isValidHabitat(s, 'terrestrial')
+      ) {
         globalDirPools.terrestrial.push(entry);
       }
     }

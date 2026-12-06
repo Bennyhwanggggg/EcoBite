@@ -7,11 +7,14 @@ import {
   type FloraSeason,
   type FloraSpeciesId,
 } from '../flora';
+import { groundSupportsFlora } from '../environment/ground';
+import type { GroundType } from '../environment/rules';
 import {
   ASIAN_TREE_SPECIES,
   AUSTRALIAN_PACK_SPECIES,
   DESERT_PACK_SPECIES,
   FERN_MOSS_SPECIES,
+  FLORA_SPECIES_SPECS,
   FLOWER_SPECIES,
   GRASS_BAMBOO_SPECIES,
   isFloraSpeciesId,
@@ -115,6 +118,7 @@ type TrackedStand = {
   cachedHeight: number;
   cachedBiome: BiomeType;
   cachedLava: number;
+  cachedGround: GroundType;
   foliageVisible: boolean;
   blossomVisible: boolean;
   fruitVisible: boolean;
@@ -176,7 +180,43 @@ function hashStandId(id: string, seed: number): number {
   return h >>> 0;
 }
 
-function chooseGlobalFloraSpecies(
+/** Trees stop below the height where facets start to carry snow. */
+const TREELINE_RENDER_HEIGHT = 6.2;
+const ALPINE_FLORA_RENDER_HEIGHT = 7.2;
+
+/**
+ * Species for a spot on the globe: the biome's usual mix, narrowed to what the
+ * ground under it can root. Ash carries only pioneer grass and fern, young
+ * scrub has no trees, and nothing is offered for lava, basalt or snow.
+ */
+export function chooseGlobalFloraSpecies(
+  biome: BiomeType,
+  ground: GroundType,
+  height: number,
+  ux: number,
+  uy: number,
+  uz: number,
+  rollA: number,
+  rollB: number,
+): FloraSpeciesId | null {
+  if (ground === 'ash_scree') {
+    if (rollA > 0.4) return null;
+    return rollB < 0.6 ? 'red_fescue' : 'male_fern';
+  }
+  // Above the tree line only low plants hold on, and none near the snow.
+  if (biome === 'mountain' && height > ALPINE_FLORA_RENDER_HEIGHT) return null;
+  const chosen = chooseBiomeFloraSpecies(biome, ux, uy, uz, rollA, rollB);
+  if (!chosen) return null;
+  const layer = FLORA_SPECIES_SPECS[chosen].layer;
+  if (groundSupportsFlora(ground, layer)) {
+    return layer === 'canopy' && height > TREELINE_RENDER_HEIGHT ? 'heather' : chosen;
+  }
+  if (ground === 'pioneer_scrub') return rollB < 0.5 ? 'heather' : 'red_clover';
+  if (ground === 'scree') return rollB < 0.5 ? 'male_fern' : null;
+  return null;
+}
+
+function chooseBiomeFloraSpecies(
   biome: BiomeType,
   ux: number,
   uy: number,
@@ -409,7 +449,16 @@ export function createFloraSystem(options?: {
               : 0.44;
       if ((((p * 2654435761) ^ cellIdx) >>> 0) / 4294967296 > densityGate) continue;
 
-      const speciesId = chooseGlobalFloraSpecies(sample.biome, ux, uy, uz, rollA, rollB);
+      const speciesId = chooseGlobalFloraSpecies(
+        sample.biome,
+        sample.ground,
+        sample.height,
+        ux,
+        uy,
+        uz,
+        rollA,
+        rollB,
+      );
       if (!speciesId) continue;
 
       if (sample.biome === 'shore' && EMERGENT_WETLAND_SPECIES.has(speciesId)) {
@@ -548,6 +597,7 @@ export function createFloraSystem(options?: {
           height: stand.cachedHeight,
           biome: stand.cachedBiome,
           lavaIntensity: stand.cachedLava,
+          ground: stand.cachedGround,
         };
       }
       const fresh = terrain.sampleAtDirection(sx, sy, sz);
@@ -559,6 +609,7 @@ export function createFloraSystem(options?: {
       stand.cachedHeight = fresh.height;
       stand.cachedBiome = fresh.biome;
       stand.cachedLava = fresh.lavaIntensity;
+      stand.cachedGround = fresh.ground;
       return fresh;
     };
     let sample = readSample(ux, uy, uz);
@@ -567,6 +618,13 @@ export function createFloraSystem(options?: {
       sample.biome === 'lava' ||
       sample.lavaIntensity >= 0.32 ||
       (sample.biome === 'snow_peak' && !stand.senescing)
+    ) {
+      return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
+    }
+    // Off the home patch nothing simulates decline, so a plant leaves once its ground cannot root it.
+    if (
+      stand.isGlobal &&
+      !groundSupportsFlora(sample.ground, FLORA_SPECIES_SPECS[stand.speciesId].layer)
     ) {
       return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
     }
@@ -911,6 +969,7 @@ export function createFloraSystem(options?: {
         cachedHeight: 0,
         cachedBiome: 'grass',
         cachedLava: 0,
+        cachedGround: 'turf',
         foliageVisible: true,
         blossomVisible: false,
         fruitVisible: false,
@@ -1113,6 +1172,7 @@ export function createFloraSystem(options?: {
         tracked.cachedHeight = fresh.height;
         tracked.cachedBiome = fresh.biome;
         tracked.cachedLava = fresh.lavaIntensity;
+        tracked.cachedGround = fresh.ground;
         sampledLava = fresh.biome === 'lava' || fresh.lavaIntensity >= 0.32;
       }
       const onLava = Boolean(tile && tile.biome === 'lava') || sampledLava;
