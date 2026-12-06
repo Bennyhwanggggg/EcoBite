@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-06 — Set the approved EcoBite app icon (6 files) (PR #30)
+
+- **What:** Set the approved EcoBite app icon (6 files)
+- **Why:** Wires Benny's approved low-poly globe (trees, deer, and bird on a cream field) as the EcoBite home-screen icon for iOS and Android. Gameplay is unchanged. There is no `ios/` or `android/` directory in this repo, so the icon is configured in
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (6). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-06 — Document the USB phone dev loop for a Mac (3 files) (PR #29)
 
 - **What:** Document the USB phone dev loop for a Mac (3 files)
