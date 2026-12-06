@@ -13,8 +13,10 @@ import { WORLD_HTML } from './generatedWorldHtml';
 import {
   parseWorldMessage,
   type ShellToWorldMessage,
+  type WorldPerfFrame,
   type WorldToShellMessage,
 } from './messages';
+import { ECOBITE_PERF_ENABLE_JS, isEcobitePerfEnabled } from './perfFlag';
 import {
   buildCameraFallbackScript,
   buildShellDispatchScript,
@@ -41,6 +43,14 @@ type Props = {
 };
 
 const MAX_PRELOAD_QUEUE = 32;
+
+function logPerfFrames(frames: readonly WorldPerfFrame[]): void {
+  for (const frame of frames) {
+    console.info(
+      `EcoBitePerf frame frameMs=${frame.frameMs.toFixed(2)} jsMs=${frame.jsMs.toFixed(2)} renderMs=${frame.renderMs.toFixed(2)} pan=${frame.panning ? 1 : 0} calls=${Math.round(frame.calls)} triangles=${Math.round(frame.triangles)} creatures=${Math.round(frame.creatures)} flora=${Math.round(frame.flora)}`,
+    );
+  }
+}
 
 export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldWebView(
   { onWorldMessage },
@@ -93,7 +103,11 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
         const message = parseWorldMessage(raw);
         if (!message) return;
         if (message.type === 'world:perf') {
-          console.info(`EcoBitePerf ${JSON.stringify(message.summary)}`);
+          if ('frames' in message) {
+            logPerfFrames(message.frames);
+          } else {
+            console.info(`EcoBitePerf summary ${JSON.stringify(message.summary)}`);
+          }
         }
         onWorldMessage?.(message);
       } catch {
@@ -103,8 +117,14 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
     [onWorldMessage],
   );
 
+  const perfEnabled = isEcobitePerfEnabled();
+  const injectedJavaScript = perfEnabled
+    ? `${WORLD_WEBVIEW_BOOTSTRAP_JS}\n${ECOBITE_PERF_ENABLE_JS}`
+    : WORLD_WEBVIEW_BOOTSTRAP_JS;
+
   const onLoadEnd = useCallback(() => {
     injectSafely(WORLD_WEBVIEW_BOOTSTRAP_JS);
+    if (perfEnabled) injectSafely(ECOBITE_PERF_ENABLE_JS);
     postToWorld({ type: 'shell:ready' });
     if (preloadQueueRef.current.length > 0) {
       const queued = preloadQueueRef.current.splice(0);
@@ -116,7 +136,7 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
         }
       }
     }
-  }, [injectSafely, postToWorld]);
+  }, [injectSafely, perfEnabled, postToWorld]);
 
   const onWebViewProcessTerminated = useCallback(() => {
     try {
@@ -178,7 +198,7 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
       onContentProcessDidTerminate={onWebViewProcessTerminated}
       onRenderProcessGone={onWebViewProcessTerminated}
       injectedJavaScriptBeforeContentLoaded={WORLD_WEBVIEW_BOOTSTRAP_JS}
-      injectedJavaScript={WORLD_WEBVIEW_BOOTSTRAP_JS}
+      injectedJavaScript={injectedJavaScript}
       allowFileAccess
       domStorageEnabled
       javaScriptEnabled

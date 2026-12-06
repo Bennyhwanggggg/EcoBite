@@ -72,6 +72,30 @@ Expo SDK 58 rejects `--device` on `expo start` (`unknown or unexpected option: -
 
 Leave the phone unlocked until the install finishes. If more than one phone of that platform is attached, Expo asks which one to use.
 
+### Frame time on a physical phone
+
+The world page is an inline HTML string, so `?perf=1` on a URL does not reach the installed app. A debug build can turn the readout on with a public env flag. It is off unless that flag is `1`, and a release build ignores it.
+
+From `mobile/`, rebuild the embedded world, then install a debug build with the flag set for the Metro bundle:
+
+```bash
+npm run world:build
+EXPO_PUBLIC_ECOBITE_PERF=1 npx expo run:android --device
+```
+
+Restart Metro if it was already running without the variable. The shell then calls `window.__ecobitePerf.setEnabled(true)` after the world loads.
+
+On the phone, let the world sit (idle), then pan, then wait a couple of seconds so the last batch is logged. Capture the log and turn it into p50/p95:
+
+```bash
+adb logcat -c
+# idle, then pan, on the phone
+adb logcat -d -v brief ReactNativeJS:I *:S | grep EcoBitePerf > perf.log
+node scripts/parse-ecobite-perf-log.mjs perf.log
+```
+
+Each `EcoBitePerf frame` line is one frame (`pan=0` idle, `pan=1` while the finger or a scripted pan is driving the camera) and includes draw calls, triangles, and the visible creature count. `EcoBitePerf summary` lines are a rolling window and are not what the parser uses. The phone bars are frame p50 ≤ 33ms and p95 ≤ 50ms, with p50 ≤ 16.7ms as the goal. A headless Chrome run is not that measurement.
+
 ## Components
 
 ### Mobile Expo app (`mobile/`)

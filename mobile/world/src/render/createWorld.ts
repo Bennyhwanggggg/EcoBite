@@ -614,9 +614,35 @@ export function createWorld(
     snapAnimals: number;
   };
   const perfSamples: PerfSample[] = [];
+  const perfBatch: PerfSample[] = [];
   let perfEnabled = false;
   let lastPerfLog = 0;
   let lastFrameStamp = 0;
+
+  const postPerf = (payload: unknown) => {
+    try {
+      (
+        window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }
+      ).ReactNativeWebView?.postMessage(JSON.stringify(payload));
+    } catch {
+      // Perf logging must not interrupt the frame.
+    }
+  };
+
+  const flushPerfBatch = () => {
+    if (perfBatch.length === 0) return;
+    const frames = perfBatch.splice(0, perfBatch.length).map((sample) => ({
+      frameMs: sample.frameMs,
+      jsMs: sample.jsMs,
+      renderMs: sample.renderMs,
+      panning: sample.panning,
+      calls: sample.calls,
+      triangles: sample.triangles,
+      creatures: sample.creatures,
+      flora: sample.flora,
+    }));
+    postPerf({ type: 'world:perf', frames });
+  };
 
   const summarizePerf = (samples: PerfSample[]) => {
     const pick = (key: 'jsMs' | 'renderMs' | 'frameMs') => {
@@ -703,18 +729,14 @@ export function createWorld(
         snapAnimals: (window as Window & { __ecobiteSnapParts?: { animals: number } }).__ecobiteSnapParts?.animals ?? 0,
       });
       if (perfSamples.length > 180) perfSamples.shift();
+      perfBatch.push(perfSamples[perfSamples.length - 1]!);
+      if (perfBatch.length >= 24) flushPerfBatch();
       if (now - lastPerfLog > 2000 && perfSamples.length >= 20) {
         lastPerfLog = now;
+        flushPerfBatch();
         const summary = summarizePerf(perfSamples);
-        const line = `EcoBitePerf ${JSON.stringify(summary)}`;
-        console.info(line);
-        try {
-          (
-            window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }
-          ).ReactNativeWebView?.postMessage(JSON.stringify({ type: 'world:perf', summary }));
-        } catch {
-          // Perf logging must not interrupt the frame.
-        }
+        console.info(`EcoBitePerf summary ${JSON.stringify(summary)}`);
+        postPerf({ type: 'world:perf', summary });
       }
     }
   };
@@ -740,7 +762,10 @@ export function createWorld(
     handleCameraCommand,
     setPerfLogging: (enabled: boolean) => {
       perfEnabled = enabled;
-      if (!enabled) perfSamples.length = 0;
+      if (!enabled) {
+        perfSamples.length = 0;
+        perfBatch.length = 0;
+      }
     },
     readPerfSamples: () => perfSamples.slice(),
     setPaused: (value: boolean) => {
