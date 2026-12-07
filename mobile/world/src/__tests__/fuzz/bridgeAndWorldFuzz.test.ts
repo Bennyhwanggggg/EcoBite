@@ -11,6 +11,11 @@ import {
 import { WORLD } from '../../render/palette';
 import { createTerrainField } from '../../render/terrain';
 import {
+  CATCH_UP_PACE_REPEATS,
+  catchUpPaceViolation,
+  type CatchUpPaceSample,
+} from '../../sim/catchUpPace';
+import {
   advanceSessionToWallClock,
   applyDiet,
   applyFood,
@@ -165,14 +170,23 @@ describe('Fuzz Suite 3B: 3D Spherical World Simulation, Camera & Creature Inspec
       }
     }
 
-    // Offline catch-up fuzzing: clock rollback (-3h), 0s, 24h, 30d, and 365d!
+    // Offline catch-up fuzzing: clock rollback (-3h), 0s, 24h, 30d, and 365d.
+    // Pace is the median of several repeats plus the substep cap, not one wall-clock sample.
     const anchorMs = 1_796_000_000_000;
     for (const jumpSec of [-10_800, 0, 86_400, 30 * 86_400, 365 * 86_400]) {
-      const res = advanceSessionToWallClock(session, {
-        lastSimulatedAtMs: anchorMs,
-        nowMs: anchorMs + jumpSec * 1000,
-      });
-      expect(res.cpuDurationMs).toBeLessThan(120);
+      const paceSamples: CatchUpPaceSample[] = [];
+      let res!: ReturnType<typeof advanceSessionToWallClock>;
+      for (let repeat = 0; repeat < CATCH_UP_PACE_REPEATS; repeat += 1) {
+        res = advanceSessionToWallClock(session, {
+          lastSimulatedAtMs: anchorMs,
+          nowMs: anchorMs + jumpSec * 1000,
+        });
+        paceSamples.push({
+          cpuDurationMs: res.cpuDurationMs,
+          integratedSubsteps: res.integratedSubsteps,
+        });
+      }
+      expect(catchUpPaceViolation(paceSamples)).toBeNull();
       session = res.session;
       expect(Number.isFinite(session.simTime)).toBe(true);
       for (const e of session.state.entities) {

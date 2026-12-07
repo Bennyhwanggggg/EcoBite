@@ -4,14 +4,10 @@ import {
   advanceSessionToWallClock,
   createSession,
   deserializeSession,
+  MAX_CATCHUP_SUBSTEPS,
   serializeSession,
 } from '../../sim';
-
-const LOCAL_CATCH_UP_CPU_BUDGET_MS = 20;
-const CI_CATCH_UP_CPU_BUDGET_MS = 80;
-const catchUpCpuBudgetMs = process.env.CI
-  ? CI_CATCH_UP_CPU_BUDGET_MS
-  : LOCAL_CATCH_UP_CPU_BUDGET_MS;
+import { CATCH_UP_PACE_REPEATS, catchUpPaceViolation, type CatchUpPaceSample } from '../../sim/catchUpPace';
 
 describe('Journey 2 (World Engine): Legacy M1/M2/M3 & Current v2 Saves + bounded 24h Offline Catch-Up', () => {
   it('migrates M1 world-only, M2 pre-marine, M3 extincted v1, and current v2 saves within the local/CI CPU budget', () => {
@@ -70,20 +66,26 @@ describe('Journey 2 (World Engine): Legacy M1/M2/M3 & Current v2 Saves + bounded
     });
     expect(m3Restored.state.entities.length).toBeGreaterThan(20);
 
-    // 4. Current v2 full save -> warm V8 JIT once, then verify 24h wall-clock catch-up stays bounded.
+    // 4. Current v2 full save -> 24h catch-up stays inside the substep cap.
+    // Timing is the median of several repeats. A single sample against 20ms
+    // locally or 80ms on CI sits on runner noise.
     const v2Restored = deserializeSession(serializedV2);
-    advanceSessionToWallClock(v2Restored, {
-      lastSimulatedAtMs: nowMs - 60_000,
-      nowMs,
-      maxBudgetMs: 18,
-    });
-    const catchUp = advanceSessionToWallClock(v2Restored, {
-      lastSimulatedAtMs: saved24hAgoMs,
-      nowMs,
-      maxBudgetMs: 18,
-    });
+    const paceSamples: CatchUpPaceSample[] = [];
+    let catchUp!: ReturnType<typeof advanceSessionToWallClock>;
+    for (let repeat = 0; repeat < CATCH_UP_PACE_REPEATS; repeat += 1) {
+      catchUp = advanceSessionToWallClock(v2Restored, {
+        lastSimulatedAtMs: saved24hAgoMs,
+        nowMs,
+        maxBudgetMs: 18,
+      });
+      paceSamples.push({
+        cpuDurationMs: catchUp.cpuDurationMs,
+        integratedSubsteps: catchUp.integratedSubsteps,
+      });
+    }
     expect(catchUp.elapsedWallSec).toBe(86_400);
-    expect(catchUp.cpuDurationMs).toBeLessThan(catchUpCpuBudgetMs);
+    expect(catchUp.integratedSubsteps).toBeLessThanOrEqual(MAX_CATCHUP_SUBSTEPS);
+    expect(catchUpPaceViolation(paceSamples)).toBeNull();
     expect(catchUp.session.simTime).toBeCloseTo(fresh.simTime + 86_400, 1);
     expect(catchUp.session.state.entities.length).toBeGreaterThan(15);
   });
