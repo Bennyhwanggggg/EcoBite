@@ -30,7 +30,10 @@ export type WaterVisualState = {
   clarity: number;
   opacity: number;
   roughness: number;
+  /** Tint of fresh water, from the pond's state. */
   tintHex: number;
+  /** Tint of the sea, from the sea's own state. */
+  seaTintHex: number;
 };
 
 export type BiomeSystem = {
@@ -238,37 +241,40 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const waterDepths: number[] = [];
   const cTmp = new THREE.Color();
 
+  const waterFaces: { corners: [number, number, number]; beds: [number, number, number] }[] = [];
+  /** A water vertex is sea if any facet around it is sea, so a coast facet does not stand out as fresh water. */
+  const seaVertex = new Uint8Array(waterIco.uniqueCount);
   for (let f = 0; f < waterIco.faceCount; f += 1) {
     const i0 = waterIco.cornerToUnique[f * 3]!;
     const i1 = waterIco.cornerToUnique[f * 3 + 1]!;
     const i2 = waterIco.cornerToUnique[f * 3 + 2]!;
 
-    const aUx = waterIco.uniqueDirs[i0 * 3]!, aUy = waterIco.uniqueDirs[i0 * 3 + 1]!, aUz = waterIco.uniqueDirs[i0 * 3 + 2]!;
-    const bUx = waterIco.uniqueDirs[i1 * 3]!, bUy = waterIco.uniqueDirs[i1 * 3 + 1]!, bUz = waterIco.uniqueDirs[i1 * 3 + 2]!;
-    const cUx = waterIco.uniqueDirs[i2 * 3]!, cUy = waterIco.uniqueDirs[i2 * 3 + 1]!, cUz = waterIco.uniqueDirs[i2 * 3 + 2]!;
-
-    const ha = terrain.heightAtDirection(aUx, aUy, aUz);
-    const hb = terrain.heightAtDirection(bUx, bUy, bUz);
-    const hc = terrain.heightAtDirection(cUx, cUy, cUz);
+    const ha = terrain.heightAtDirection(waterIco.uniqueDirs[i0 * 3]!, waterIco.uniqueDirs[i0 * 3 + 1]!, waterIco.uniqueDirs[i0 * 3 + 2]!);
+    const hb = terrain.heightAtDirection(waterIco.uniqueDirs[i1 * 3]!, waterIco.uniqueDirs[i1 * 3 + 1]!, waterIco.uniqueDirs[i1 * 3 + 2]!);
+    const hc = terrain.heightAtDirection(waterIco.uniqueDirs[i2 * 3]!, waterIco.uniqueDirs[i2 * 3 + 1]!, waterIco.uniqueDirs[i2 * 3 + 2]!);
     if (Math.min(ha, hb, hc) > WORLD.waterLevel + 0.95) continue;
 
     const mUx = waterIco.faceDirs[f * 3]!, mUy = waterIco.faceDirs[f * 3 + 1]!, mUz = waterIco.faceDirs[f * 3 + 2]!;
-    const midSample = terrain.sampleAtDirection(mUx, mUy, mUz);
-    const marine = isMarineBiome(midSample.biome) ? 1 : 0;
+    const marine = isMarineBiome(terrain.sampleAtDirection(mUx, mUy, mUz).biome);
     // One draw per water facet, as before, so every prop placed after the water keeps its place.
     rng();
+    if (marine) {
+      seaVertex[i0] = 1;
+      seaVertex[i1] = 1;
+      seaVertex[i2] = 1;
+    }
+    waterFaces.push({ corners: [i0, i1, i2], beds: [ha, hb, hc] });
+  }
 
-    const corners: [number, number, number, number][] = [
-      [aUx, aUy, aUz, ha],
-      [bUx, bUy, bUz, hb],
-      [cUx, cUy, cUz, hc],
-    ];
-    for (const [ux, uy, uz, bed] of corners) {
+  for (const face of waterFaces) {
+    for (let c = 0; c < 3; c += 1) {
+      const u = face.corners[c]!;
+      const ux = waterIco.uniqueDirs[u * 3]!, uy = waterIco.uniqueDirs[u * 3 + 1]!, uz = waterIco.uniqueDirs[u * 3 + 2]!;
       directionToSpherePoint(ux, uy, uz, terrain.sphereRadius, WORLD.waterLevel + 0.02, scratchPos);
       waterPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
       // Radial normals: the water is one smooth sheet, so the sun's glint does not break on facet edges.
       waterNormals.push(ux, uy, uz);
-      waterDepths.push(WORLD.waterLevel - bed, marine);
+      waterDepths.push(WORLD.waterLevel - face.beds[c]!, seaVertex[u]!);
     }
   }
 
@@ -285,8 +291,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     depthWrite: false,
   });
   const waterWaveTime = { value: 0 };
+  const seaTint = { value: new THREE.Color(0xffffff) };
   waterMat.onBeforeCompile = (shader) => {
     shader.uniforms.uWaveTime = waterWaveTime;
+    shader.uniforms.uSeaTint = seaTint;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uWaveTime;')
       .replace(
@@ -922,6 +930,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     baseOpacity: number;
     roughness: number;
     tint: THREE.Color;
+    seaTint: THREE.Color;
   } {
     const oxygen = THREE.MathUtils.clamp(pond.dissolvedOxygen, 0, 1);
     const light = THREE.MathUtils.clamp(pond.underwaterLight, 0, 1);
@@ -941,7 +950,12 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     );
 
     const tint = colClearTint.clone().lerp(colEutrophicTint, eutrophicMix).lerp(colHypoxicTint, hypoxicMix);
-    return { clarity, baseOpacity, roughness, tint };
+
+    // The sea answers to its own water: runoff and silt green it, lost oxygen greys it.
+    const seaEutrophicMix = THREE.MathUtils.clamp(marine.nitrateLoad * 0.5 + marine.turbidity * 0.25, 0, 0.7);
+    const seaHypoxicMix = THREE.MathUtils.clamp(((4.2 - marine.dissolvedOxygenMgL) / 4.2) * 0.9, 0, 0.75);
+    const seaTint = colClearTint.clone().lerp(colEutrophicTint, seaEutrophicMix).lerp(colHypoxicTint, seaHypoxicMix);
+    return { clarity, baseOpacity, roughness, tint, seaTint };
   }
 
   let waterVisuals = computeWaterVisuals(currentPond, currentMarine);
@@ -949,6 +963,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const syncWaterMaterialFromCurrentPond = () => {
     waterVisuals = computeWaterVisuals(currentPond, currentMarine);
     waterMat.color.copy(waterVisuals.tint);
+    seaTint.value.copy(waterVisuals.seaTint);
     waterMat.roughness = waterVisuals.roughness;
     waterMat.opacity = waterVisuals.baseOpacity;
   };
@@ -1212,6 +1227,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     opacity: waterMat.opacity,
     roughness: waterMat.roughness,
     tintHex: waterMat.color.getHex(),
+    seaTintHex: seaTint.value.getHex(),
   });
 
   const dispose = () => {

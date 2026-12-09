@@ -2,12 +2,17 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { createSession } from '../sim';
+import { DEFAULT_MARINE_WATER_STATE } from '../sim/marineWater';
 import { BIOME_TYPES } from '../sim/types';
 import { createBiome } from './biome';
+import { Palette } from './palette';
 import { landCoverToFractions } from './simAdapter';
 import { buildClosedIcosphereTopology } from './sphereMath';
 import {
   COVER_CHANNELS,
+  DEEP_FRESH,
+  DEEP_SEA,
+  WATER_GLINT,
   createGroundMaterial,
   createVertexMean,
   patchGroundShader,
@@ -153,6 +158,31 @@ describe('surface shader patches', () => {
     expect(shader.fragmentShader).toContain('diffuseColor.a *=');
     expect(count(shader.fragmentShader, reads)).toBe(count(base.fragmentShader, reads));
     expect(count(shader.fragmentShader, costly)).toBe(count(base.fragmentShader, costly));
+  });
+
+  it('tints the sea from its own uniform and keeps a fifth of the key light\'s glint', () => {
+    const base = THREE.ShaderLib.standard;
+    const shader = { vertexShader: base.vertexShader, fragmentShader: base.fragmentShader };
+    patchWaterShader(shader);
+    expect(shader.fragmentShader).toContain('uniform vec3 uSeaTint;');
+    expect(shader.fragmentShader).toContain('diffuseColor.rgb = ramp * mix(diffuseColor.rgb, uSeaTint, vWater.y);');
+    expect(WATER_GLINT).toBe(0.2);
+    const dimmed = shader.fragmentShader.indexOf('reflectedLight.directSpecular *= 0.20;');
+    expect(dimmed).toBeGreaterThan(shader.fragmentShader.indexOf('#include <lights_fragment_end>'));
+    expect(dimmed).toBeLessThan(shader.fragmentShader.indexOf('vec3 totalSpecular'));
+  });
+
+  it('keeps deep water blue and no darker than two fifths of mid water', () => {
+    const mid = new THREE.Color(Palette.water);
+    for (const hex of [DEEP_SEA, DEEP_FRESH]) {
+      const deep = new THREE.Color(hex);
+      expect(deep.b).toBeGreaterThan(deep.g);
+      expect(deep.g).toBeGreaterThan(deep.r);
+      expect(deep.b).toBeLessThan(mid.b);
+      expect(deep.b).toBeGreaterThan(mid.b * 0.4);
+      expect(deep.g).toBeGreaterThan(mid.g * 0.4);
+    }
+    expect(new THREE.Color(DEEP_SEA).b).toBeGreaterThan(new THREE.Color(DEEP_FRESH).b);
   });
 
   it('fails loudly if a three.js upgrade removes an injection point', () => {
@@ -349,5 +379,53 @@ describe('drawn surface', () => {
       }
     }
     expect(submerged / total).toBeGreaterThan(0.5);
+  });
+
+  it('marks a water vertex as sea the same way in every facet around it, with both sea and fresh water present', () => {
+    const flagAt = new Map<string, number>();
+    let sea = 0;
+    let fresh = 0;
+    for (const cell of waterCells) {
+      const water = cell.geometry.getAttribute('aWater');
+      const pos = cell.geometry.getAttribute('position');
+      for (let i = 0; i < water.count; i += 1) {
+        const k = key(pos.getX(i), pos.getY(i), pos.getZ(i));
+        const flag = water.getY(i);
+        const seen = flagAt.get(k);
+        if (seen === undefined) flagAt.set(k, flag);
+        else expect(flag).toBe(seen);
+        if (flag === 1) sea += 1;
+        else fresh += 1;
+      }
+    }
+    expect(sea).toBeGreaterThan(1000);
+    expect(fresh).toBeGreaterThan(30);
+  });
+
+  it('colours the sea from the sea\'s state: a dead pond leaves it clear, and fouled sea water turns it', () => {
+    const channels = (hex: number) => new THREE.Color(hex);
+    const healthyPond = { dissolvedOxygen: 0.88, floatingCover: 0.08, underwaterLight: 0.84, submergedBiomass: 0.6, plantDetritus: 0.04 };
+    const deadPond = { dissolvedOxygen: 0, floatingCover: 1, underwaterLight: 0.04, submergedBiomass: 0, plantDetritus: 0.6 };
+
+    biome.applyPondState(healthyPond, { immediate: true, marineState: DEFAULT_MARINE_WATER_STATE });
+    const healthy = biome.getWaterVisualState();
+    biome.applyPondState(deadPond, { immediate: true, marineState: DEFAULT_MARINE_WATER_STATE });
+    const pondDied = biome.getWaterVisualState();
+
+    expect(pondDied.seaTintHex).toBe(healthy.seaTintHex);
+    expect(pondDied.tintHex).not.toBe(healthy.tintHex);
+    expect(channels(pondDied.tintHex).b).toBeLessThan(0.5);
+    const clearSea = channels(healthy.seaTintHex);
+    expect(Math.min(clearSea.r, clearSea.g, clearSea.b)).toBeGreaterThan(0.75);
+
+    biome.applyPondState(healthyPond, {
+      immediate: true,
+      marineState: { ...DEFAULT_MARINE_WATER_STATE, nitrateLoad: 0.9, turbidity: 0.8, dissolvedOxygenMgL: 1.5 },
+    });
+    const seaFouled = biome.getWaterVisualState();
+    const fouled = channels(seaFouled.seaTintHex);
+    expect(fouled.b).toBeLessThan(clearSea.b * 0.5);
+    expect(fouled.g).toBeGreaterThan(fouled.b);
+    expect(seaFouled.tintHex).not.toBe(healthy.tintHex);
   });
 });
