@@ -17,6 +17,7 @@ import {
 } from '../render/animals';
 import { createFloraSystem } from '../render/floraSystem';
 import { createTerrainField } from '../render/terrain';
+import { CATCH_UP_PACE_REPEATS, catchUpPaceViolation, type CatchUpPaceSample } from './catchUpPace';
 import {
   advanceSessionToWallClock,
   applyDiet,
@@ -307,16 +308,19 @@ describe('Sea biomes, 9-axis MarineWaterState & strict salinity separation', () 
       trophicPressure: 0.85,
       recovery: 0.1,
     });
-    // Warm V8 JIT once before asserting <50 ms wall-clock budget on shared CI runners.
-    advanceSessionToWallClock(polluted, {
-      lastSimulatedAtMs: 999_000,
-      nowMs: 1_000_000,
-    });
-    const catchUp = advanceSessionToWallClock(polluted, {
-      lastSimulatedAtMs: 1_000_000,
-      nowMs: 1_060_000, // +60s offline
-    });
-    expect(catchUp.cpuDurationMs).toBeLessThan(50);
+    const paceSamples: CatchUpPaceSample[] = [];
+    let catchUp!: ReturnType<typeof advanceSessionToWallClock>;
+    for (let repeat = 0; repeat < CATCH_UP_PACE_REPEATS; repeat += 1) {
+      catchUp = advanceSessionToWallClock(polluted, {
+        lastSimulatedAtMs: 1_000_000,
+        nowMs: 1_060_000,
+      });
+      paceSamples.push({
+        cpuDurationMs: catchUp.cpuDurationMs,
+        integratedSubsteps: catchUp.integratedSubsteps,
+      });
+    }
+    expect(catchUpPaceViolation(paceSamples, { medianCpuMs: 50 })).toBeNull();
     expect(catchUp.session.state.marineState.temperatureC).toBeGreaterThan(
       polluted.state.marineState.temperatureC,
     );

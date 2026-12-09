@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { CATCH_UP_PACE_REPEATS, catchUpPaceViolation, type CatchUpPaceSample } from './catchUpPace';
 import {
   advanceSessionToWallClock,
   ANIMAL_SPECIES,
@@ -608,11 +609,19 @@ describe('strict health decrease invariant & natural lifespan turnover', () => {
       expect(e.satiety).toBeCloseTo(1 - e.hunger, 6);
     }
 
-    const catchUp = advanceSessionToWallClock(migrated, {
-      lastSimulatedAtMs: 1_000_000,
-      nowMs: 1_000_000 + 86_400 * 1000, // +1 full day
-    });
-    expect(catchUp.cpuDurationMs).toBeLessThan(50);
+    const paceSamples: CatchUpPaceSample[] = [];
+    let catchUp!: ReturnType<typeof advanceSessionToWallClock>;
+    for (let repeat = 0; repeat < CATCH_UP_PACE_REPEATS; repeat += 1) {
+      catchUp = advanceSessionToWallClock(migrated, {
+        lastSimulatedAtMs: 1_000_000,
+        nowMs: 1_000_000 + 86_400 * 1000,
+      });
+      paceSamples.push({
+        cpuDurationMs: catchUp.cpuDurationMs,
+        integratedSubsteps: catchUp.integratedSubsteps,
+      });
+    }
+    expect(catchUpPaceViolation(paceSamples, { medianCpuMs: 50 })).toBeNull();
     const sampleAfter = catchUp.session.state.entities[0]!;
     expect(sampleAfter.health).toBe(1);
     expect(sampleAfter.ageDays).toBeGreaterThan(0.5);

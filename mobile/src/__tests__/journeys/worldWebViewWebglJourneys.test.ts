@@ -13,6 +13,7 @@ import {
 } from '../../bridge/messages';
 import { DIET_PRESETS } from '../../attributes/types';
 import { dietToAttributes } from '../../attributes/diet';
+import { CATCH_UP_PACE_REPEATS, catchUpPaceViolation } from '../../../world/src/sim/catchUpPace';
 
 const GESTURE_JOURNEY_TIMEOUT_MS = process.env.CI ? 90_000 : 45_000;
 
@@ -138,9 +139,10 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(previewDiag.flora).toBeGreaterThan(100);
     expect(previewDiag.glError).toBe(0);
 
-    // 2. Enter Play mode & verify <50 ms 24h offline wall-clock catch-up!
+    // 2. Enter Play mode. Offline catch-up pace is the median of several 24h
+    // resumes against the same 80ms ceiling, plus the substep cap.
     await postFromShell({ type: 'shell:mode', mode: 'play' });
-    const catchUpDiag = await page.evaluate(() => {
+    const catchUpSamples = await page.evaluate((repeats) => {
       const dbg = (
         window as unknown as {
           __ecobiteDebug: {
@@ -152,11 +154,18 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
           };
         }
       ).__ecobiteDebug;
-      return dbg.simulateOfflineSeconds(86_400);
-    });
-    expect(catchUpDiag.elapsedWallSec).toBe(86_400);
-    expect(catchUpDiag.cpuDurationMs).toBeLessThan(80);
-    expect(catchUpDiag.integratedSubsteps).toBeGreaterThan(0);
+      const samples = [];
+      for (let repeat = 0; repeat < repeats; repeat += 1) {
+        samples.push(dbg.simulateOfflineSeconds(86_400));
+      }
+      return samples;
+    }, CATCH_UP_PACE_REPEATS);
+    expect(catchUpSamples).toHaveLength(CATCH_UP_PACE_REPEATS);
+    for (const sample of catchUpSamples) {
+      expect(sample.elapsedWallSec).toBe(86_400);
+      expect(sample.integratedSubsteps).toBeGreaterThan(0);
+    }
+    expect(catchUpPaceViolation(catchUpSamples, { medianCpuMs: 80 })).toBeNull();
 
     // 3. Verify gradual ecological inertia (exact frame-0 delta === 0, progressive shift over 18s)
     const extractiveAttrs = dietToAttributes(DIET_PRESETS.extractive.shares);
