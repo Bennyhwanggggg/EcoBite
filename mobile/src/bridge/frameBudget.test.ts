@@ -37,7 +37,7 @@ describe('frame budget gate', () => {
 
   it('keeps p50 timing and strict counts, and does not budget timing p95', () => {
     expect(budgets.idle).toEqual({
-      jsMsP50Max: 40,
+      jsMsP50Max: 30,
       snapMsP50Max: 40,
       callsP95Max: 430,
       trianglesP95Max: 1050000,
@@ -79,7 +79,7 @@ describe('frame budget gate', () => {
   });
 
   it('fails when the median render-tick p50 leaves the CI band', () => {
-    const result = gateRepeats([sample({ js: 55 }), sample({ js: 48 }), sample({ js: 52 })], budgets);
+    const result = gateRepeats([sample({ js: 36 }), sample({ js: 22 }), sample({ js: 33 })], budgets);
     expect(result.violations.some((line) => line.includes('jsMs p50 median'))).toBe(true);
   });
 });

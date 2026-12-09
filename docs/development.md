@@ -110,7 +110,7 @@ npm run perf:gate
 
 Budgets live in one file, `mobile/world/perf-budgets.json`. What is gated:
 
-- Median across the repeats of `jsMs` p50 and `snapMs` p50, for idle and for the scripted pan. The ceilings are 40ms. The worst CI p50 of the unchanged bundle was 26.8ms for the render tick and 23.9ms for the snapshot, so 40ms clears that band. A full-globe height resample still lands near 470ms snapshot p50 and fails.
+- Median across the repeats of `jsMs` p50 and `snapMs` p50, for idle and for the scripted pan. The ceilings are unchanged: 30ms for the render tick and 40ms for the snapshot. The worst CI p50 of the unchanged bundle was 26.8ms for the render tick and 23.9ms for the snapshot, so neither ceiling has failed unchanged code. A full-globe height resample still lands near 470ms snapshot p50 and fails.
 - `callsP95Max` and `trianglesP95Max` on every repeat. These barely moved in CI (draw calls about 339–432, triangles about 844k–889k) and stay at the previous ceilings.
 - Floors (`animalsMin`, `capFloraMin`, `capAnimalsMin`) on every repeat, so one repeat that empties the globe still fails.
 
