@@ -11,6 +11,7 @@ import {
   type ShellToWorldMessage,
   type WorldToShellMessage,
 } from '../../bridge/messages';
+import { categorizeCallout } from '../../events/eventLog';
 import { DIET_PRESETS } from '../../attributes/types';
 import { dietToAttributes } from '../../attributes/diet';
 import { CATCH_UP_PACE_REPEATS, catchUpPaceViolation } from '../../../world/src/sim/catchUpPace';
@@ -106,10 +107,12 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     await bootWorldPage();
   }, 30_000);
 
+  // Closing a page that holds a software-GL world takes seconds on a slow runner, so the
+  // teardown gets the same allowance as the boot. It asserts nothing about the app.
   afterAll(async () => {
     await context?.close();
     await browser?.close();
-  });
+  }, 30_000);
 
   it('boots embedded 3D diorama cleanly at 430x932 with gl.getError() === 0, emits world:ready, and transitions into Play + 24h catch-up + gradual diet inertia', async () => {
     expect(worldMessages.some((m) => m.type === 'world:ready')).toBe(true);
@@ -660,6 +663,143 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       return gl ? gl.getError() : -1;
     });
     expect(glError).toBe(0);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it('Journey 10: every gap is caught up, and only one of ten minutes or more is reported as time away', async () => {
+    type DebugWindow = {
+      __ecobiteDebug: { getSession: () => { simTime: number }; advanceSeconds: (s: number) => void };
+      __moveWallClock: (ms: number) => void;
+    };
+    const SHORT_SEC = 177;
+    const LONG_SEC = 660;
+    const neutral = dietToAttributes(DIET_PRESETS.balanced.shares);
+    const environment = { seed: 4242 };
+
+    // A cold start, with a wall clock the test can move forward the way a suspended app's does.
+    await bootWorldPage();
+    await page.evaluate(() => {
+      const real = Date.now.bind(Date);
+      let ahead = 0;
+      Date.now = () => real() + ahead;
+      (window as unknown as DebugWindow).__moveWallClock = (ms) => {
+        ahead += ms;
+      };
+    });
+    const wallNow = () => page.evaluate(() => Date.now());
+    const passTime = (seconds: number) =>
+      page.evaluate(
+        (ms) => (window as unknown as DebugWindow).__moveWallClock(ms),
+        seconds * 1000,
+      );
+    const simTime = () =>
+      page.evaluate(() => (window as unknown as DebugWindow).__ecobiteDebug.getSession().simTime);
+
+    /** Away notices in the first snapshot the shell receives from at or after `fromSimTime`. */
+    const awayNoticesSince = async (fromSimTime: number): Promise<string[]> => {
+      const fresh = () =>
+        worldMessages.filter(
+          (m): m is Extract<WorldToShellMessage, { type: 'world:insights' }> =>
+            m.type === 'world:insights' && m.snapshot.simTime >= fromSimTime,
+        );
+      await expect.poll(() => fresh().length, { timeout: 10_000 }).toBeGreaterThan(0);
+      return fresh()
+        .at(-1)!
+        .snapshot.callouts.filter((c) => categorizeCallout(c.id) === 'time')
+        .map((c) => `${c.id}@${c.at}`);
+    };
+
+    // A world with a little history, saved.
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({
+      type: 'shell:load',
+      session: null,
+      environment,
+      attributes: neutral,
+      nowMs: await wallNow(),
+    });
+    await postFromShell({ type: 'shell:setAttributes', attributes: neutral, immediate: true });
+    await page.evaluate(() => (window as unknown as DebugWindow).__ecobiteDebug.advanceSeconds(3));
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:requestAutosave' });
+    await expect
+      .poll(() => worldMessages.some((m) => m.type === 'world:autosave'), { timeout: 10_000 })
+      .toBe(true);
+    const saved = worldMessages.find(
+      (m): m is Extract<WorldToShellMessage, { type: 'world:autosave' }> => m.type === 'world:autosave',
+    )!.session;
+
+    /** The title screen, then Continue World, on a save last simulated `gapSec` ago. */
+    const continueWorld = async (gapSec: number) => {
+      const nowMs = await wallNow();
+      const session = { ...saved, lastSimulatedAtMs: nowMs - gapSec * 1000 };
+      await postFromShell({ type: 'shell:mode', mode: 'preview' });
+      await postFromShell({ type: 'shell:load', session, environment });
+      await postFromShell({ type: 'shell:setAttributes', attributes: session.attributes });
+      await postFromShell({ type: 'shell:resume' });
+      await postFromShell({ type: 'shell:mode', mode: 'play' });
+      await postFromShell({
+        type: 'shell:load',
+        session,
+        environment,
+        savedAtMs: session.lastSimulatedAtMs,
+        nowMs,
+      });
+      await postFromShell({ type: 'shell:setAttributes', attributes: neutral });
+      await postFromShell({ type: 'shell:resume' });
+    };
+    const background = async (seconds: number) => {
+      await postFromShell({ type: 'shell:pause' });
+      await passTime(seconds);
+      await postFromShell({ type: 'shell:resume' });
+    };
+
+    // 1. Three minutes on the title screen: caught up, and silent.
+    await continueWorld(SHORT_SEC);
+    let reached = await simTime();
+    expect(reached).toBeGreaterThanOrEqual(saved.simTime + SHORT_SEC);
+    expect(await awayNoticesSince(reached)).toEqual([]);
+
+    // 2. The same save opened eleven minutes after it was last simulated: reported, once.
+    await continueWorld(LONG_SEC);
+    reached = await simTime();
+    expect(reached).toBeGreaterThanOrEqual(saved.simTime + LONG_SEC);
+    const afterLongLoad = await awayNoticesSince(reached);
+    expect(afterLongLoad).toHaveLength(1);
+
+    // 3. Three minutes in the background: caught up, and silent.
+    let before = await simTime();
+    await background(SHORT_SEC);
+    reached = await simTime();
+    expect(reached).toBeGreaterThanOrEqual(before + SHORT_SEC);
+    expect(await awayNoticesSince(reached)).toEqual(afterLongLoad);
+
+    // 4. Eleven minutes in the background: reported, once.
+    before = reached;
+    await background(LONG_SEC);
+    reached = await simTime();
+    expect(reached).toBeGreaterThanOrEqual(before + LONG_SEC);
+    const afterLongBackground = await awayNoticesSince(reached);
+    expect(afterLongBackground).toHaveLength(2);
+    expect(afterLongBackground[0]).toBe(afterLongLoad[0]);
+
+    // 5. A page suspended without being told (no pause reaches it) follows the same rule
+    // when its next frame arrives late.
+    before = reached;
+    await passTime(SHORT_SEC);
+    await expect.poll(simTime, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + SHORT_SEC);
+    reached = await simTime();
+    expect(await awayNoticesSince(reached)).toEqual(afterLongBackground);
+
+    before = reached;
+    await passTime(LONG_SEC);
+    await expect.poll(simTime, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + LONG_SEC);
+    reached = await simTime();
+    const afterLateFrame = await awayNoticesSince(reached);
+    expect(afterLateFrame).toHaveLength(3);
+    expect(afterLateFrame.slice(0, 2)).toEqual(afterLongBackground);
+
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);
