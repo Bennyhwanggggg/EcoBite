@@ -97,7 +97,9 @@ export function sampleGlobeLandform(
   const ridge = ridgedFbm3D(ux * 7.4, uy * 7.4, uz * 7.4, seed + 577, 3);
 
   let massif = 0;
-  for (const [mx, my, mz, startDot, heightScale] of MASSIFS) {
+  for (let i = 0; i < MASSIFS.length; i += 1) {
+    const row = MASSIFS[i]!;
+    const mx = row[0], my = row[1], mz = row[2], startDot = row[3], heightScale = row[4];
     const d = ux * mx + uy * my + uz * mz;
     if (d > startDot) {
       massif = Math.max(massif, smoothstep(startDot, 0.988, d) * (heightScale + ridge * 1.35));
@@ -107,8 +109,9 @@ export function sampleGlobeLandform(
   let lakeCarve = 0;
   let lakeRim = 0;
   let inlandLake = false;
-  for (const [lx, ly, lz] of INLAND_LAKES) {
-    const ld = ux * lx + uy * ly + uz * lz;
+  for (let i = 0; i < INLAND_LAKES.length; i += 1) {
+    const row = INLAND_LAKES[i]!;
+    const ld = ux * row[0] + uy * row[1] + uz * row[2];
     if (ld > 0.945) {
       inlandLake = true;
       lakeRim = Math.max(lakeRim, smoothstep(0.945, 0.968, ld) * 0.45);
@@ -117,7 +120,10 @@ export function sampleGlobeLandform(
   }
 
   let vent = -1;
-  for (const [vx, vy, vz] of VOLCANO_VENTS) vent = Math.max(vent, ux * vx + uy * vy + uz * vz);
+  for (let i = 0; i < VOLCANO_VENTS.length; i += 1) {
+    const row = VOLCANO_VENTS[i]!;
+    vent = Math.max(vent, ux * row[0] + uy * row[1] + uz * row[2]);
+  }
   const kettle = fbm3D(ux * 11.2, uy * 11.2, uz * 11.2, seed + 733, 2);
 
   out.landBase =

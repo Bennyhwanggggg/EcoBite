@@ -11,12 +11,21 @@ export function noise3D(x: number, y: number, z: number, seed: number): number {
   const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
   const tx = x - ix, ty = y - iy, tz = z - iz;
   const fx = tx * tx * (3 - 2 * tx), fy = ty * ty * (3 - 2 * ty), fz = tz * tz * (3 - 2 * tz);
-  const lerpX = (yOff: number, zOff: number) => {
-    const a = hash3(ix, iy + yOff, iz + zOff, seed);
-    return a + (hash3(ix + 1, iy + yOff, iz + zOff, seed) - a) * fx;
-  };
-  const c0 = lerpX(0, 0) + (lerpX(1, 0) - lerpX(0, 0)) * fy;
-  const c1 = lerpX(0, 1) + (lerpX(1, 1) - lerpX(0, 1)) * fy;
+  const x1 = ix + 1, y1 = iy + 1, z1 = iz + 1;
+  const c000 = hash3(ix, iy, iz, seed);
+  const c100 = hash3(x1, iy, iz, seed);
+  const c010 = hash3(ix, y1, iz, seed);
+  const c110 = hash3(x1, y1, iz, seed);
+  const c001 = hash3(ix, iy, z1, seed);
+  const c101 = hash3(x1, iy, z1, seed);
+  const c011 = hash3(ix, y1, z1, seed);
+  const c111 = hash3(x1, y1, z1, seed);
+  const c00 = c000 + (c100 - c000) * fx;
+  const c10 = c010 + (c110 - c010) * fx;
+  const c01 = c001 + (c101 - c001) * fx;
+  const c11 = c011 + (c111 - c011) * fx;
+  const c0 = c00 + (c10 - c00) * fy;
+  const c1 = c01 + (c11 - c01) * fy;
   return (c0 + (c1 - c0) * fz) * 2 - 1;
 }
 

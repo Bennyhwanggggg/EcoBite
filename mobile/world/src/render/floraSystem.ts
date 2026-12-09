@@ -39,7 +39,7 @@ import {
   orientOnSphereDirection,
   sphereDirectionToCoords,
 } from './sphereMath';
-import { createTerrainField, type TerrainField } from './terrain';
+import { createTerrainField, type TerrainField, type TerrainSample } from './terrain';
 
 const FLOATING_AQUATIC_SPECIES = new Set<FloraSpeciesId>([
   'white_water_lily',
@@ -356,6 +356,33 @@ export function createFloraSystem(options?: {
   const scratchMat = new THREE.Matrix4();
   const scratchColor = new THREE.Color();
   const whiteColor = new THREE.Color(0xffffff);
+  const swayEuler = new THREE.Euler();
+  const standSample = {
+    height: 0,
+    biome: 'grass' as TerrainSample['biome'],
+    lavaIntensity: 0,
+    ground: 'turf' as TerrainSample['ground'],
+  };
+  const floraSample: TerrainSample = {
+    height: 0,
+    waterDepth: 0,
+    lavaIntensity: 0,
+    grassBiomass: 0,
+    treeDensity: 0,
+    slope: 0,
+    biome: 'grass',
+    ground: 'turf',
+    lavaRing: 0,
+  };
+  const resolvedOut = {
+    ux: 0,
+    uy: 0,
+    uz: 0,
+    rx: 0,
+    rz: 0,
+    elevation: 0,
+    valid: true,
+  };
 
   // 64-Cell Spherical Biosphere Atlas: each cell covers ~13,680 sq ru (matching the 115x115 home patch)
   // and streams ~380 botanical stands into the active camera hemisphere with home-equivalent lush density!
@@ -558,6 +585,56 @@ export function createFloraSystem(options?: {
     return next;
   }
 
+  function rememberStandSample(stand: TrackedStand, sx: number, sy: number, sz: number): void {
+    const rev = terrain.sampleRevision;
+    if (
+      stand.hasSample &&
+      stand.sampleRevisionSeen === rev &&
+      Math.abs(stand.cacheUx - sx) < 1e-4 &&
+      Math.abs(stand.cacheUy - sy) < 1e-4 &&
+      Math.abs(stand.cacheUz - sz) < 1e-4
+    ) {
+      standSample.height = stand.cachedHeight;
+      standSample.biome = stand.cachedBiome;
+      standSample.lavaIntensity = stand.cachedLava;
+      standSample.ground = stand.cachedGround;
+      return;
+    }
+    terrain.fillSampleAtDirection(sx, sy, sz, floraSample);
+    stand.hasSample = true;
+    stand.sampleRevisionSeen = rev;
+    stand.cacheUx = sx;
+    stand.cacheUy = sy;
+    stand.cacheUz = sz;
+    stand.cachedHeight = floraSample.height;
+    stand.cachedBiome = floraSample.biome;
+    stand.cachedLava = floraSample.lavaIntensity;
+    stand.cachedGround = floraSample.ground;
+    standSample.height = floraSample.height;
+    standSample.biome = floraSample.biome;
+    standSample.lavaIntensity = floraSample.lavaIntensity;
+    standSample.ground = floraSample.ground;
+  }
+
+  function finishStand(
+    ux: number,
+    uy: number,
+    uz: number,
+    rx: number,
+    rz: number,
+    elevation: number,
+    valid: boolean,
+  ) {
+    resolvedOut.ux = ux;
+    resolvedOut.uy = uy;
+    resolvedOut.uz = uz;
+    resolvedOut.rx = rx;
+    resolvedOut.rz = rz;
+    resolvedOut.elevation = elevation;
+    resolvedOut.valid = valid;
+    return resolvedOut;
+  }
+
   function resolveStandElevation(
     stand: TrackedStand,
     growthScale: number,
@@ -574,59 +651,32 @@ export function createFloraSystem(options?: {
       ) {
         const tile = simGrid.tiles[stand.gridY * simGrid.width + stand.gridX];
         if (tile && tile.biome === 'lava') {
-          return { ux: stand.ux, uy: stand.uy, uz: stand.uz, rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
+          return finishStand(stand.ux, stand.uy, stand.uz, stand.rx, stand.rz, 0, false);
         }
         if (tile && tile.biome === 'snow_peak' && !stand.senescing) {
-          return { ux: stand.ux, uy: stand.uy, uz: stand.uz, rx: stand.rx, rz: stand.rz, elevation: 0, valid: false };
+          return finishStand(stand.ux, stand.uy, stand.uz, stand.rx, stand.rz, 0, false);
         }
       }
     }
 
     let ux = stand.ux, uy = stand.uy, uz = stand.uz;
     let rx = stand.rx, rz = stand.rz;
-    const readSample = (sx: number, sy: number, sz: number) => {
-      const rev = terrain.sampleRevision;
-      if (
-        stand.hasSample &&
-        stand.sampleRevisionSeen === rev &&
-        Math.abs(stand.cacheUx - sx) < 1e-4 &&
-        Math.abs(stand.cacheUy - sy) < 1e-4 &&
-        Math.abs(stand.cacheUz - sz) < 1e-4
-      ) {
-        return {
-          height: stand.cachedHeight,
-          biome: stand.cachedBiome,
-          lavaIntensity: stand.cachedLava,
-          ground: stand.cachedGround,
-        };
-      }
-      const fresh = terrain.sampleAtDirection(sx, sy, sz);
-      stand.hasSample = true;
-      stand.sampleRevisionSeen = rev;
-      stand.cacheUx = sx;
-      stand.cacheUy = sy;
-      stand.cacheUz = sz;
-      stand.cachedHeight = fresh.height;
-      stand.cachedBiome = fresh.biome;
-      stand.cachedLava = fresh.lavaIntensity;
-      stand.cachedGround = fresh.ground;
-      return fresh;
-    };
-    let sample = readSample(ux, uy, uz);
+    rememberStandSample(stand, ux, uy, uz);
+    const sample = standSample;
 
     if (
       sample.biome === 'lava' ||
       sample.lavaIntensity >= 0.32 ||
       (sample.biome === 'snow_peak' && !stand.senescing)
     ) {
-      return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
+      return finishStand(ux, uy, uz, rx, rz, 0, false);
     }
     // Off the home patch nothing simulates decline, so a plant leaves once its ground cannot root it.
     if (
       stand.isGlobal &&
       !groundSupportsFlora(sample.ground, FLORA_SPECIES_SPECS[stand.speciesId].layer)
     ) {
-      return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
+      return finishStand(ux, uy, uz, rx, rz, 0, false);
     }
 
     const spec = FLORA_CATALOG[stand.speciesId];
@@ -641,7 +691,7 @@ export function createFloraSystem(options?: {
           rz = tile.z * RENDER_HORIZONTAL_SCALE;
           coordsToSphereDirection(rx, rz, terrain.sphereRadius, scratchDir);
           ux = scratchDir.x; uy = scratchDir.y; uz = scratchDir.z;
-          sample = readSample(ux, uy, uz);
+          rememberStandSample(stand, ux, uy, uz);
         }
       }
       const wave = reduceMotion
@@ -649,15 +699,15 @@ export function createFloraSystem(options?: {
         : Math.sin(ux * 88 + elapsedTime * 1.85) *
           Math.cos(uz * 82 - elapsedTime * 1.45) *
           0.018;
-      return {
+      return finishStand(
         ux,
         uy,
         uz,
         rx,
         rz,
-        elevation: terrain.waterLevel + 0.026 + wave,
-        valid: sample.biome !== 'lava' && (!stand.isGlobal || sample.height <= terrain.waterLevel + 0.05),
-      };
+        terrain.waterLevel + 0.026 + wave,
+        String(standSample.biome) !== 'lava' && (!stand.isGlobal || standSample.height <= terrain.waterLevel + 0.05),
+      );
     }
 
     if (SUBMERGED_AQUATIC_SPECIES.has(stand.speciesId)) {
@@ -669,17 +719,17 @@ export function createFloraSystem(options?: {
           rz = tile.z * RENDER_HORIZONTAL_SCALE;
           coordsToSphereDirection(rx, rz, terrain.sphereRadius, scratchDir);
           ux = scratchDir.x; uy = scratchDir.y; uz = scratchDir.z;
-          sample = readSample(ux, uy, uz);
+          rememberStandSample(stand, ux, uy, uz);
         }
       }
       if (stand.isGlobal && sample.height > terrain.waterLevel - 0.08) {
-        return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
+        return finishStand(ux, uy, uz, rx, rz, 0, false);
       }
       const maxBase = terrain.waterLevel - scaledHeight - 0.06;
       const bedBase = sample.height + 0.04;
       const depthFloor = stand.speciesId === 'giant_kelp' ? 2.6 : 1.35;
       const elevation = Math.min(maxBase, Math.max(bedBase, terrain.waterLevel - depthFloor));
-      return { ux, uy, uz, rx, rz, elevation, valid: elevation < terrain.waterLevel - 0.08 };
+      return finishStand(ux, uy, uz, rx, rz, elevation, elevation < terrain.waterLevel - 0.08);
     }
 
     if (EMERGENT_WETLAND_SPECIES.has(stand.speciesId)) {
@@ -687,20 +737,31 @@ export function createFloraSystem(options?: {
         sample.height >= terrain.waterLevel
           ? sample.height - 0.02
           : Math.max(sample.height, terrain.waterLevel - scaledHeight * 0.35);
-      return { ux, uy, uz, rx, rz, elevation, valid: true };
+      return finishStand(ux, uy, uz, rx, rz, elevation, true);
     }
 
     if (stand.isGlobal && sample.height < terrain.waterLevel + 0.02) {
-      return { ux, uy, uz, rx, rz, elevation: 0, valid: false };
+      return finishStand(ux, uy, uz, rx, rz, 0, false);
     }
     const elevation = Math.max(terrain.waterLevel - 0.01, sample.height - 0.03);
-    return { ux, uy, uz, rx, rz, elevation, valid: true };
+    return finishStand(ux, uy, uz, rx, rz, elevation, true);
   }
 
-  function uploadInstances(elapsedTime: number, reduceMotion: boolean): void {
-    const grouped = new Map<FloraSpeciesId, TrackedStand[]>();
+  const groupedStands = new Map<FloraSpeciesId, TrackedStand[]>();
+  const standIdScratch: string[] = [];
+  const collectStandId = (_stand: TrackedStand, id: string): void => {
+    standIdScratch.push(id);
+  };
 
-    for (const [id, stand] of [...activeStands.entries()]) {
+  function uploadInstances(elapsedTime: number, reduceMotion: boolean): void {
+    for (const list of groupedStands.values()) list.length = 0;
+    standIdScratch.length = 0;
+    activeStands.forEach(collectStandId);
+
+    for (let standI = 0; standI < standIdScratch.length; standI += 1) {
+      const id = standIdScratch[standI]!;
+      const stand = activeStands.get(id);
+      if (!stand) continue;
       const growthScale =
         (0.22 + 0.78 * stand.displayGrowth) *
         stand.jitterScale *
@@ -722,13 +783,16 @@ export function createFloraSystem(options?: {
       stand.rz = resolved.rz;
       stand.elevation = resolved.elevation;
 
-      const list = grouped.get(stand.speciesId);
-      if (list) list.push(stand);
-      else grouped.set(stand.speciesId, [stand]);
+      let list = groupedStands.get(stand.speciesId);
+      if (!list) {
+        list = [];
+        groupedStands.set(stand.speciesId, list);
+      }
+      list.push(stand);
     }
 
     for (const [speciesId, bucket] of buckets.entries()) {
-      if (!grouped.has(speciesId)) {
+      if (!groupedStands.has(speciesId)) {
         for (const m of [
           bucket.structureMesh,
           bucket.foliageMesh,
@@ -745,7 +809,7 @@ export function createFloraSystem(options?: {
 
     const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
 
-    for (const [speciesId, list] of grouped.entries()) {
+    for (const [speciesId, list] of groupedStands) {
       const bucket = ensureBucket(speciesId, list.length);
       const { proto } = bucket;
       const { spec } = proto;
@@ -811,9 +875,8 @@ export function createFloraSystem(options?: {
         if (bucket.foliageMesh && !winterBare && detailed) {
           subQuat.copy(baseQuat);
           if (stress > 0.02 && !isFloating && !isCoralSpecies(speciesId)) {
-            tiltQuat.setFromEuler(
-              new THREE.Euler(stress * 0.14, 0, -stress * 0.18),
-            );
+            swayEuler.set(stress * 0.14, 0, -stress * 0.18);
+            tiltQuat.setFromEuler(swayEuler);
             subQuat.multiply(tiltQuat);
           }
           const yScale =
@@ -1144,7 +1207,7 @@ export function createFloraSystem(options?: {
     }
 
     const simGrid = terrain.getSimGrid();
-    for (const [id, tracked] of [...activeStands.entries()]) {
+    for (const [id, tracked] of activeStands) {
       if (seenIds.has(id)) continue;
 
       const tile =
@@ -1294,7 +1357,12 @@ export function createFloraSystem(options?: {
     lastElapsedTime = elapsedTime;
     let anyDamped = false;
 
-    for (const [id, stand] of [...activeStands.entries()]) {
+    standIdScratch.length = 0;
+    activeStands.forEach(collectStandId);
+    for (let standI = 0; standI < standIdScratch.length; standI += 1) {
+      const id = standIdScratch[standI]!;
+      const stand = activeStands.get(id);
+      if (!stand) continue;
       if (reduceMotion) {
         if (stand.senescing) {
           activeStands.delete(id);
@@ -1361,7 +1429,9 @@ export function createFloraSystem(options?: {
     }
 
     animAccum += dt;
-    if (anyDamped || needsMatrixUpload || animAccum >= 0.05) {
+    if (
+      (anyDamped || needsMatrixUpload || animAccum >= 0.05)
+    ) {
       animAccum = 0;
       uploadInstances(elapsedTime, false);
     }

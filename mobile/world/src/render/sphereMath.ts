@@ -132,6 +132,7 @@ export function sphereDirectionToCoords(
   uy: number,
   uz: number,
   sphereRadius: number,
+  out: { x: number; z: number } = { x: 0, z: 0 },
 ): { x: number; z: number } {
   const inv = 1 / (Math.hypot(ux, uy, uz) || 1);
   const nx = ux * inv;
@@ -140,10 +141,14 @@ export function sphereDirectionToCoords(
   const alpha = Math.acos(ny);
   const horiz = Math.hypot(nx, nz);
   if (horiz < 1e-8) {
-    return alpha > Math.PI * 0.5 ? { x: Math.PI * sphereRadius, z: 0 } : { x: 0, z: 0 };
+    out.x = alpha > Math.PI * 0.5 ? Math.PI * sphereRadius : 0;
+    out.z = 0;
+    return out;
   }
   const s = (alpha * sphereRadius) / horiz;
-  return { x: nx * s, z: nz * s };
+  out.x = nx * s;
+  out.z = nz * s;
+  return out;
 }
 
 /** Position in `localRoot` space where sphere center is `(0, -sphereRadius, 0)`. */

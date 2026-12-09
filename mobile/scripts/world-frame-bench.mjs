@@ -193,7 +193,7 @@ try {
   console.error(
     [
       `frame-budget repeats ${repeats.length}`,
-      `idle js p50 [${nums(repeats, 'idle', 'jsMs', 'p50')}] median ${gated.idle.jsMsP50}`,
+      `idle js p50 [${nums(repeats, 'idle', 'jsMs', 'p50')}] median ${gated.idle.jsMsP50} worst ${gated.idle.jsMsP50Worst}`,
       `idle js p95 [${nums(repeats, 'idle', 'jsMs', 'p95')}] best ${gated.idle.jsMsP95}`,
       `idle snap p50 [${nums(repeats, 'idle', 'snapMs', 'p50')}] median ${gated.idle.snapMsP50}`,
       `idle snap p95 [${nums(repeats, 'idle', 'snapMs', 'p95')}] best ${gated.idle.snapMsP95}`,

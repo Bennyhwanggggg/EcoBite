@@ -38,6 +38,12 @@ export function median(values) {
   return (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+function worst(values) {
+  const finite = values.filter((n) => Number.isFinite(n));
+  if (finite.length === 0) return null;
+  return Math.max(...finite);
+}
+
 /** Lowest finite sample. One noisy repeat does not set the tail budget. */
 export function best(values) {
   const finite = values.filter((n) => Number.isFinite(n));
@@ -137,6 +143,9 @@ export function gateRepeats(repeats, budgets) {
       jsMsP95Max: cap.jsMsP95Max,
       snapMsP95Max: cap.snapMsP95Max,
     };
+    if (phase === 'idle') {
+      gated[phase].jsMsP50Worst = round(worst(repeats.map((result) => result[phase].jsMs.p50)));
+    }
     if (jsMsP50 == null || jsMsP50 > cap.jsMsP50Max) {
       violations.push(`${phase} jsMs p50 median ${round(jsMsP50)} exceeds ${cap.jsMsP50Max}`);
     }
