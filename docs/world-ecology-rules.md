@@ -202,7 +202,31 @@ Because live play and the catch-up share one number, a world reopened after days
 
 **What this replaced.** Hunger used to rise for every animal all the time, a predator had to make a kill about every 90 seconds, and nothing protected scarce prey. A new world lost 14 of its 23 species within 12 minutes of play. The recolonisation countdown was floored at 0.25 seconds and could never reach zero, so no migrant ever arrived. The catch-up restocked every species to capacity on each reopen, and play starved or ate them again within minutes.
 
-**Not modelled.** The pond's oxygen is its own model and is not balanced by these rules. In a default world floating plants cover the pond within two minutes of play and dissolved oxygen falls to zero and stays there, which holds fish at one or two.
+## The pond
+
+**What the real world does.** A shallow pond sits in one of two states. In clear water, rooted plants hold the bed and the margins: submerged weed beds below, floating-leaved lilies above, with open water between. Free-floating plants such as duckweed take their nutrients from the water, not the sediment, so they stay sparse until runoff enriches it. Then they close into a mat, the mat takes the light, the weed beds below die, and the pond stays that way until the nutrients fall again [36]. The water under a mat loses its oxygen: the mat blocks exchange with the air and vents its own oxygen upward, and nothing photosynthesises in the dark below it, while decay and respiration carry on [36][37]. Oxygen crosses an open surface at a rate proportional to how far the water is below saturation, and decaying matter draws it down in proportion to how much there is [38].
+
+**How EcoBite encodes it** (`sim/flora.ts`):
+
+- **Cover the water feeds.** `sustainableFloatingCover(pollution)` is the share of the surface all floating plants can hold between them: 0.45 in clean water, rising with pollution to 0.97. Lilies and lotus keep to 0.45 whatever the water carries. Duckweed gets what the nutrients add beyond the pads: nothing in clean water, the rest of the surface in enriched water.
+- **Easing toward it.** Each floating stand grows or thins in proportion to its size toward that cover, over about 40 seconds. A patch the water no longer feeds thins away and is removed. Because every stand moves by the same proportion, the surface lands on the cover and does not overshoot it, in a twentieth of a second or in hours of away time.
+- **One stand per layer.** A pond tile can carry one emergent, one floating and one submerged stand. Surface plants do not take the bed, so weed beds root again under them once the light returns.
+- **Oxygen.** It is drawn toward saturation across the open surface (less under cover, more where recovery is high and pollution low) and toward a little above saturation by weed beds in the light. It is drawn down by plant and fish respiration, by decaying detritus and by the load runoff carries. Every term is a rate, and the balance is solved over the step, so oxygen settles over about a minute and runs low under a mat without sticking at zero.
+
+**What that gives.** With no animals changed and only the diet attributes varied, on seed 20261128:
+
+| Diet | Floating cover | Oxygen | Weed beds | Fish the pond feeds |
+| --- | --- | --- | --- | --- |
+| Default (pollution 0.15) | 0.46 | 0.74 | on every water tile | 8 |
+| Pollution 0.45 | 0.65 | about 0.48 | thin, dying back and resprouting | 5 |
+| Pollution 0.60 | 0.83 | 0.32 | gone | 3 |
+| Heavy (pollution 0.78), seven minutes in | 0.93 | 0.24 | gone | 1 to 2 |
+
+A heavy diet takes about four minutes to push oxygen under the low-oxygen notice line (0.38), and a plant-forward diet brings it back above 0.6 in about two.
+
+**What this replaced.** Oxygen was added and subtracted per second from terms that did not balance: a newly generated pond's own sinks outweighed its sources, so in a default world oxygen fell from 0.82 to under 0.1 in fifteen seconds. Nothing limited floating plants, so they covered the surface within two minutes, the weed beds died in the dark, and the pond held at zero oxygen with one to three fish. Over away time the same sums were multiplied by hours and pinned at zero or one.
+
+**Not modelled.** There is one pond state for all fresh water on the home patch. Phytoplankton, the day and night swing in oxygen, stratification and sediment nutrient release are left out. The detritus pool decays within seconds, so a die-off sags oxygen briefly and does not feed a lasting one.
 
 ## Saved worlds
 
@@ -229,6 +253,8 @@ Version 1 was not kept as a selectable generator. Its output is what this work s
 | `world/src/__tests__/fuzz/worldEcologyDrawnFuzz.test.ts` (CI fuzz step) | What is drawn: every pair of terrain facets sharing an edge, on 6 seeds by 3 diets, including the home and globe seam. Facets sampled at their true centre. A scene rebuilt from a save matches, facet for facet, the one kept up to date through play. Globe flora, grass tufts, boulders, snags and creature homes against ground |
 | `world/src/__tests__/fuzz/reopenedWorldFuzz.test.ts` (CI fuzz step) | Benny's simulator save, reopened after 2.26 days: every species at its sustainable head-count on a fast and a slow device, then four minutes of play with no species lost, the total within 15% of the loaded count, and no starvation. The same save opened with no time away refills from 29 animals to over 70 in three minutes, every species the habitat feeds back, one migrant at a time. Two new worlds keep all 23 species through play. A heavy diet still thins wildlife over minutes by starvation, down to what the poorer habitat feeds, and a plant-forward one brings it back. Health never falls without an attack, lava or starvation |
 | `world/src/sim/populationBalance.test.ts` | The head-count and refuge tables. A predator with nothing to hunt stays alive within capacity. Exactly the excess starves, in waves, and the rest keep full health. Prey at their refuge are left alone in contact with a predator. An emptied world is recolonised to a pair of each species it can carry, one migrant a step, and a single-sex group gets the other sex |
+| `world/src/__tests__/fuzz/pondBalanceFuzz.test.ts` (CI fuzz step) | Two new worlds played for ten and four minutes: oxygen stays above 0.6, floating cover under 0.6, the weed beds and the fish hold, and no low-oxygen notice is due. A heavy diet closes the surface and takes oxygen under 0.3 and fish with it over seven minutes, by starvation, with no ten seconds moving oxygen by more than 0.1; a plant-forward diet then restores cover, oxygen, weed beds and fish. Benny's choked pond (cover 1, oxygen 0) recovers in play and lands on the same pond after a day away, on a fast and a slow device. Health never falls without a predator in contact, lava or starvation |
+| `world/src/sim/pondBalance.test.ts` | The cover table and the rooted and free-floating shares. A generated pond left to itself stays open and oxygenated. A weed bed roots under surface plants on a full tile, one stand per layer. One step of six hours ends on the same pond as ten minutes of twentieth-of-a-second steps, and repeated three-hour steps do not swing the cover |
 | `world/src/environment/environment.test.ts` | The rule pass on a hand-made bad map. Version 2 pinned. Identical environment after a cold restart, through diet and health changes, and for older saves. A different one only for a different seed |
 | `src/state/useGameController.environment.test.tsx` | The shell names one seed per instance, across a cold restart, background and foreground, the ten-minute refresh, meals and health. Reset draws exactly one new seed and persists it at once. Older save shapes keep their world's seed |
 | `src/__tests__/journeys/worldWebViewWebglJourneys.test.ts`, Journey 9 | The real bundle in a browser: one world generated per instance, restored after a cold restart with the same landforms, replaced only by reset |
@@ -276,3 +302,6 @@ CHROME_PATH=/path/to/chrome node scripts/world-ecology-shot.mjs out.png
 33. Carrying capacity. <https://en.wikipedia.org/wiki/Carrying_capacity>
 34. Holling, C. S. (1959). The components of predation as revealed by a study of small-mammal predation of the European pine sawfly. *The Canadian Entomologist* 91, 293–320. Summary of functional response types: <https://en.wikipedia.org/wiki/Functional_response>
 35. Levins, R. (1969). Some demographic and genetic consequences of environmental heterogeneity for biological control. *Bulletin of the Entomological Society of America* 15, 237–240. Summary: <https://en.wikipedia.org/wiki/Metapopulation>
+36. Scheffer, M., Szabó, S., Gragnani, A., van Nes, E. H., Rinaldi, S., Kautsky, N., Norberg, J., Roijackers, R. M. M. and Franken, R. J. M. (2003). Floating plant dominance as a stable state. *Proceedings of the National Academy of Sciences* 100 (7), 4040–4045. <https://doi.org/10.1073/pnas.0737918100>
+37. Hypoxia (environmental). <https://en.wikipedia.org/wiki/Hypoxia_(environmental)>
+38. Streeter, H. W. and Phelps, E. B. (1925). A study of the pollution and natural purification of the Ohio River, III. *Public Health Bulletin* 146. Summary: <https://en.wikipedia.org/wiki/Streeter%E2%80%93Phelps_equation>

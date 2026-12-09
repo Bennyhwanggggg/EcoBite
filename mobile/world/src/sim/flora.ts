@@ -113,6 +113,62 @@ export const DEFAULT_POND_WATER_STATE: PondWaterState = {
   underwaterLight: 0.72,
 };
 
+/**
+ * Surface share that water lilies and lotus hold. They root in the bed and feed from the
+ * sediment, so the water's nutrients do not limit them; their own pads do.
+ */
+export const ROOTED_FLOATING_COVER = 0.45;
+
+/** Seconds over which a floating mat spreads or thins toward the cover its water feeds. */
+export const FLOATING_COVER_TAU_SEC = 40;
+
+/** Base rate of the pond's oxygen exchange, per second. Oxygen settles over about a minute. */
+const POND_OXYGEN_RATE_PER_SEC = 0.016;
+
+/**
+ * Plants whose leaves lie on the pond surface, and how much of it a full-grown stand of
+ * each shades: duckweed as a closed mat, water-lily pads, and the lotus's floating leaves
+ * below its raised ones.
+ */
+const SURFACE_COVER_WEIGHT: Partial<Record<FloraSpeciesId, number>> = {
+  common_duckweed: 1.45,
+  white_water_lily: 0.95,
+  sacred_lotus: 0.55,
+};
+
+/**
+ * Share of the pond surface that floating plants of every kind can hold between them.
+ * Duckweed floats free and takes its nutrients from the water, so runoff sets the ceiling:
+ * in clean water the rooted lilies and lotus have the surface to themselves, and in
+ * enriched water duckweed closes the gaps between them into a mat.
+ */
+export function sustainableFloatingCover(pollution: number): number {
+  return clamp(0.08 + pollution * 1.25, ROOTED_FLOATING_COVER, 0.97);
+}
+
+/** How much of the pond surface the rooted and the free-floating plants each shade now. */
+export type PondSurfaceCover = { rooted: number; free: number };
+
+function surfaceCoverDenominator(shallowCount: number, waterTileCount: number): number {
+  return Math.max(1, shallowCount * 0.65 + waterTileCount * 0.35);
+}
+
+/**
+ * How far each kind of floating plant is from the cover its water feeds: above 1 there is
+ * room to spread, below 1 the surface holds more than the water feeds. Rooted plants keep
+ * to their own share; duckweed has whatever the water's nutrients add beyond the pads.
+ */
+export function floatingSurfaceShares(
+  cover: PondSurfaceCover,
+  pollution: number,
+): { rooted: number; free: number } {
+  const freeRoom = Math.max(0, sustainableFloatingCover(pollution) - cover.rooted);
+  return {
+    rooted: clamp(ROOTED_FLOATING_COVER / Math.max(0.02, cover.rooted), 0, 4),
+    free: clamp(freeRoom / Math.max(0.02, cover.free), 0, 4),
+  };
+}
+
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
@@ -493,6 +549,8 @@ export type FloraEvalContext = {
   grassCompetition?: number;
   seasonPhase?: number;
   pollution?: number;
+  /** For a floating pond plant, its `floatingSurfaceShares` value. Unset means unlimited room. */
+  surfaceShare?: number;
 };
 
 function wetlandZoneAffinity(
@@ -709,8 +767,12 @@ export function evaluateFloraPerformance(
     (zonationFactor < 0.15 ? 0.55 : 0) +
     (spec.id === 'sphagnum_moss' && pollution > 0.6 ? (pollution - 0.6) * 0.8 : 0);
 
+  // Floating plants stop spreading once the surface holds what its water feeds.
+  const surfaceRoom =
+    ctx.surfaceShare === undefined ? 1 : clamp01(1 - 1 / Math.max(ctx.surfaceShare, 0.01));
+
   const positiveGrowth =
-    spec.growthRate * resourceProduct * (1 - standGrowth * 0.45);
+    spec.growthRate * resourceProduct * (1 - standGrowth * 0.45) * surfaceRoom;
   const growthLoss = Math.max(0, totalStress - 0.16) * 0.085;
   const growthDeltaPerSec = positiveGrowth - growthLoss;
 
@@ -968,19 +1030,17 @@ export function computePondMetricsFromStands(
   for (const stand of stands) {
     const spec = FLORA_SPECIES_SPECS[stand.speciesId];
     const vigor = stand.growth * stand.health;
-    if (spec.id === 'common_duckweed') {
-      floatSum += vigor * 1.45;
-    } else if (spec.id === 'white_water_lily') {
-      floatSum += vigor * 0.95;
-    } else if (spec.id === 'sacred_lotus') {
-      floatSum += vigor * 0.55;
+    const surfaceWeight = SURFACE_COVER_WEIGHT[spec.id];
+    if (surfaceWeight !== undefined) {
+      floatSum += vigor * surfaceWeight;
     } else if (spec.layer === 'submerged_aquatic') {
       subSum += vigor * 1.35;
     }
   }
 
-  const shallowDenom = Math.max(1, shallowCount * 0.65 + waterTileCount * 0.35);
-  const floatingCover = clamp01(floatSum / shallowDenom);
+  const floatingCover = clamp01(
+    floatSum / surfaceCoverDenominator(shallowCount, waterTileCount),
+  );
   const submergedBiomass = clamp01(subSum / Math.max(1, waterTileCount * 0.55));
   const surfaceLight = 0.92;
   const shadingTransmittance = Math.pow(
@@ -1021,15 +1081,18 @@ export function stepPondWaterState(
       (targetMetrics.submergedBiomass - prev.submergedBiomass) * coverBlend,
   );
 
-  const detritusDecay =
-    prev.plantDetritus * (0.14 + attrs.recovery * (1 - attrs.pollution) * 0.12) * dt;
-  const runoffDetritus = attrs.pollution * 0.015 * dt;
+  // Every balance below is solved over the step rather than added per second, so a step of a
+  // twentieth of a second and a step of hours of away time end on the same pond.
+  const detritusDecayRate = 0.14 + attrs.recovery * (1 - attrs.pollution) * 0.12;
+  const detritusKept = Math.exp(-detritusDecayRate * dt);
   const boundedDetritusInput = Math.min(
     0.022 * Math.max(1, dt / 0.05),
     newDetritusInput,
   );
+  const detritusInputRate = attrs.pollution * 0.015 + boundedDetritusInput / Math.max(dt, 1e-6);
   const plantDetritus = clamp01(
-    prev.plantDetritus + boundedDetritusInput + runoffDetritus - detritusDecay,
+    prev.plantDetritus * detritusKept +
+      (detritusInputRate / detritusDecayRate) * (1 - detritusKept),
   );
 
   const surfaceLight = 0.92;
@@ -1049,35 +1112,37 @@ export function stepPondWaterState(
     prev.underwaterLight + (instantaneousLight - prev.underwaterLight) * lightBlend,
   );
 
-  // Oxygen sources: submerged macrophyte photosynthesis + open-surface atmospheric reaeration
-  // + clean riparian stream inflow when recovery is high and pollution is low.
+  // Oxygen enters across the open surface, toward saturation, faster where clean streams
+  // feed the pond, and from the weed beds photosynthesising in the light below. A floating
+  // mat seals the surface and vents its own oxygen to the air. Reaeration is first order in
+  // the oxygen deficit, as in the Streeter-Phelps balance.
   const saturationDO = clamp(0.88 - summerWarmth * 0.1, 0.72, 0.94);
   const riparianReaerationBoost = 1 + attrs.recovery * (1 - attrs.pollution) * 0.55;
-  const reaeration =
-    0.28 *
-    riparianReaerationBoost *
-    (1 - floatingCover * 0.8) *
-    (saturationDO - prev.dissolvedOxygen);
-  const photosynthesisO2 =
-    submergedBiomass * underwaterLight * 0.42;
+  const reaerationRate = riparianReaerationBoost * (1 - floatingCover * 0.9);
+  const photosynthesisRate = submergedBiomass * underwaterLight * 1.2;
 
-  // Oxygen sinks: live plant respiration + microbial detritus decomposition (BOD) + fish respiration.
-  const plantRespirationO2 =
-    submergedBiomass * 0.11 + floatingCover * 0.16;
-  const detritusBodO2 =
-    plantDetritus * 0.54 * (1 + summerWarmth * 0.35 + attrs.pollution * 0.45);
-  const fishRespO2 = Math.min(0.12, fishCount * 0.004);
+  // Oxygen leaves through the respiration of plants and fish and the decay of dead matter.
+  // Each draws in proportion to the oxygen that is there, so the pond runs low, not dry.
+  const plantRespirationRate = submergedBiomass * 0.08 + floatingCover * 0.12;
+  const detritusDecayDemand =
+    plantDetritus * 1.5 * (1 + summerWarmth * 0.35 + attrs.pollution * 0.45);
+  // Runoff carries its own load of organic matter and of nutrients that feed decay.
+  const runoffDemand = attrs.pollution * 0.3;
+  const fishRespirationRate = Math.min(0.12, fishCount * 0.004);
+  const demandRate =
+    plantRespirationRate + detritusDecayDemand + runoffDemand + fishRespirationRate;
 
-  const dO2 =
-    (reaeration +
-      photosynthesisO2 -
-      plantRespirationO2 -
-      detritusBodO2 -
-      fishRespO2) *
-    dt;
+  const exchangeRate = reaerationRate + photosynthesisRate + demandRate;
+  const settledOxygen =
+    exchangeRate > 0
+      ? (reaerationRate * saturationDO + photosynthesisRate) / exchangeRate
+      : prev.dissolvedOxygen;
+  const oxygenKept = Math.exp(-POND_OXYGEN_RATE_PER_SEC * exchangeRate * dt);
 
   return {
-    dissolvedOxygen: clamp01(prev.dissolvedOxygen + dO2),
+    dissolvedOxygen: clamp01(
+      settledOxygen + (prev.dissolvedOxygen - settledOxygen) * oxygenKept,
+    ),
     floatingCover,
     submergedBiomass,
     plantDetritus,
@@ -1296,6 +1361,8 @@ export function stepFloraState(opts: {
   const grassVigourGrid = new Float32Array(width * height);
   const standCountGrid = new Uint8Array(width * height);
   const tileLayersGrid = new Map<number, Set<FloraLayer>>();
+  let rootedSurfaceSum = 0;
+  let freeSurfaceSum = 0;
   for (const stand of opts.floraStands) {
     if (
       stand.gridX < 0 ||
@@ -1320,19 +1387,43 @@ export function stepFloraState(opts: {
         stand.growth * stand.health * spec.competitiveVigour,
       );
     }
+    const surfaceWeight = SURFACE_COVER_WEIGHT[stand.speciesId];
+    if (surfaceWeight !== undefined) {
+      const shaded = stand.growth * stand.health * surfaceWeight;
+      if (stand.speciesId === 'common_duckweed') freeSurfaceSum += shaded;
+      else rootedSurfaceSum += shaded;
+    }
   }
 
   const nextStands: FloraStand[] = [];
   let aquaticDetritusInput = 0;
   let pondWarmthSum = 0;
   let pondTileCount = 0;
+  let pondShallowCount = 0;
   for (let i = 0; i < tiles.length; i += 1) {
     if (isFreshwaterBiome(tiles[i]!.biome)) {
       pondWarmthSum += tileMicroclimates[i]!.summerHeat;
       pondTileCount += 1;
+      if (tiles[i]!.biome === 'water_shallow') pondShallowCount += 1;
     }
   }
   const avgPondWarmth = pondTileCount > 0 ? pondWarmthSum / pondTileCount : 0.5;
+
+  const surfaceDenominator = surfaceCoverDenominator(pondShallowCount, pondTileCount);
+  const surfaceShares = floatingSurfaceShares(
+    {
+      rooted: clamp01(rootedSurfaceSum / surfaceDenominator),
+      free: clamp01(freeSurfaceSum / surfaceDenominator),
+    },
+    attrs.pollution,
+  );
+  const surfaceShareOf = (speciesId: FloraSpeciesId): number | undefined =>
+    SURFACE_COVER_WEIGHT[speciesId] === undefined
+      ? undefined
+      : speciesId === 'common_duckweed'
+        ? surfaceShares.free
+        : surfaceShares.rooted;
+  const surfaceEased = 1 - Math.exp(-dt / FLOATING_COVER_TAU_SEC);
 
   const phenologyBlend = 1 - Math.exp(-0.45 * dt);
   const bleachBlend = 1 - Math.exp(-0.18 * dt);
@@ -1363,6 +1454,7 @@ export function stepFloraState(opts: {
     let floweringTarget = 0;
     let fruitingTarget = 0;
     let bleachingTarget = prev.bleaching ?? 0;
+    let surfaceShare: number | undefined;
 
     if (
       tile.biome === 'snow_peak' ||
@@ -1397,11 +1489,13 @@ export function stepFloraState(opts: {
       growthDeltaPerSec = -0.08;
       healthDeltaPerSec = -0.38;
     } else {
+      surfaceShare = isFreshwaterBiome(tile.biome) ? surfaceShareOf(prev.speciesId) : undefined;
       const perf = evaluateFloraPerformance(spec, climate, prev.growth, {
         pondState: opts.pondState,
         grassCompetition: grassVigourGrid[idx]!,
         seasonPhase,
         pollution: attrs.pollution,
+        surfaceShare,
       });
       growthDeltaPerSec = perf.growthDeltaPerSec;
       healthDeltaPerSec = perf.healthDeltaPerSec;
@@ -1414,11 +1508,32 @@ export function stepFloraState(opts: {
       healthDeltaPerSec < 0 && nextHealth < 0.38
         ? (0.38 - nextHealth) * 0.09 * dt
         : 0;
-    const nextGrowth = clamp(
+    let nextGrowth = clamp(
       prev.growth + growthDeltaPerSec * dt - senescenceShrink,
       0.03,
       1,
     );
+
+    // Floating plants ease toward the cover their water feeds: they spread no faster than
+    // that, and thin back when the surface holds more than the water can feed. Each stand
+    // moves in proportion to its size, so the whole surface lands on that cover without
+    // overshooting it, however long the step.
+    if (surfaceShare !== undefined) {
+      const fairGrowth = clamp(prev.growth * (1 + (surfaceShare - 1) * surfaceEased), 0.03, 1);
+      nextGrowth = Math.min(
+        nextGrowth,
+        surfaceShare >= 1 ? Math.max(prev.growth, fairGrowth) : fairGrowth,
+      );
+      if (nextGrowth < prev.growth) {
+        // Fronds that die back sink and rot.
+        aquaticDetritusInput += (prev.growth - nextGrowth) * prev.health * 0.08;
+      }
+      if (surfaceShare < 1 && nextGrowth <= 0.035) {
+        // A patch the water no longer feeds thins away to nothing.
+        standCountGrid[idx] = Math.max(0, standCountGrid[idx]! - 1);
+        continue;
+      }
+    }
 
     if (
       (spec.layer === 'submerged_aquatic' ||
@@ -1486,12 +1601,17 @@ export function stepFloraState(opts: {
         ? 2
         : 1;
 
+    const existingLayers = tileLayersGrid.get(probeIdx);
+    // Pond plants live at different depths and do not crowd each other off a tile: reeds
+    // at the margin, leaves on the surface and a weed bed below can share it, one of each.
+    const hasOpenSlot =
+      standCountGrid[probeIdx]! < maxTileStands || isFreshwaterBiome(probeTile.biome);
+
     if (
-      standCountGrid[probeIdx]! < maxTileStands &&
+      hasOpenSlot &&
       probeTile.biome !== 'lava' &&
       probeTile.biome !== 'snow_peak'
     ) {
-      const existingLayers = tileLayersGrid.get(probeIdx);
       const rawCandidates = pickTileCandidateSpecies(
         probeTile,
         climate,
@@ -1517,7 +1637,14 @@ export function stepFloraState(opts: {
                 FLORA_SPECIES_SPECS[chosen],
                 climate,
                 sproutGrowth,
-                { pondState: opts.pondState, seasonPhase, pollution: attrs.pollution },
+                {
+                  pondState: opts.pondState,
+                  seasonPhase,
+                  pollution: attrs.pollution,
+                  surfaceShare: isFreshwaterBiome(probeTile.biome)
+                    ? surfaceShareOf(chosen)
+                    : undefined,
+                },
               );
               return check.growthDeltaPerSec > 0 && check.healthDeltaPerSec >= -0.01;
             })();
