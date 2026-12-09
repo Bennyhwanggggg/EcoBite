@@ -259,12 +259,13 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.getTextContent()).not.toContain('FIELD GUIDE');
 
     // Emit live world insights and verify minimal HUD contract:
-    // - % balance + status, exact creature count (103), local clock + D25, +/- zoom ONLY
+    // - % balance + status, exact creature count (103), local clock + real days elapsed, +/- zoom ONLY
     // - ZERO quick-jump biome bar (Forest/Lake/Mountains/Volcano) and ZERO season label on HUD!
     await act(async () => {
       webViewCtrl.emitMessageToShell({
         type: 'world:insights',
-        snapshot: buildMatureInsightsSnapshot(360),
+        // A world three days and a few minutes old.
+        snapshot: buildMatureInsightsSnapshot(3 * 86_400 + 360),
       });
     });
 
@@ -272,7 +273,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(hudText).toMatch(/\d+%/);
     expect(hudText).toMatch(/Thriving|Balanced|Stressed/);
     expect(hudText).toContain('103'); // exact sum of animal counts (excluding trees/flowers flora!)
-    expect(hudText).toContain('D25');
+    expect(hudText).toContain('· D3');
     expect(app.findByLabel('Zoom in')).not.toBeNull();
     expect(app.findByLabel('Zoom out')).not.toBeNull();
 
@@ -294,6 +295,137 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     const saved = await loadShellSave();
     expect(saved?.onboardingComplete).toBe(true);
     await appSkip.unmount();
+  });
+
+  it('Journey 12: The day counter counts real days (fresh world -> a day later -> saved worlds old and new keep loading)', async () => {
+    const HOUR = 3_600;
+    const DAY = 24 * HOUR;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 0, 0));
+    const hudPill = (app: Awaited<ReturnType<typeof mountMobileElement>>) =>
+      app.findByLabel(/^Ecosystem balance/);
+    const emitWorldTime = async (simTime: number) => {
+      await act(async () => {
+        webViewCtrl.emitMessageToShell({
+          type: 'world:insights',
+          snapshot: buildMatureInsightsSnapshot(simTime),
+        });
+      });
+    };
+
+    // 1. A new world is on day 0, and stays there through its first day of play.
+    const app = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    await app.pressByLabel('Enter Ecosystem');
+    await app.pressByLabel('Skip tour');
+    for (const simTime of [0, 20 * 60, HOUR, 23 * HOUR + 59 * 60]) {
+      await emitWorldTime(simTime);
+      expect(hudPill(app)!.textContent).toMatch(/· D0$/);
+      expect(hudPill(app)!.getAttribute('aria-label')).toContain(', day 0. Tap for Insights.');
+    }
+
+    // 2. A day later it reads day 1, on the HUD and in Insights alike.
+    await emitWorldTime(DAY + 2 * HOUR);
+    expect(hudPill(app)!.textContent).toMatch(/· D1$/);
+    expect(await app.pressByLabel('Insights')).toBe(true);
+    expect(app.getTextContent()).toContain('· Day 1');
+    expect(await app.pressByLabel('Close')).toBe(true);
+    await app.unmount();
+
+    // 3. A world saved two days in, then left closed for 26 hours.
+    const nowMs = Date.now();
+    const savedInsights = buildMatureInsightsSnapshot(2 * DAY + HOUR);
+    storage.reset();
+    resetAutosaveStateForTests();
+    storage.data.set(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 3,
+        onboardingComplete: true,
+        tourStep: 3,
+        savedAt: nowMs - 26 * HOUR * 1000,
+        settings: { audioEnabled: true, reduceMotion: false },
+        meals: [],
+        legacyBaseline: null,
+        session: {
+          worldSeed: 4242,
+          simTime: 2 * DAY + HOUR,
+          lastSimulatedAtMs: nowMs - 26 * HOUR * 1000,
+          attributes: NEUTRAL_ATTRIBUTES,
+          state: {
+            entities: [{ id: 'deer-1', species: 'deer', speciesId: 'deer' }],
+            populations: [{ speciesId: 'deer', count: 6 }],
+            landCover: savedInsights.landCover,
+          },
+          version: 1,
+        },
+        insightsHistory: [],
+        callouts: [],
+        lastInsights: savedInsights,
+      }),
+    );
+    const returning = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    webViewCtrl.injectedScripts.length = 0;
+    expect(await returning.pressByLabel('Continue World')).toBe(true);
+    // Straight from the save, before the world has reported: two days in.
+    expect(hudPill(returning)!.textContent).toMatch(/· D2$/);
+    // The world is handed the 26 hours it was closed for...
+    const load = webViewCtrl.injectedScripts
+      .flatMap(extractShellMessagesFromInjectedScript)
+      .find((m) => m.type === 'shell:load' && m.session !== null);
+    expect(load?.type === 'shell:load' && load.nowMs! - load.savedAtMs!).toBe(26 * HOUR * 1000);
+    expect(load?.type === 'shell:load' && load.session?.simTime).toBe(2 * DAY + HOUR);
+    // ...and once it has caught up, the counter has moved on by that much real time.
+    await emitWorldTime(2 * DAY + HOUR + 26 * HOUR);
+    expect(hudPill(returning)!.textContent).toMatch(/· D3$/);
+    await returning.unmount();
+
+    // 4. A slider-era save still loads. Its 90 minutes of world time is day 0
+    //    (the old counter called it D361).
+    storage.reset();
+    resetAutosaveStateForTests();
+    storage.data.set(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 1,
+        onboardingComplete: true,
+        tourStep: 3,
+        savedAt: nowMs - 60_000,
+        settings: { audioEnabled: true, reduceMotion: false },
+        diet: DIET_PRESETS.balanced.shares,
+        session: {
+          worldSeed: 99,
+          simTime: 90 * 60,
+          lastSimulatedAtMs: nowMs - 60_000,
+          attributes: NEUTRAL_ATTRIBUTES,
+          state: {
+            entities: [{ id: 'deer-1', species: 'deer', speciesId: 'deer' }],
+            populations: [{ speciesId: 'deer', count: 6 }],
+            landCover: savedInsights.landCover,
+          },
+          version: 1,
+        },
+      }),
+    );
+    const legacy = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    expect(await legacy.pressByLabel('Continue World')).toBe(true);
+    await emitWorldTime(90 * 60 + 60);
+    expect(hudPill(legacy)!.textContent).toMatch(/· D0$/);
+    expect((await loadShellSave())?.session?.simTime).toBe(90 * 60);
+    await legacy.unmount();
   });
 
   it('Journey 2: Returning User (Legacy M1/M2/M3 & v2 saves), Offline Catch-Up & NSCocoaErrorDomain Code=640 Recovery', async () => {

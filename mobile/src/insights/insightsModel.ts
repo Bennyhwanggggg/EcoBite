@@ -370,20 +370,33 @@ export function extractTimeSeriesLandPercent(
   return Number.isFinite(v) ? Math.max(0, Math.min(100, v * 100)) : 0;
 }
 
+/**
+ * Seconds of world time in one day. World time advances at real-time speed,
+ * including the time the app was closed, so this is one real day. The world's
+ * own creature ages use the same length (`SECONDS_PER_SIM_DAY`).
+ */
+export const SECONDS_PER_WORLD_DAY = 86_400;
+
+/** How many days the Insights season label stays on one season. */
+const DAYS_PER_SEASON = 15;
+
+/**
+ * `day` is the number of whole real days since this game instance started: a
+ * fresh world is on day 0 and a day-old world on day 1.
+ */
 export function computeSeasonAndDay(simTime: number): {
   season: 'Spring' | 'Summer' | 'Autumn' | 'Winter';
   day: number;
 } {
   const safeTime = Number.isFinite(simTime) && simTime >= 0 ? simTime : 0;
-  // 1 sim day = 15s of simTime; 15 days per season.
-  const day = Math.floor(safeTime / 15) + 1;
+  const day = Math.floor(safeTime / SECONDS_PER_WORLD_DAY);
   const seasons: ('Spring' | 'Summer' | 'Autumn' | 'Winter')[] = [
     'Spring',
     'Summer',
     'Autumn',
     'Winter',
   ];
-  const seasonIdx = Math.floor((day - 1) / 15) % seasons.length;
+  const seasonIdx = Math.floor(day / DAYS_PER_SEASON) % seasons.length;
   return { season: seasons[seasonIdx]!, day };
 }
 

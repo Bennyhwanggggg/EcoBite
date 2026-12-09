@@ -6,6 +6,7 @@ import type { InsightsSnapshot } from '../bridge/messages';
 import {
   buildInsightsViewModel,
   computeSeasonAndDay,
+  SECONDS_PER_WORLD_DAY,
   countLivingWildlife,
   extractTimeSeriesLandPercent,
   reconcileWorldInsightsSnapshot,
@@ -253,8 +254,19 @@ describe('Insights 23-species count fidelity', () => {
   });
 
   it('computes season/day progression and counts living wildlife without flora', () => {
-    expect(computeSeasonAndDay(0)).toEqual({ season: 'Spring', day: 1 });
-    expect(computeSeasonAndDay(240)).toEqual({ season: 'Summer', day: 17 });
+    const DAY = SECONDS_PER_WORLD_DAY;
+    expect(DAY).toBe(86_400);
+    // Days are whole real days since the world began; a season lasts 15 of them.
+    expect(computeSeasonAndDay(0)).toEqual({ season: 'Spring', day: 0 });
+    expect(computeSeasonAndDay(240)).toEqual({ season: 'Spring', day: 0 });
+    expect(computeSeasonAndDay(DAY)).toEqual({ season: 'Spring', day: 1 });
+    expect(computeSeasonAndDay(15 * DAY - 1)).toEqual({ season: 'Spring', day: 14 });
+    expect(computeSeasonAndDay(15 * DAY)).toEqual({ season: 'Summer', day: 15 });
+    expect(computeSeasonAndDay(30 * DAY)).toEqual({ season: 'Autumn', day: 30 });
+    expect(computeSeasonAndDay(45 * DAY)).toEqual({ season: 'Winter', day: 45 });
+    expect(computeSeasonAndDay(60 * DAY)).toEqual({ season: 'Spring', day: 60 });
+    expect(computeSeasonAndDay(Number.NaN)).toEqual({ season: 'Spring', day: 0 });
+    expect(computeSeasonAndDay(-DAY)).toEqual({ season: 'Spring', day: 0 });
     expect(countLivingWildlife(full14Snapshot.populations)).toBe(97);
     expect(
       countLivingWildlife([

@@ -55,8 +55,8 @@ describe('HUD top status & zoom controls model', () => {
   it('builds % balance, creature count, and local time + total days (D1755) with zero season labels', () => {
     const now = new Date(2026, 10, 29, 14, 55, 0);
     const snapshotD1755: InsightsSnapshot = {
-      // (1755 - 1) * 15 = 26310s -> D1755
-      simTime: 26_310,
+      // 1755 real days and a few hours into the world.
+      simTime: 1755 * 86_400 + 4 * 3_600,
       dayCycle: {
         localHour: 10.25,
         formattedClock: '10:15 AM',
@@ -87,12 +87,47 @@ describe('HUD top status & zoom controls model', () => {
     expect(status.clockIcon).toBe('sun');
 
     // Never expose Spring / Summer / Autumn / Winter in top HUD text or accessibility label
-    for (const simTime of [0, 240, 480, 720, 26_310]) {
+    for (const simTime of [0, 240, 15 * 86_400, 31 * 86_400, 46 * 86_400, 1755 * 86_400]) {
       const s = buildHudTopStatusModel({ ...snapshotD1755, simTime }, now);
       for (const forbidden of ['Spring', 'Summer', 'Autumn', 'Winter']) {
         expect(s.timeAndDaysLabel).not.toContain(forbidden);
         expect(s.accessibilityLabel).not.toContain(forbidden);
       }
+    }
+  });
+
+  it('counts real elapsed days since the game instance started', () => {
+    const now = new Date(2026, 11, 6, 9, 0, 0);
+    const base: InsightsSnapshot = {
+      simTime: 0,
+      populations: [{ speciesId: 'rabbit', count: 10 }],
+      landCover: sampleLand,
+      timeSeries: [],
+      callouts: [],
+    };
+    const HOUR = 3_600;
+    const DAY = 24 * HOUR;
+    const dayAt = (simTime: number) =>
+      buildHudTopStatusModel({ ...base, simTime }, now);
+
+    // A fresh world is on day 0 for its whole first day.
+    expect(dayAt(0).totalDays).toBe(0);
+    expect(dayAt(5 * 60).totalDays).toBe(0);
+    expect(dayAt(DAY - 1).totalDays).toBe(0);
+    // A day-old world reads day 1 (the old counter read D5761 here).
+    expect(dayAt(DAY).totalDays).toBe(1);
+    expect(dayAt(DAY + 6 * HOUR).timeAndDaysLabel).toBe(`${dayAt(0).localTimeLabel} · D1`);
+    expect(dayAt(DAY + 6 * HOUR).accessibilityLabel).toContain(', day 1. Tap for Insights.');
+    // A week and a half, a year.
+    expect(dayAt(10 * DAY + 12 * HOUR).totalDays).toBe(10);
+    expect(dayAt(365 * DAY).timeAndDaysLabel.endsWith('· D365')).toBe(true);
+
+    // The count never runs ahead of the clock: an hour of play is not hundreds of days.
+    expect(dayAt(HOUR).timeAndDaysLabel.endsWith('· D0')).toBe(true);
+
+    // Damaged world time cannot produce a broken label.
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -5 * DAY]) {
+      expect(dayAt(bad).totalDays).toBe(0);
     }
   });
 

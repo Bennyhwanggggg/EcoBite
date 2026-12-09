@@ -382,7 +382,8 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
               ctrl.onWorldMessage({
                 type: 'world:insights',
                 snapshot: {
-                  simTime: i * 15,
+                  // From minutes to years of world time, so day boundaries are crossed.
+                  simTime: rng() < 0.5 ? i * 15 : Math.floor(rng() * 800 * 86_400),
                   populations: [
                     { speciesId: 'rabbit', count: Math.floor(rng() * 25) },
                     { speciesId: 'wolf', count: Math.floor(rng() * 6) },
@@ -493,6 +494,10 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
         expect(Number.isFinite(hudVm.balanceScore)).toBe(true);
         expect(Number.isFinite(hudVm.creatureCount)).toBe(true);
         expect(Number.isFinite(hudVm.totalDays)).toBe(true);
+        // The day count is whole real days of world time, never more.
+        expect(hudVm.totalDays).toBe(
+          Math.floor(Math.max(0, snap.insights?.simTime ?? 0) / 86_400),
+        );
 
         const insVm = buildInsightsViewModel(snap.insights);
         expect(Number.isFinite(insVm.totalWildlife)).toBe(true);
