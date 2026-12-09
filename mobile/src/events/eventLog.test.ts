@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  adoptEvents,
   appendEvent,
+  appendRefEvent,
   categorizeCallout,
   COALESCE_GAP_MS,
   countUnreadEvents,
@@ -10,6 +12,8 @@ import {
   MAX_EVENT_AGE_MS,
   MAX_EVENT_LOG_ENTRIES,
   MAX_EVENT_TEXT_LENGTH,
+  removeRefEvent,
+  rewriteRefEvent,
   sanitizeEventLog,
   type EventLog,
 } from './eventLog';
@@ -211,6 +215,92 @@ describe('event log', () => {
     expect(new Set(log.events.map((e) => e.id)).size).toBe(3);
     expect(log.events.map((e) => e.seq)).toEqual([1, 2, 3]);
     expect(countUnreadEvents(log)).toBe(3);
+  });
+
+  it('gives every referenced thing its own row, never folded into another', () => {
+    let log = createEmptyEventLog();
+    const text = 'Beef (manual entry): Land Use +4.';
+    log = appendRefEvent(log, { category: 'meal', text, ref: 'meal:a' }, localMs(6, 9, 0));
+    log = appendRefEvent(log, { category: 'meal', text, ref: 'meal:b' }, localMs(6, 9, 0, 5));
+    // An unreferenced event with the same wording does not join a referenced row either.
+    log = appendEvent(log, { category: 'meal', text }, localMs(6, 9, 0, 10));
+
+    expect(log.events.map((e) => [e.ref, e.count])).toEqual([
+      ['meal:a', 1],
+      ['meal:b', 1],
+      [undefined, 1],
+    ]);
+    expect(countUnreadEvents(log)).toBe(3);
+
+    // The same thing cannot be added twice, and a row needs a reference and wording.
+    expect(appendRefEvent(log, { category: 'meal', text: 'Again', ref: 'meal:a' }, localMs(6, 10))).toBe(log);
+    expect(appendRefEvent(log, { category: 'meal', text, ref: '  ' }, localMs(6, 10))).toBe(log);
+    expect(appendRefEvent(log, { category: 'meal', text: ' ', ref: 'meal:c' }, localMs(6, 10))).toBe(log);
+  });
+
+  it('rewords a referenced row in place without lighting the bell, and can drop it', () => {
+    let log = createEmptyEventLog();
+    log = appendRefEvent(log, { category: 'meal', text: 'Stew: no change.', ref: 'meal:a' }, localMs(6, 9));
+    log = appendEvent(log, { category: 'land', text: LAVA }, localMs(6, 9, 5));
+    log = markEventLogRead(log);
+    const before = log.events[0]!;
+
+    const reworded = rewriteRefEvent(log, 'meal:a', '  Beef:  Land Use +4. ');
+    expect(reworded.events.map((e) => e.category)).toEqual(['meal', 'land']);
+    expect(reworded.events[0]).toEqual({ ...before, text: 'Beef: Land Use +4.' });
+    expect(countUnreadEvents(reworded)).toBe(0);
+    expect(reworded.seq).toBe(log.seq);
+
+    expect(rewriteRefEvent(reworded, 'meal:a', 'Beef: Land Use +4.')).toBe(reworded);
+    expect(rewriteRefEvent(reworded, 'meal:zzz', 'Nothing to reword')).toBe(reworded);
+    expect(rewriteRefEvent(reworded, 'meal:a', '   ')).toBe(reworded);
+
+    const dropped = removeRefEvent(reworded, 'meal:a');
+    expect(dropped.events.map((e) => e.category)).toEqual(['land']);
+    expect(removeRefEvent(dropped, 'meal:a')).toBe(dropped);
+    expect(removeRefEvent(dropped, '')).toBe(dropped);
+  });
+
+  it('keeps references through storage and never lets two rows share one', () => {
+    const now = localMs(6, 12);
+    let log = createEmptyEventLog();
+    log = appendRefEvent(log, { category: 'meal', text: 'Beef.', ref: 'meal:a' }, localMs(6, 9));
+    expect(sanitizeEventLog(JSON.parse(JSON.stringify(log)), now)).toEqual(log);
+
+    const repaired = sanitizeEventLog(
+      {
+        seq: 3,
+        readSeq: 0,
+        events: [
+          { id: 'evt-1', category: 'meal', text: 'First', at: localMs(6, 9), seq: 1, ref: 'meal:a' },
+          { id: 'evt-2', category: 'meal', text: 'Twin', at: localMs(6, 10), seq: 2, ref: 'meal:a' },
+          { id: 'evt-3', category: 'meal', text: 'Odd ref', at: localMs(6, 11), seq: 3, ref: { id: 1 } },
+        ],
+      },
+      now,
+    );
+    expect(repaired.events.map((e) => e.ref)).toEqual(['meal:a', undefined, undefined]);
+    expect(repaired.events.every((e) => !('ref' in e) || typeof e.ref === 'string')).toBe(true);
+  });
+
+  it('adopts rows recorded before the saved log loaded, keeping their counts and times', () => {
+    let saved = createEmptyEventLog();
+    saved = appendEvent(saved, { category: 'meal', text: POLLUTION_UP }, localMs(5, 20));
+    saved = markEventLogRead(saved);
+
+    let early = createEmptyEventLog();
+    early = appendEvent(early, { category: 'system', text: 'Could not read save.' }, localMs(6, 9, 0));
+    early = appendEvent(early, { category: 'system', text: 'Could not read save.' }, localMs(6, 9, 1));
+
+    const merged = adoptEvents(saved, early.events);
+    expect(merged.events.map((e) => [e.category, e.count])).toEqual([
+      ['meal', 1],
+      ['system', 2],
+    ]);
+    expect(merged.events[1]).toMatchObject({ firstAt: localMs(6, 9, 0), at: localMs(6, 9, 1) });
+    expect(new Set(merged.events.map((e) => e.id)).size).toBe(2);
+    expect(countUnreadEvents(merged)).toBe(1);
+    expect(adoptEvents(saved, [])).toBe(saved);
   });
 
   it('survives a JSON round trip unchanged', () => {

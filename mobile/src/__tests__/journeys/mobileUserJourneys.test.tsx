@@ -1157,7 +1157,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.getTextContent()).not.toContain('Recovery bias rose');
 
     // 3. Next morning the world reports the same lava stress six times in a minute,
-    //    then a runtime error. Still no popup or banner over the world.
+    //    then a runtime error. The notices never appear over the world.
     const morning = new Date(2026, 11, 6, 9, 5, 0);
     const lavaCallouts: { id: string; at: number; text: string }[] = [];
     for (let i = 0; i < 6; i += 1) {
@@ -1176,6 +1176,13 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await act(async () => {
       webViewCtrl.emitMessageToShell({ type: 'world:error', message: 'WebGL context lost' });
     });
+    // A world error is the one thing that does stay on screen. Reload and carry on.
+    expect(app.getTextContent()).toContain('Your world stopped');
+    expect(await app.pressByLabel('Reload World')).toBe(true);
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    expect(app.getTextContent()).not.toContain('Your world stopped');
 
     const bell = app.findByLabel('Notifications, 3 unread events');
     expect(bell).not.toBeNull();
@@ -1247,6 +1254,184 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect((await loadShellSave())?.eventLog.events).toEqual([]);
 
     await relaunched.unmount();
+  });
+
+  it('Journey 10: Every logged meal gets a Meal effect row -> corrected in place -> removed with its meal', async () => {
+    const app = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    await app.pressByLabel('Enter Ecosystem');
+    await app.pressByLabel('Skip tour');
+
+    const mealRows = () =>
+      app
+        .findAllByLabel(/Meal effect, /)
+        .map((el) => el.getAttribute('aria-label') ?? '');
+
+    // 1. A meal picked from the list: one unread row, and nothing over the world.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'steak')).toBe(true);
+    expect(await app.pressByLabel('Choose Steak')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(app.getTextContent()).not.toContain('steak (manual entry)');
+
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(mealRows()).toHaveLength(1);
+    expect(mealRows()[0]).toMatch(/^New, Meal effect, .+, steak \(manual entry\): .+\.$/);
+    expect(mealRows()[0]).toMatch(/Land Use \+\d+/);
+    expect(mealRows()[0]).toMatch(/Biodiversity −\d+/);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 2. Words the food list does not know still get a row.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'zzz qqq')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(mealRows()).toHaveLength(2);
+    const unknownBefore = mealRows()[0]!;
+    expect(unknownBefore).toMatch(/^New, Meal effect, .+, zzz qqq \(manual entry\): /);
+    expect(mealRows()[1]).toMatch(/^Meal effect, .+, steak \(manual entry\): /);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 3. Correcting that meal rewrites its row where it is, without a new notification.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Change food for zzz qqq')).toBe(true);
+    expect(await app.changeTextByLabel('Search foods', 'lentil')).toBe(true);
+    expect(await app.pressByLabel('Choose Lentils')).toBe(true);
+    expect(await app.pressByLabel('Save Food')).toBe(true);
+    // What the Meals sheet now shows for the corrected meal...
+    const lentilChips = app
+      .findAllByLabel(/ points, (better|worse) for your world$/)
+      .map((el) => el.getAttribute('aria-label') ?? '');
+    expect(lentilChips.length).toBeGreaterThan(0);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(mealRows()).toHaveLength(2);
+    const unknownAfter = mealRows()[0]!;
+    expect(unknownAfter).toMatch(/^Meal effect, .+, zzz qqq \(manual entry\): /);
+    expect(unknownAfter.replace(/^New, /, '')).not.toBe(unknownBefore.replace(/^New, /, ''));
+    // ...is what the row says: a recovery-friendly meal raises Biodiversity.
+    expect(unknownAfter).toMatch(/Biodiversity \+\d+/);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 4. Removing a meal removes its row, so the history never shows a meal that is gone.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Remove steak')).toBe(true);
+    expect(await app.pressByLabel('Confirm remove steak')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(mealRows()).toHaveLength(1);
+    expect(mealRows()[0]).toMatch(/zzz qqq \(manual entry\): /);
+    expect(app.getTextContent()).not.toContain('steak (manual entry)');
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    await flushAutosaveQueue();
+    const saved = await loadShellSave();
+    expect(saved?.meals).toHaveLength(1);
+    expect(saved?.eventLog.events.map((e) => e.ref)).toEqual([`meal:${saved!.meals[0]!.id}`]);
+
+    await app.unmount();
+  });
+
+  it('Journey 11: A problem you cannot play through stays on screen (world error -> reload; unreadable save -> retry; damaged save -> new world)', async () => {
+    // 1. A world error during play blocks the screen until the world is reloaded.
+    const app = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    await app.pressByLabel('Enter Ecosystem');
+    await app.pressByLabel('Skip tour');
+    expect(await app.pressByLabel('Insights')).toBe(true);
+
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({ type: 'world:error', message: 'Missing #app root' });
+    });
+    const alert = app.container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Your world stopped');
+    expect(alert?.textContent).toContain('Details: Missing #app root');
+    // The open sheet was closed so it cannot cover the error.
+    expect(app.findByLabel('Close')).toBeNull();
+
+    expect(webViewCtrl.reloadCalls).toBe(0);
+    expect(await app.pressByLabel('Reload World')).toBe(true);
+    expect(webViewCtrl.reloadCalls).toBe(1);
+    expect(app.container.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+
+    // It is also in the history, like every other event.
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(app.getTextContent()).toContain('World view error: Missing #app root');
+    expect(await app.pressByLabel('Close')).toBe(true);
+    await flushAutosaveQueue();
+    await app.unmount();
+    const goodSave = storage.data.get(SAVE_KEY)!;
+    expect(goodSave.length).toBeGreaterThan(0);
+
+    // 2. The device cannot read the save: retry until it can. The save is never overwritten.
+    resetAutosaveStateForTests();
+    storage.mode = 'read_error';
+    storage.setItemCalls = 0;
+    const unreadable = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    expect(unreadable.getTextContent()).toContain('Your saved world could not be read');
+    expect(await unreadable.pressByLabel('Try Again')).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(unreadable.getTextContent()).toContain('Your saved world could not be read');
+    expect(unreadable.findByLabel('Continue World')).toBeNull();
+    expect(storage.setItemCalls).toBe(0);
+    expect(storage.data.get(SAVE_KEY)).toBe(goodSave);
+
+    storage.mode = 'healthy';
+    expect(await unreadable.pressByLabel('Try Again')).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(unreadable.container.querySelector('[role="alert"]')).toBeNull();
+    expect(unreadable.findByLabel('Continue World')).not.toBeNull();
+    await unreadable.unmount();
+
+    // 3. The save is damaged: the only way on is a new world, and the screen says what that costs.
+    resetAutosaveStateForTests();
+    storage.data.set(SAVE_KEY, goodSave.slice(0, Math.floor(goodSave.length / 2)));
+    storage.setItemCalls = 0;
+    const damaged = await mountMobileElement(React.createElement(HomeScreen));
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+    const damagedText = damaged.getTextContent();
+    expect(damagedText).toContain('Your saved world is damaged');
+    expect(damagedText).toContain('Starting a new world replaces it');
+    expect(damaged.findByLabel('Try Again')).toBeNull();
+    expect(storage.setItemCalls).toBe(0);
+
+    expect(await damaged.pressByLabel('Start a New World')).toBe(true);
+    expect(damaged.container.querySelector('[role="alert"]')).toBeNull();
+    expect(damaged.findByLabel('Continue World')).toBeNull();
+    expect(damaged.findByLabel('Enter Ecosystem')).not.toBeNull();
+    await damaged.unmount();
   });
 
   it('Journey 8: Settings, Preferences, Replay Tutorial & Confirmed Reset World with zero orphan timers', async () => {

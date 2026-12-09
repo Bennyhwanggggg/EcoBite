@@ -29,6 +29,7 @@ import {
   type WorldToShellMessage,
 } from '../bridge/messages';
 import {
+  adoptEvents,
   appendEvent,
   categorizeCallout,
   createEmptyEventLog,
@@ -36,6 +37,7 @@ import {
   type EventLog,
   type WorldEventInput,
 } from '../events/eventLog';
+import { recordMealLogged, removeMealEvent, syncMealEvents } from '../events/mealEvents';
 import { maybeBuildCallout } from '../insights/callouts';
 import {
   countLivingWildlife,
@@ -60,7 +62,7 @@ import {
   AUTOSAVE_INTERVAL_MS,
   clearShellSave,
   createEmptyShellSave,
-  loadShellSave,
+  readShellSave,
   saveShellSave,
   type PersistenceWriteResult,
 } from '../persistence/autosave';
@@ -68,6 +70,7 @@ import type { AppSettings, ShellSave } from '../persistence/types';
 import { DEFAULT_SETTINGS } from '../persistence/types';
 import type { SheetId } from '../ui/HudChrome';
 import { ONBOARDING_STEP_COUNT } from '../ui/OnboardingTour';
+import { describeFatalError, type FatalError } from './fatalError';
 
 export { isLegacyExtinctSave, shouldHydrateSavedInsights };
 
@@ -124,6 +127,10 @@ export function useGameController({
   const sheetRef = useRef<SheetId | null>(null);
   const seenWorldCalloutsRef = useRef<string[]>([]);
   const lastShellCalloutRef = useRef<{ text: string; atMs: number } | null>(null);
+  const fatalErrorsRef = useRef<{ save: FatalError | null; world: FatalError | null }>({
+    save: null,
+    world: null,
+  });
   const whisperTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [phase, setPhaseState] = useState<GamePhase>('loading');
@@ -136,6 +143,7 @@ export function useGameController({
   const [insights, setInsights] = useState<InsightsSnapshot | null>(null);
   const [eventLog, setEventLogState] = useState<EventLog>(() => createEmptyEventLog());
   const [eventsNewSinceSeq, setEventsNewSinceSeq] = useState(0);
+  const [fatalError, setFatalErrorState] = useState<FatalError | null>(null);
   const [activeBiome, setActiveBiome] = useState<BiomeFocusId | null>(null);
   const [autosavedWhisper, setAutosavedWhisper] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
@@ -263,6 +271,31 @@ export function useGameController({
       }
     },
     [commitEventLog, persist],
+  );
+
+  /**
+   * Set or clear one kind of fatal error. A save that cannot be opened is shown
+   * first: until the player has dealt with it, there is no world to reload into.
+   */
+  const setFatalError = useCallback((kind: FatalError['kind'], next: FatalError | null) => {
+    fatalErrorsRef.current = { ...fatalErrorsRef.current, [kind]: next };
+    if (mountedRef.current) {
+      setFatalErrorState(fatalErrorsRef.current.save ?? fatalErrorsRef.current.world);
+    }
+  }, []);
+
+  /**
+   * Stop play for a problem the player cannot play through. It is logged like any
+   * other event, and also held on screen until the player acts on it.
+   */
+  const raiseFatalError = useCallback(
+    (error: FatalError) => {
+      recordEvent({ category: 'system', text: describeFatalError(error).logText });
+      // An open sheet is a native modal and would sit on top of the error screen.
+      setSheet(null);
+      setFatalError(error.kind, error);
+    },
+    [recordEvent, setFatalError, setSheet],
   );
 
   /**
@@ -464,15 +497,17 @@ export function useGameController({
 
         // The callout rate limit paces the Insights feed, and a standing condition
         // (low pond oxygen, lava) can hold it shut for as long as it lasts. What the
-        // player's own meal or health sync did still belongs in the event history.
-        // Standing conditions are left to the world, which reports them itself.
-        const effect = callout ?? maybeBuildCallout({ ...swing, recent: [] });
+        // player's own health sync did still belongs in the event history.
+        // Standing conditions are left to the world, which reports them itself, and
+        // a meal change is covered by that meal's own row.
+        const effect = patch?.meals
+          ? null
+          : (callout ?? maybeBuildCallout({ ...swing, recent: [] }));
         if (effect && categorizeCallout(effect.id) === 'ecology') {
           lastShellCalloutRef.current = { text: effect.text, atMs: Date.now() };
           recordEvent({
-            // With neither a boost nor a meal change this is the slow drift as
-            // older meals lose weight.
-            category: opts?.healthBoost ? 'health' : patch?.meals ? 'meal' : 'ecology',
+            // Without a boost this is the slow drift as older meals lose weight.
+            category: opts?.healthBoost ? 'health' : 'ecology',
             text: effect.text,
           });
         }
@@ -507,59 +542,68 @@ export function useGameController({
     applyEnvironment();
   }, [applyEnvironment, deriveTarget]);
 
+  /**
+   * Read the saved game and bring the title screen up. A save that exists but
+   * cannot be opened raises a fatal error and leaves the game on the loading
+   * phase, so nothing is written over it until the player chooses what to do.
+   */
+  const loadSavedGame = useCallback(
+    async (isStale: () => boolean) => {
+      const result = await readShellSave().catch(
+        (): Awaited<ReturnType<typeof readShellSave>> => ({
+          status: 'unreadable',
+          reason: 'storage',
+        }),
+      );
+      if (isStale()) return;
+      if (result.status === 'unreadable') {
+        raiseFatalError({ kind: 'save', reason: result.reason });
+        return;
+      }
+
+      if (result.status === 'loaded') {
+        const loaded = result.save;
+        // Anything logged before the save finished loading (a world error at
+        // boot) is carried onto the loaded history instead of being dropped.
+        const restoredLog = adoptEvents(loaded.eventLog, saveRef.current.eventLog.events);
+        saveRef.current = { ...loaded, eventLog: restoredLog };
+        setHasSavedWorld(Boolean(loaded.session || loaded.onboardingComplete));
+        setEventLogState(restoredLog);
+        setMeals(loaded.meals);
+        setLegacyBaseline(loaded.legacyBaseline);
+        setSettings(loaded.settings);
+        setTourStep(loaded.tourStep);
+        if (loaded.lastInsights && shouldHydrateSavedInsights(loaded.lastInsights)) {
+          setInsights((curr) => curr ?? loaded.lastInsights);
+        }
+        attrsRef.current = loaded.session?.attributes ?? deriveTarget();
+      }
+      setPhase('title');
+      if (worldReadyRef.current) {
+        syncTitlePreview();
+      }
+    },
+    [deriveTarget, raiseFatalError, setPhase, syncTitlePreview],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     const bootEpoch = resetEpochRef.current;
     let cancelled = false;
+    const isStale = () =>
+      cancelled || !mountedRef.current || bootEpoch !== resetEpochRef.current;
 
-    (async () => {
-      try {
-        const loaded = await loadShellSave();
-        if (cancelled || !mountedRef.current || bootEpoch !== resetEpochRef.current) {
-          return;
-        }
-        if (loaded) {
-          // Anything logged before the save finished loading (a world error at
-          // boot) is carried onto the loaded history instead of being dropped.
-          let restoredLog = loaded.eventLog;
-          for (const early of saveRef.current.eventLog.events) {
-            restoredLog = appendEvent(restoredLog, early, early.at);
-          }
-          saveRef.current = { ...loaded, eventLog: restoredLog };
-          setHasSavedWorld(Boolean(loaded.session || loaded.onboardingComplete));
-          setEventLogState(restoredLog);
-          setMeals(loaded.meals);
-          setLegacyBaseline(loaded.legacyBaseline);
-          setSettings(loaded.settings);
-          setTourStep(loaded.tourStep);
-          if (loaded.lastInsights && shouldHydrateSavedInsights(loaded.lastInsights)) {
-            setInsights((curr) => curr ?? loaded.lastInsights);
-          }
-          attrsRef.current = loaded.session?.attributes ?? deriveTarget();
-        }
-        setPhase('title');
-        if (worldReadyRef.current) {
-          syncTitlePreview();
-        }
-      } catch (error) {
-        if (!cancelled && mountedRef.current && bootEpoch === resetEpochRef.current) {
-          recordEvent({
-            category: 'system',
-            text: `Could not load your saved world: ${
-              error instanceof Error && error.message ? error.message : 'unknown error'
-            }`,
-          });
-          setPhase('title');
-        }
-      }
-    })().catch(() => undefined);
+    loadSavedGame(isStale).catch(() => {
+      // The save was read but could not be applied.
+      if (!isStale()) raiseFatalError({ kind: 'save', reason: 'damaged' });
+    });
 
     return () => {
       cancelled = true;
       mountedRef.current = false;
       clearTrackedTimers();
     };
-  }, [clearTrackedTimers, deriveTarget, recordEvent, setPhase, syncTitlePreview]);
+  }, [clearTrackedTimers, loadSavedGame, raiseFatalError]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -690,17 +734,13 @@ export function useGameController({
       }
 
       if (message.type === 'world:error') {
-        recordEvent({
-          category: 'system',
-          text: `World view error: ${
-            typeof message.message === 'string' && message.message.trim().length > 0
-              ? message.message
-              : 'World runtime error'
-          }`,
+        raiseFatalError({
+          kind: 'world',
+          detail: typeof message.message === 'string' ? message.message : '',
         });
       }
     },
-    [ingestWorldCallouts, persist, recordEvent, syncPlaySession, syncTitlePreview],
+    [ingestWorldCallouts, persist, raiseFatalError, syncPlaySession, syncTitlePreview],
   );
 
   const startPlay = useCallback(() => {
@@ -751,12 +791,24 @@ export function useGameController({
     persist({ tourStep: 0 }).catch(() => undefined);
   }, [persist, setPhase, setSheet]);
 
+  /**
+   * Commit a changed meal history. `mealRows` first adds or drops the event-history
+   * row of the meal that changed; the remaining meal rows are then reworded to match
+   * the history, so the bell never shows an effect the Meals sheet no longer does.
+   */
   const commitMeals = useCallback(
-    (nextMeals: MealRecord[]) => {
+    (nextMeals: MealRecord[], mealRows: (log: EventLog) => EventLog = (log) => log) => {
       if (mountedRef.current) setMeals(nextMeals);
+      commitEventLog(
+        syncMealEvents(
+          mealRows(saveRef.current.eventLog),
+          nextMeals,
+          saveRef.current.legacyBaseline,
+        ),
+      );
       applyEnvironment({ meals: nextMeals });
     },
-    [applyEnvironment],
+    [applyEnvironment, commitEventLog],
   );
 
   /** Add a meal to the history. The world eases toward the re-derived attributes. */
@@ -764,7 +816,10 @@ export function useGameController({
     (draft: MealDraft | null | undefined): MealRecord | null => {
       if (!draft || typeof draft !== 'object') return null;
       const record = createMealRecord(draft, Date.now());
-      commitMeals(appendMeal(saveRef.current.meals, record));
+      const nextMeals = appendMeal(saveRef.current.meals, record);
+      commitMeals(nextMeals, (log) =>
+        recordMealLogged(log, nextMeals, saveRef.current.legacyBaseline, record.id, record.at),
+      );
       return record;
     },
     [commitMeals],
@@ -786,7 +841,9 @@ export function useGameController({
   const removeMeal = useCallback(
     (mealId: string): boolean => {
       if (!saveRef.current.meals.some((meal) => meal.id === mealId)) return false;
-      commitMeals(removeMealRecord(saveRef.current.meals, mealId));
+      commitMeals(removeMealRecord(saveRef.current.meals, mealId), (log) =>
+        removeMealEvent(log, mealId),
+      );
       return true;
     },
     [commitMeals],
@@ -856,6 +913,37 @@ export function useGameController({
     [bridgeRef],
   );
 
+  /**
+   * The recommended way out of a fatal error: reload the world view, or read the
+   * save again. If the problem is still there the error comes back.
+   */
+  const retryAfterFatalError = useCallback(() => {
+    const error = fatalErrorsRef.current.save ?? fatalErrorsRef.current.world;
+    if (!error) return;
+    setFatalError(error.kind, null);
+    if (error.kind === 'world') {
+      // The reloaded world announces itself with `world:ready` and is synced then.
+      worldReadyRef.current = false;
+      bridgeRef.current?.reload?.();
+      return;
+    }
+    const epoch = resetEpochRef.current;
+    const isStale = () => !mountedRef.current || epoch !== resetEpochRef.current;
+    loadSavedGame(isStale).catch(() => {
+      if (!isStale()) raiseFatalError({ kind: 'save', reason: 'damaged' });
+    });
+  }, [bridgeRef, loadSavedGame, raiseFatalError, setFatalError]);
+
+  /** Give up on a save that cannot be opened and carry on with a new world. */
+  const startNewAfterFailedLoad = useCallback(() => {
+    if (!fatalErrorsRef.current.save) return;
+    setFatalError('save', null);
+    setPhase('title');
+    if (worldReadyRef.current) {
+      syncTitlePreview();
+    }
+  }, [setFatalError, setPhase, syncTitlePreview]);
+
   const resetWorld = useCallback(async () => {
     resetEpochRef.current += 1;
     ignoredPreResetSeedRef.current = saveRef.current.session?.worldSeed ?? null;
@@ -870,6 +958,8 @@ export function useGameController({
     attrsRef.current = { ...NEUTRAL_ATTRIBUTES };
     lastEnvironmentSyncRef.current = Date.now();
     clearEventLog();
+    setFatalError('save', null);
+    setFatalError('world', null);
 
     if (mountedRef.current) {
       setAutosavedWhisper(false);
@@ -895,7 +985,15 @@ export function useGameController({
     await clearShellSave();
     // The fresh world may already have reported something while the slot cleared.
     await persist({ ...empty, eventLog: saveRef.current.eventLog }, { force: true });
-  }, [bridgeRef, clearEventLog, clearTrackedTimers, persist, setPhase, setSheet]);
+  }, [
+    bridgeRef,
+    clearEventLog,
+    clearTrackedTimers,
+    persist,
+    setFatalError,
+    setPhase,
+    setSheet,
+  ]);
 
   return {
     phase,
@@ -910,6 +1008,9 @@ export function useGameController({
     eventLog,
     eventsNewSinceSeq,
     clearEventLog,
+    fatalError,
+    retryAfterFatalError,
+    startNewAfterFailedLoad,
     activeBiome,
     controlCamera,
     autosavedWhisper,

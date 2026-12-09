@@ -510,28 +510,45 @@ async function drainSaveQueue(): Promise<PersistenceWriteResult> {
   return lastResult;
 }
 
-export async function loadShellSave(nowMs = Date.now()): Promise<ShellSave | null> {
+export type ShellSaveReadResult =
+  | { status: 'loaded'; save: ShellSave }
+  /** Nothing has been saved on this device yet. */
+  | { status: 'empty' }
+  /**
+   * A save exists but could not be opened: `storage` when the device read failed
+   * (worth retrying), `damaged` when what came back is not a usable save.
+   */
+  | { status: 'unreadable'; reason: 'storage' | 'damaged' };
+
+/** Read the single save and say why when it cannot be opened. Never throws. */
+export async function readShellSave(nowMs = Date.now()): Promise<ShellSaveReadResult> {
   let raw: string | null = null;
   try {
     raw = await AsyncStorage.getItem(SAVE_KEY);
   } catch {
     if (nowMs - lastReadWarnAtMs > 30_000) {
       lastReadWarnAtMs = nowMs;
-      console.warn(
-        '[EcoBite] Could not read saved biosphere from local storage; starting fresh in memory.',
-      );
+      console.warn('[EcoBite] Could not read saved biosphere from local storage.');
     }
-    return null;
+    return { status: 'unreadable', reason: 'storage' };
   }
 
-  if (!raw || typeof raw !== 'string') return null;
-  const parsed = safeJsonParse(raw);
-  if (!parsed) return null;
+  if (raw === null || raw === undefined || raw === '') return { status: 'empty' };
+  const parsed = typeof raw === 'string' ? safeJsonParse(raw) : null;
+  if (!parsed) return { status: 'unreadable', reason: 'damaged' };
   const coerced = coerceShellSave(parsed, nowMs);
   // A migrated save differs from what is on disk, so the next autosave must write it.
   lastWrittenFingerprint =
     coerced && hasMealHistorySchema(parsed) ? computeSaveFingerprint(coerced) : null;
-  return coerced;
+  return coerced
+    ? { status: 'loaded', save: coerced }
+    : { status: 'unreadable', reason: 'damaged' };
+}
+
+/** The saved game, or null when there is none or it cannot be opened. */
+export async function loadShellSave(nowMs = Date.now()): Promise<ShellSave | null> {
+  const result = await readShellSave(nowMs);
+  return result.status === 'loaded' ? result.save : null;
 }
 
 /**

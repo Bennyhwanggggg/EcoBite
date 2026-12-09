@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = new Map<string, string>();
+let failReads = false;
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
-    getItem: async (key: string) => store.get(key) ?? null,
+    getItem: async (key: string) => {
+      if (failReads) throw new Error('EACCES: Sandbox read permission denied');
+      return store.get(key) ?? null;
+    },
     setItem: async (key: string, value: string) => {
       store.set(key, value);
     },
@@ -21,6 +25,7 @@ const {
   flushAutosaveQueue,
   loadSession,
   loadShellSave,
+  readShellSave,
   resetAutosaveStateForTests,
   saveSession,
   saveShellSave,
@@ -254,6 +259,34 @@ describe('single-slot autosave', () => {
     const loaded = await loadShellSave();
     expect(loaded?.callouts).toHaveLength(1);
     expect(loaded?.eventLog).toEqual({ version: 1, events: [], seq: 0, readSeq: 0 });
+  });
+
+  it('tells an empty slot, a damaged save and a storage failure apart', async () => {
+    await expect(readShellSave()).resolves.toEqual({ status: 'empty' });
+    await expect(loadShellSave()).resolves.toBeNull();
+
+    for (const damaged of ['{"version":3,"meals":[{"id":', 'null', '[]', '"text"', '{"hello":1}']) {
+      store.set('ecobite:single-autosave', damaged);
+      await expect(readShellSave()).resolves.toEqual({ status: 'unreadable', reason: 'damaged' });
+      await expect(loadShellSave()).resolves.toBeNull();
+    }
+
+    const save = createEmptyShellSave();
+    save.onboardingComplete = true;
+    store.set('ecobite:single-autosave', JSON.stringify(save));
+    const loaded = await readShellSave();
+    expect(loaded.status).toBe('loaded');
+    expect(loaded.status === 'loaded' && loaded.save.onboardingComplete).toBe(true);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    failReads = true;
+    try {
+      await expect(readShellSave()).resolves.toEqual({ status: 'unreadable', reason: 'storage' });
+      await expect(loadShellSave()).resolves.toBeNull();
+    } finally {
+      failReads = false;
+      warn.mockRestore();
+    }
   });
 
   it('clearShellSave removes the slot', async () => {

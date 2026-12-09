@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttributeVector } from '../attributes/types';
 import type { InsightCallout, InsightsSnapshot } from '../bridge/messages';
 import { countUnreadEvents } from '../events/eventLog';
-import { NEUTRAL_ATTRIBUTES } from '../meals/mealModel';
+import { describeMealEvent } from '../events/mealEvents';
+import { computeMealImpacts, NEUTRAL_ATTRIBUTES } from '../meals/mealModel';
 import type { MealDraft } from '../meals/types';
 import {
   FaultInjectingAsyncStorage,
@@ -188,7 +189,43 @@ describe('game controller event log', () => {
     expect(ctrl.eventLog.events.map((e) => e.text)).toEqual([LAVA]);
   });
 
-  it('logs what a meal or a health sync caused, without doubling the world’s copy', async () => {
+  it('logs what a health sync caused, without doubling the world’s copy', async () => {
+    await mountController();
+    await enterPlay();
+    await emitInsights(100, []);
+
+    await act(async () => {
+      ctrl.applyHealthBoost({ ...NEUTRAL_ATTRIBUTES, recovery: 1 });
+    });
+    expect(ctrl.eventLog.events.map((e) => [e.category, e.text])).toEqual([
+      ['health', RECOVERY_UP],
+    ]);
+
+    // The world describes the same swing a moment later.
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 0, 1));
+    await emitInsights(101, [{ id: 'recovery-1010', at: 101, text: RECOVERY_UP }]);
+    expect(ctrl.eventLog.events).toHaveLength(1);
+    expect(ctrl.eventLog.events[0]!.count).toBe(1);
+
+    // A standing condition the world reported a second ago holds the callout rate
+    // limit shut. The next health sync's effect must still reach the history.
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 30, 0));
+    await emitInsights(1900, [
+      { id: 'recovery-1010', at: 101, text: RECOVERY_UP },
+      { id: 'hypoxia-1899', at: 1899, text: 'Pond dissolved oxygen dropped.' },
+    ]);
+    await act(async () => {
+      ctrl.applyHealthBoost({ ...NEUTRAL_ATTRIBUTES, recovery: 1 });
+    });
+    expect(ctrl.eventLog.events.map((e) => [e.category, e.text])).toEqual([
+      ['health', RECOVERY_UP],
+      ['water', 'Pond dissolved oxygen dropped.'],
+      ['health', RECOVERY_UP],
+    ]);
+    expect(countUnreadEvents(ctrl.eventLog)).toBe(3);
+  });
+
+  it('adds one Meal effect row for every logged meal, however small its effect', async () => {
     await mountController();
     await enterPlay();
     await emitInsights(100, []);
@@ -196,32 +233,109 @@ describe('game controller event log', () => {
     await act(async () => {
       ctrl.logMeal(mealWith({ pollution: 1 }));
     });
-    expect(ctrl.eventLog.events.map((e) => [e.category, e.text])).toEqual([
-      ['meal', POLLUTION_UP],
-    ]);
-
-    // The world describes the same swing a moment later.
-    vi.setSystemTime(new Date(2026, 11, 6, 9, 0, 1));
-    await emitInsights(101, [{ id: 'pollution-1010', at: 101, text: POLLUTION_UP }]);
-    expect(ctrl.eventLog.events).toHaveLength(1);
-    expect(ctrl.eventLog.events[0]!.count).toBe(1);
-
-    // A standing condition the world reported a second ago holds the callout rate
-    // limit shut. The health sync's effect must still reach the history.
-    vi.setSystemTime(new Date(2026, 11, 6, 9, 5, 0));
-    await emitInsights(400, [
-      { id: 'pollution-1010', at: 101, text: POLLUTION_UP },
-      { id: 'hypoxia-399', at: 399, text: 'Pond dissolved oxygen dropped.' },
-    ]);
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 0, 30));
     await act(async () => {
-      ctrl.applyHealthBoost({ ...ctrl.meals[0]!.attrs, pollution: 0.4, recovery: 1 });
+      // Identical meals a moment apart are still two meals, so two rows.
+      ctrl.logMeal(mealWith({ pollution: 1 }));
+      ctrl.logMeal({ ...mealWith({}), name: 'Plain rice', source: 'photo' });
     });
-    expect(ctrl.eventLog.events.map((e) => [e.category, e.text])).toEqual([
-      ['meal', POLLUTION_UP],
-      ['water', 'Pond dissolved oxygen dropped.'],
-      ['health', RECOVERY_UP],
-    ]);
+
+    const rows = ctrl.eventLog.events;
+    expect(rows.map((e) => e.category)).toEqual(['meal', 'meal', 'meal']);
+    expect(rows.map((e) => e.count)).toEqual([1, 1, 1]);
+    expect(rows.map((e) => e.ref)).toEqual(ctrl.meals.map((m) => `meal:${m.id}`));
+    expect(rows[0]!.text).toMatch(/^Test meal \(manual entry\): Carbon \/ Lava \+\d+\.$/);
+    expect(rows[1]!.text).toMatch(/^Test meal \(manual entry\): Carbon \/ Lava \+\d+\.$/);
+    expect(rows[2]!.text).toMatch(/^Plain rice \(photo scan\): Carbon \/ Lava −\d+\.$/);
+    expect(rows[0]!.at).toBe(ctrl.meals[0]!.at);
     expect(countUnreadEvents(ctrl.eventLog)).toBe(3);
+
+    // The row says what the Meals sheet says for that meal.
+    const impacts = computeMealImpacts(ctrl.meals, ctrl.legacyBaseline);
+    for (const meal of ctrl.meals) {
+      const row = rows.find((e) => e.ref === `meal:${meal.id}`)!;
+      expect(row.text).toBe(describeMealEvent(meal, impacts.get(meal.id)!.badges));
+    }
+
+    await flushAutosaveQueue();
+    expect((await loadShellSave())?.eventLog.events.map((e) => e.ref)).toEqual(
+      rows.map((e) => e.ref),
+    );
+  });
+
+  it('logs a meal with no measurable effect as such', async () => {
+    await mountController();
+    await enterPlay();
+    await act(async () => {
+      ctrl.logMeal({ ...mealWith({}), name: 'Mystery stew', match: 'neutral' });
+    });
+    expect(ctrl.eventLog.events.map((e) => e.text)).toEqual([
+      'Mystery stew (manual entry): no noticeable change to your world.',
+    ]);
+  });
+
+  it('drops the row of a removed meal and rewords the rows it leaves behind', async () => {
+    await mountController();
+    await enterPlay();
+    await act(async () => {
+      ctrl.logMeal({ ...mealWith({ pollution: 1 }), name: 'Smoky grill' });
+    });
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 1, 0));
+    await act(async () => {
+      ctrl.logMeal({ ...mealWith({ pollution: 0 }), name: 'Garden salad' });
+    });
+    const [grill, salad] = ctrl.meals;
+    const saladBefore = ctrl.eventLog.events[1]!.text;
+    await act(async () => {
+      ctrl.setSheet('events');
+      ctrl.setSheet(null);
+    });
+
+    await act(async () => {
+      expect(ctrl.removeMeal(grill!.id)).toBe(true);
+    });
+
+    expect(ctrl.eventLog.events.map((e) => e.ref)).toEqual([`meal:${salad!.id}`]);
+    // The salad is now measured against a world without the grill.
+    const saladAfter = ctrl.eventLog.events[0]!.text;
+    expect(saladAfter).not.toBe(saladBefore);
+    expect(saladAfter).toBe(
+      describeMealEvent(salad!, computeMealImpacts(ctrl.meals, null).get(salad!.id)!.badges),
+    );
+    // Rewording a row the player has read does not light the bell again.
+    expect(countUnreadEvents(ctrl.eventLog)).toBe(0);
+    expect(ctrl.eventLog.events.some((e) => e.text.includes('Smoky grill'))).toBe(false);
+  });
+
+  it('rewrites the row of a corrected meal in place', async () => {
+    await mountController();
+    await enterPlay();
+    await act(async () => {
+      ctrl.logMeal({ ...mealWith({}), name: 'Mystery stew', match: 'neutral' });
+    });
+    vi.setSystemTime(new Date(2026, 11, 6, 9, 2, 0));
+    await emitInsights(120, [{ id: 'lava-120', at: 120, text: LAVA }]);
+    const before = ctrl.eventLog.events[0]!;
+    await act(async () => {
+      ctrl.setSheet('events');
+      ctrl.setSheet(null);
+    });
+
+    await act(async () => {
+      expect(ctrl.correctMeal(ctrl.meals[0]!.id, ['beef'])).toBe(true);
+    });
+
+    const after = ctrl.eventLog.events[0]!;
+    expect(ctrl.eventLog.events.map((e) => e.category)).toEqual(['meal', 'land']);
+    expect(after).toMatchObject({ id: before.id, at: before.at, seq: before.seq, ref: before.ref });
+    expect(after.text).not.toContain('no noticeable change');
+    expect(after.text).toBe(
+      describeMealEvent(
+        ctrl.meals[0]!,
+        computeMealImpacts(ctrl.meals, null).get(ctrl.meals[0]!.id)!.badges,
+      ),
+    );
+    expect(countUnreadEvents(ctrl.eventLog)).toBe(0);
   });
 
   it('leaves standing conditions to the world instead of filing them under a meal', async () => {
@@ -233,20 +347,20 @@ describe('game controller event log', () => {
       ctrl.onWorldMessage({ type: 'world:insights', snapshot: lavaWorld });
     });
 
-    // A meal that barely moves anything: the shell's own callout falls back to a lava
-    // note. That is the world's to report, once, under its own category.
+    // The shell's own callout for a small meal falls back to a lava note. That is
+    // the world's to report, once, under its own category.
     await act(async () => {
       ctrl.logMeal(mealWith({ pollution: NEUTRAL_ATTRIBUTES.pollution + 0.05 }));
     });
-    expect(ctrl.meals).toHaveLength(1);
-    expect(ctrl.eventLog.events).toEqual([]);
+    expect(ctrl.eventLog.events.map((e) => e.category)).toEqual(['meal']);
 
     lavaWorld.callouts = [{ id: 'lava-101', at: 101, text: LAVA }];
     await act(async () => {
       ctrl.onWorldMessage({ type: 'world:insights', snapshot: { ...lavaWorld, simTime: 101 } });
     });
-    expect(ctrl.eventLog.events.map((e) => [e.category, e.text, e.count])).toEqual([
-      ['land', LAVA, 1],
+    expect(ctrl.eventLog.events.map((e) => [e.category, e.count])).toEqual([
+      ['meal', 1],
+      ['land', 1],
     ]);
   });
 
@@ -295,7 +409,7 @@ describe('game controller event log', () => {
     expect(countUnreadEvents(ctrl.eventLog)).toBe(1);
   });
 
-  it('logs a world error as an app event instead of raising a banner', async () => {
+  it('logs a world error as an app event; the toast and banner state are gone', async () => {
     await mountController();
     await enterPlay();
     await act(async () => {

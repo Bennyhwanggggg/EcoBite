@@ -25,6 +25,11 @@ export type WorldEvent = {
   count: number;
   /** Log sequence when this entry last asked for attention; unread while above `readSeq`. */
   seq: number;
+  /**
+   * Set when the row stands for one specific thing (a logged meal). Such a row is
+   * never folded into another, and can be rewritten or removed when that thing changes.
+   */
+  ref?: string;
 };
 
 export type EventLog = {
@@ -44,6 +49,7 @@ export const MAX_EVENT_LOG_ENTRIES = 120;
 export const MAX_EVENT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_EVENT_TEXT_LENGTH = 240;
 export const MAX_EVENT_COUNT = 9999;
+export const MAX_EVENT_REF_LENGTH = 80;
 
 /** A repeat joins an earlier entry only when it follows the last occurrence this closely. */
 export const COALESCE_GAP_MS = 10 * 60 * 1000;
@@ -154,7 +160,7 @@ export function appendEvent(
   const scanFloor = Math.max(0, events.length - COALESCE_SCAN_DEPTH);
   for (let i = events.length - 1; i >= scanFloor; i -= 1) {
     const prev = events[i]!;
-    if (prev.category !== input.category || prev.text !== text) continue;
+    if (prev.ref || prev.category !== input.category || prev.text !== text) continue;
     const gap = at - prev.at;
     if (gap < 0 || gap > COALESCE_GAP_MS) break;
     if (localDayKey(prev.firstAt) !== localDayKey(at)) break;
@@ -186,6 +192,75 @@ export function appendEvent(
   return { ...log, events: prune([...events, entry], at), seq };
 }
 
+/**
+ * Put rows recorded in another log (before the saved one finished loading) on the
+ * end of `log` as they are: same wording, times and counts, new and unread.
+ */
+export function adoptEvents(log: EventLog, rows: readonly WorldEvent[]): EventLog {
+  if (rows.length === 0) return log;
+  let seq = log.seq;
+  const adopted = rows.map((row): WorldEvent => {
+    seq += 1;
+    return { ...row, id: `evt-${seq}`, seq };
+  });
+  const newest = adopted.reduce((max, row) => Math.max(max, row.at), 0);
+  return { ...log, events: prune([...log.events, ...adopted], newest), seq };
+}
+
+function cleanRef(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().slice(0, MAX_EVENT_REF_LENGTH) : '';
+}
+
+/**
+ * Add the row for one specific thing, identified by `ref`. It always gets its own
+ * unread row. If a row with that `ref` already exists, nothing is added.
+ */
+export function appendRefEvent(
+  log: EventLog,
+  input: WorldEventInput & { ref: string },
+  nowMs: number = Date.now(),
+): EventLog {
+  const ref = cleanRef(input?.ref);
+  const text = cleanText(input?.text);
+  if (!ref || !text || !isCategory(input.category)) return log;
+  if (log.events.some((e) => e.ref === ref)) return log;
+  const at = Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
+  const seq = log.seq + 1;
+  const entry: WorldEvent = {
+    id: `evt-${seq}`,
+    category: input.category,
+    text,
+    at,
+    firstAt: at,
+    count: 1,
+    seq,
+    ref,
+  };
+  return { ...log, events: prune([...log.events, entry], at), seq };
+}
+
+/**
+ * Reword the row for `ref` in place: same time, same position, same read state.
+ * Returns the same log when there is no such row or the wording is unchanged.
+ */
+export function rewriteRefEvent(log: EventLog, ref: string, text: string): EventLog {
+  const cleanedRef = cleanRef(ref);
+  const cleaned = cleanText(text);
+  if (!cleanedRef || !cleaned) return log;
+  const index = log.events.findIndex((e) => e.ref === cleanedRef);
+  if (index < 0 || log.events[index]!.text === cleaned) return log;
+  const events = log.events.slice();
+  events[index] = { ...events[index]!, text: cleaned };
+  return { ...log, events };
+}
+
+/** Drop the row for `ref`. Returns the same log when there is no such row. */
+export function removeRefEvent(log: EventLog, ref: string): EventLog {
+  const cleanedRef = cleanRef(ref);
+  if (!cleanedRef || !log.events.some((e) => e.ref === cleanedRef)) return log;
+  return { ...log, events: log.events.filter((e) => e.ref !== cleanedRef) };
+}
+
 export function countUnreadEvents(log: EventLog): number {
   let unread = 0;
   for (const e of log.events) {
@@ -206,6 +281,7 @@ export function sanitizeEventLog(raw: unknown, nowMs: number = Date.now()): Even
 
   const events: WorldEvent[] = [];
   const usedIds = new Set<string>();
+  const usedRefs = new Set<string>();
   let maxSeq = 0;
   const start = Math.max(0, raw.events.length - MAX_EVENT_LOG_ENTRIES * 2);
   for (let i = start; i < raw.events.length; i += 1) {
@@ -224,14 +300,22 @@ export function sanitizeEventLog(raw: unknown, nowMs: number = Date.now()): Even
     if (usedIds.has(id)) id = `${id}-${i}`;
     usedIds.add(id);
     maxSeq = Math.max(maxSeq, seq);
+    const ref = cleanRef(item.ref);
+    // Two rows cannot stand for the same thing; the earlier one keeps the link.
+    const keepsRef = ref.length > 0 && !usedRefs.has(ref);
+    if (keepsRef) usedRefs.add(ref);
     events.push({
       id,
       category: item.category,
       text,
       at,
       firstAt,
-      count: Math.min(MAX_EVENT_COUNT, Math.max(1, Math.floor(finiteOr(item.count, 1)))),
+      // A row that stands for one thing is one occurrence.
+      count: keepsRef
+        ? 1
+        : Math.min(MAX_EVENT_COUNT, Math.max(1, Math.floor(finiteOr(item.count, 1)))),
       seq,
+      ...(keepsRef ? { ref } : {}),
     });
   }
 

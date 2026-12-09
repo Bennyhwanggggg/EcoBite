@@ -36,6 +36,8 @@ type WebViewHost = {
 
 export type WorldBridgeHandle = {
   post: (message: ShellToWorldMessage) => void;
+  /** Load the world page again from scratch, e.g. to recover from a world error. */
+  reload?: () => void;
 };
 
 type Props = {
@@ -94,7 +96,18 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
     [injectSafely],
   );
 
-  useImperativeHandle(ref, () => ({ post: postToWorld }), [postToWorld]);
+  const reloadWorld = useCallback(() => {
+    try {
+      webRef.current?.reload?.();
+    } catch {
+      // Safe no-op if WebView already unmounted.
+    }
+  }, []);
+
+  useImperativeHandle(ref, () => ({ post: postToWorld, reload: reloadWorld }), [
+    postToWorld,
+    reloadWorld,
+  ]);
 
   const onMessage = useCallback(
     (event: WebViewMessageEvent) => {
@@ -138,13 +151,7 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
     }
   }, [injectSafely, perfEnabled, postToWorld]);
 
-  const onWebViewProcessTerminated = useCallback(() => {
-    try {
-      webRef.current?.reload?.();
-    } catch {
-      // Safe no-op if WebView already unmounted.
-    }
-  }, []);
+  const onWebViewProcessTerminated = reloadWorld;
 
   const onWebViewError = useCallback(() => {
     console.warn('[EcoBite] Embedded world view reported a transient load issue.');
