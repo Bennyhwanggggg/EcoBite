@@ -14,6 +14,11 @@ import {
   writeEnvironmentHint,
 } from './persistence/autosave';
 import {
+  AWAY_NOTICE_ID_PREFIX,
+  AWAY_NOTICE_TEXT,
+  isReportableAbsence,
+} from './insights/awayNotice';
+import {
   NO_STANDING_CONDITIONS,
   STANDING_NOTICE_ID_PREFIX,
   STANDING_NOTICE_TEXT,
@@ -246,6 +251,20 @@ function start(): void {
     return true;
   };
 
+  /**
+   * Report a caught-up gap as time away when it was long enough to be one. It is raised
+   * once per return, so the spacing between ecology notices does not apply to it.
+   */
+  const noteTimeAway = (elapsedSec: number) => {
+    if (!isReportableAbsence(elapsedSec)) return;
+    callouts.push({
+      id: `${AWAY_NOTICE_ID_PREFIX}-${Math.floor(session.simTime)}`,
+      at: session.simTime,
+      text: AWAY_NOTICE_TEXT,
+    });
+    if (callouts.length > 20) callouts.shift();
+  };
+
   /** State notices already raised. They are raised again only after the state has ended. */
   let announced: StandingConditions = { ...NO_STANDING_CONDITIONS };
 
@@ -401,12 +420,7 @@ function start(): void {
 
         simClock.syncAnchor(nowMs);
         prevAttrs = { ...session.attributes };
-        if (caughtUpSec >= 60) {
-          maybePushCallout(
-            `catchup-${Math.floor(session.simTime)}`,
-            'Ecosystem evolved while you were away — plants, water, and wildlife progressed in real time.',
-          );
-        }
+        noteTimeAway(caughtUpSec);
         syncVisual({ immediate: true });
         emitInsights();
         if (world.getMode() === 'play' && caughtUpSec >= 10) {
@@ -525,6 +539,7 @@ function start(): void {
           });
           session = stampSessionClock(catchUp.session, nowMs);
           simClock.syncAnchor(nowMs);
+          noteTimeAway(catchUp.elapsedWallSec);
           syncVisual({ immediate: elapsedOfflineSec >= 8 });
           emitInsights();
           emitAutosave(nowMs);
@@ -558,6 +573,7 @@ function start(): void {
           nowMs: wallNowMs,
         });
         session = stampSessionClock(catchUp.session, wallNowMs);
+        noteTimeAway(catchUp.elapsedWallSec);
       } else {
         session = stampSessionClock(session, wallNowMs);
       }
