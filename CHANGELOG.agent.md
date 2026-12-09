@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Stop offline catch-up tests failing on runner noise (8 files) (PR #44)
+
+- **What:** Stop offline catch-up tests failing on runner noise (8 files)
+- **Why:** PR #42 failed `realTimeClock.test.ts` ("integrates ... offline absences in &nbsp;&nbsp;
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (8). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-09 — Stabilize the world frame budget against shared-runner tails (6 files) (PR #40)
 
 - **What:** Stabilize the world frame budget against shared-runner tails (6 files)
