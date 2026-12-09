@@ -4,11 +4,12 @@
  * From mobile/:
  *   node scripts/world-frame-bench.mjs
  *
- * Runs WORLD_FRAME_REPEATS times (default 3), each in a fresh page. Timing
- * passes on the median p50. Draw calls, triangles, and liveliness must pass
- * on every repeat. SwiftShader wall-clock frame time is printed and is not a
- * budget. p95 of jsMs and snapMs is printed so a slow runner is visible, and
- * it is not a budget either. Phone bars stay in the EcoBitePerf logcat readout.
+ * Runs WORLD_FRAME_REPEATS times (default 3), each in a fresh page. p50
+ * passes on the median. p95 passes on the best repeat, so one noisy tail
+ * does not fail the job and a hitch on every repeat still does. Draw calls,
+ * triangles, and liveliness must pass on every repeat. SwiftShader wall-clock
+ * frame time is printed and is not a budget. Phone bars stay in the
+ * EcoBitePerf logcat readout.
  */
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
@@ -182,7 +183,7 @@ try {
   const { gated, violations } = gateRepeats(repeats, budgets);
   const result = {
     viewport: VIEW,
-    note: 'Gated timing is the median p50 across repeats. p95 of jsMs and snapMs is printed and is not a budget. frameMs is SwiftShader wall-clock and is not a budget. Draw calls, triangles, and liveliness are checked on every repeat. Phone bars stay on the EcoBitePerf logcat readout.',
+    note: 'Gated p50 is the median across repeats. Gated p95 is the best repeat. frameMs is SwiftShader wall-clock and is not a budget. Draw calls, triangles, and liveliness are checked on every repeat. Phone bars stay on the EcoBitePerf logcat readout.',
     repeats,
     gated,
     ok: violations.length === 0,
@@ -193,11 +194,13 @@ try {
     [
       `frame-budget repeats ${repeats.length}`,
       `idle js p50 [${nums(repeats, 'idle', 'jsMs', 'p50')}] median ${gated.idle.jsMsP50}`,
+      `idle js p95 [${nums(repeats, 'idle', 'jsMs', 'p95')}] best ${gated.idle.jsMsP95}`,
       `idle snap p50 [${nums(repeats, 'idle', 'snapMs', 'p50')}] median ${gated.idle.snapMsP50}`,
-      `idle snap p95 [${nums(repeats, 'idle', 'snapMs', 'p95')}] not gated`,
+      `idle snap p95 [${nums(repeats, 'idle', 'snapMs', 'p95')}] best ${gated.idle.snapMsP95}`,
       `pan js p50 [${nums(repeats, 'pan', 'jsMs', 'p50')}] median ${gated.pan.jsMsP50}`,
+      `pan js p95 [${nums(repeats, 'pan', 'jsMs', 'p95')}] best ${gated.pan.jsMsP95}`,
       `pan snap p50 [${nums(repeats, 'pan', 'snapMs', 'p50')}] median ${gated.pan.snapMsP50}`,
-      `pan snap p95 [${nums(repeats, 'pan', 'snapMs', 'p95')}] not gated`,
+      `pan snap p95 [${nums(repeats, 'pan', 'snapMs', 'p95')}] best ${gated.pan.snapMsP95}`,
     ].join('; '),
   );
   if (violations.length > 0) {
