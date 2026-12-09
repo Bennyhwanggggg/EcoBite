@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Stop per-frame globe samples from hitching animal updates (11 files) (PR #51)
+
+- **What:** Stop per-frame globe samples from hitching animal updates (11 files)
+- **Why:** Idle JS p50 failures were real pauses inside `animals.update`, not runner noise. On two cores, about 28–36% of frames took ~15 ms in the animal update while `biome.update` stayed at 0.1 ms. Each creature was sampling the full globe landform
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (11). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Clear spent floating patches from the pond, a few at a time (7 files) (PR #50)
 
 - **What:** Clear spent floating patches from the pond, a few at a time (7 files)
