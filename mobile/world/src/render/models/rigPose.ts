@@ -39,12 +39,11 @@ export function poseAnimalRig(
     restoreRot(rig.jawPivot);
     rig.jawPivot.scale.setScalar(1);
   }
-  for (const j of [
-    rig.tailPivot, rig.tailTipPivot, rig.earL, rig.earR,
-    rig.legFL, rig.legFR, rig.legBL, rig.legBR,
-    rig.shinFL, rig.shinFR, rig.shinBL, rig.shinBR,
-    rig.wingL, rig.wingOuterL, rig.wingR, rig.wingOuterR, rig.finL, rig.finR,
-  ]) restoreRot(j);
+  restoreRot(rig.tailPivot); restoreRot(rig.tailTipPivot); restoreRot(rig.earL); restoreRot(rig.earR);
+  restoreRot(rig.legFL); restoreRot(rig.legFR); restoreRot(rig.legBL); restoreRot(rig.legBR);
+  restoreRot(rig.shinFL); restoreRot(rig.shinFR); restoreRot(rig.shinBL); restoreRot(rig.shinBR);
+  restoreRot(rig.wingL); restoreRot(rig.wingOuterL); restoreRot(rig.wingR); restoreRot(rig.wingOuterR);
+  restoreRot(rig.finL); restoreRot(rig.finR);
 
   if (state === 'dying') {
     const p = THREE.MathUtils.clamp(dyingProgress, 0.25, 1);

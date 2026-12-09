@@ -98,6 +98,10 @@ export type TerrainField = {
   heightAt: (rx: number, rz: number) => number;
   /** Singularity-free 3D unit-direction query on the closed 360° sphere. */
   sampleAtDirection: (ux: number, uy: number, uz: number) => TerrainSample;
+  /** Write a direction sample into `out` so a per-frame caller can reuse one object. */
+  fillSampleAtDirection: (ux: number, uy: number, uz: number, out: TerrainSample) => TerrainSample;
+  /** Write a chart sample into `out` so a per-frame caller can reuse one object. */
+  fillSample: (rx: number, rz: number, out: TerrainSample) => TerrainSample;
   heightAtDirection: (ux: number, uy: number, uz: number) => number;
   directionFromCoords: (rx: number, rz: number, out?: THREE.Vector3) => THREE.Vector3;
   coordsFromDirection: (ux: number, uy: number, uz: number) => { x: number; z: number };
@@ -135,6 +139,20 @@ export type TerrainField = {
     habitat: HabitatCategory,
     speciesId?: string,
   ) => { ux: number; uy: number; uz: number; sample: TerrainSample };
+  /** True when a sample already in hand is legal, without sampling the globe again. */
+  sampleIsHabitat: (
+    sample: TerrainSample,
+    habitat: HabitatCategory,
+    speciesId?: string,
+  ) => boolean;
+  /** True when the direction is already legal, without searching for a replacement. */
+  directionIsHabitat: (
+    ux: number,
+    uy: number,
+    uz: number,
+    habitat: HabitatCategory,
+    speciesId?: string,
+  ) => boolean;
   findHabitatPoint: (
     habitat: HabitatCategory,
     index: number,
@@ -369,6 +387,29 @@ export function createTerrainField(
     wet: BiomeType;
   };
 
+  const homePoint: PointCover = {
+    simElev: 0,
+    grassBiomass: 0,
+    treeDensity: 0,
+    slope: 0,
+    biome: 'grass',
+    ground: 'turf',
+    lavaRing: 0,
+    alpineCore: false,
+    wet: 'water_shallow',
+  };
+  const globalPoint: PointCover = {
+    simElev: 0,
+    grassBiomass: 0,
+    treeDensity: 0,
+    slope: 0,
+    biome: 'grass',
+    ground: 'turf',
+    lavaRing: 0,
+    alpineCore: false,
+    wet: 'water_shallow',
+  };
+
   function interpolateHomeGrid(rx: number, rz: number): PointCover {
     const half = simGrid.patchSize * 0.5;
     const fx = ((rx / RENDER_HORIZONTAL_SCALE + half) / simGrid.patchSize) * simGrid.width - 0.5;
@@ -383,31 +424,28 @@ export function createTerrainField(
     const t10 = tileClamped(gx0 + 1, gy0);
     const t01 = tileClamped(gx0, gy0 + 1);
     const t11 = tileClamped(gx0 + 1, gy0 + 1);
-
-    const bilerp = (a: number, b: number, c: number, d: number) => {
-      const top = a + (b - a) * tx;
-      const bot = c + (d - c) * tx;
-      return top + (bot - top) * ty;
-    };
+    const elevTop = t00.elevation + (t10.elevation - t00.elevation) * tx;
+    const elevBot = t01.elevation + (t11.elevation - t01.elevation) * tx;
+    const slopeTop = t00.slope + (t10.slope - t00.slope) * tx;
+    const slopeBot = t01.slope + (t11.slope - t01.slope) * tx;
 
     const nearestIdx = tileIndexClamped(Math.round(fx), Math.round(fy));
     const nearest = simGrid.tiles[nearestIdx]!;
     const ground = GROUND_TYPES[homeEnvironment.ground[nearestIdx]!]!;
-    return {
-      simElev: bilerp(t00.elevation, t10.elevation, t01.elevation, t11.elevation),
-      // Cover follows the nearest tile; blending biomass across a border would grow grass on ash.
-      grassBiomass: nearest.grassBiomass,
-      treeDensity: nearest.treeDensity,
-      slope: bilerp(t00.slope, t10.slope, t01.slope, t11.slope),
-      biome: nearest.biome,
-      ground,
-      lavaRing: homeEnvironment.lavaRing[nearestIdx]!,
-      alpineCore: homeEnvironment.alpineCore[nearestIdx] === 1,
-      wet:
-        isMarineBiome(nearest.biome) || homeEnvironment.marineEdge[nearestIdx] === 1
-          ? 'coastal_shelf'
-          : 'water_shallow',
-    };
+    homePoint.simElev = elevTop + (elevBot - elevTop) * ty;
+    // Cover follows the nearest tile; blending biomass across a border would grow grass on ash.
+    homePoint.grassBiomass = nearest.grassBiomass;
+    homePoint.treeDensity = nearest.treeDensity;
+    homePoint.slope = slopeTop + (slopeBot - slopeTop) * ty;
+    homePoint.biome = nearest.biome;
+    homePoint.ground = ground;
+    homePoint.lavaRing = homeEnvironment.lavaRing[nearestIdx]!;
+    homePoint.alpineCore = homeEnvironment.alpineCore[nearestIdx] === 1;
+    homePoint.wet =
+      isMarineBiome(nearest.biome) || homeEnvironment.marineEdge[nearestIdx] === 1
+        ? 'coastal_shelf'
+        : 'water_shallow';
+    return homePoint;
   }
 
   const landScratch: GlobeLandform = {
@@ -445,29 +483,42 @@ export function createTerrainField(
             ? THREE.MathUtils.clamp(0.08 * drivers.treeVigor, 0, 0.16)
             : 0;
 
-    return {
-      simElev: elevScratch.simElev,
-      grassBiomass,
-      treeDensity,
-      slope: elevScratch.slope,
-      biome,
-      ground,
-      lavaRing: globe.lavaRing[cell]!,
-      alpineCore: globe.alpineCore[cell] === 1,
-      wet: BIOME_TYPES[globe.wetCover[cell]!]!,
-    };
+    globalPoint.simElev = elevScratch.simElev;
+    globalPoint.grassBiomass = grassBiomass;
+    globalPoint.treeDensity = treeDensity;
+    globalPoint.slope = elevScratch.slope;
+    globalPoint.biome = biome;
+    globalPoint.ground = ground;
+    globalPoint.lavaRing = globe.lavaRing[cell]!;
+    globalPoint.alpineCore = globe.alpineCore[cell] === 1;
+    globalPoint.wet = BIOME_TYPES[globe.wetCover[cell]!]!;
+    return globalPoint;
   }
 
-  function evaluateDirection(ux: number, uy: number, uz: number): {
-    height: number;
-    lavaIntensity: number;
-    biome: BiomeType;
-    ground: GroundType;
-    lavaRing: number;
-    grassBiomass: number;
-    treeDensity: number;
-    slope: number;
-  } {
+  const coordScratch = { x: 0, z: 0 };
+  const habitatProbe: TerrainSample = {
+    height: 0,
+    waterDepth: 0,
+    lavaIntensity: 0,
+    grassBiomass: 0,
+    treeDensity: 0,
+    slope: 0,
+    biome: 'grass',
+    ground: 'turf',
+    lavaRing: 0,
+  };
+  const evalScratch = {
+    height: 0,
+    lavaIntensity: 0,
+    biome: 'grass' as BiomeType,
+    ground: 'turf' as GroundType,
+    lavaRing: 0,
+    grassBiomass: 0,
+    treeDensity: 0,
+    slope: 0,
+  };
+
+  function evaluateDirection(ux: number, uy: number, uz: number): typeof evalScratch {
     const inv = 1 / (Math.hypot(ux, uy, uz) || 1);
     const nx = ux * inv, ny = THREE.MathUtils.clamp(uy * inv, -1, 1), nz = uz * inv;
 
@@ -476,7 +527,7 @@ export function createTerrainField(
     let rz = 0;
     let globalBlend = 1;
     if (ny > 0.82) {
-      const coords = sphereDirectionToCoords(nx, ny, nz, sphereRadius);
+      const coords = sphereDirectionToCoords(nx, ny, nz, sphereRadius, coordScratch);
       rx = coords.x;
       rz = coords.z;
       const boxDist = Math.max(Math.abs(rx), Math.abs(rz));
@@ -556,16 +607,15 @@ export function createTerrainField(
     }
     const refined = biome !== nearestBiome;
 
-    return {
-      height: h,
-      lavaIntensity,
-      biome,
-      ground,
-      lavaRing: point.lavaRing,
-      grassBiomass: refined ? 0 : point.grassBiomass,
-      treeDensity: refined ? 0 : point.treeDensity,
-      slope,
-    };
+    evalScratch.height = h;
+    evalScratch.lavaIntensity = lavaIntensity;
+    evalScratch.biome = biome;
+    evalScratch.ground = ground;
+    evalScratch.lavaRing = point.lavaRing;
+    evalScratch.grassBiomass = refined ? 0 : point.grassBiomass;
+    evalScratch.treeDensity = refined ? 0 : point.treeDensity;
+    evalScratch.slope = slope;
+    return evalScratch;
   }
 
   const _dirScratch = new THREE.Vector3();
@@ -662,20 +712,35 @@ export function createTerrainField(
     pointFromDirection: (ux, uy, uz, elevation, out = new THREE.Vector3()) =>
       directionToSpherePoint(ux, uy, uz, sphereRadius, elevation, out),
     heightAtDirection: (ux, uy, uz) => evaluateDirection(ux, uy, uz).height,
-    sampleAtDirection: (ux, uy, uz): TerrainSample => {
+    sampleAtDirection: (ux, uy, uz): TerrainSample =>
+      field.fillSampleAtDirection(ux, uy, uz, {
+        height: 0,
+        waterDepth: 0,
+        lavaIntensity: 0,
+        grassBiomass: 0,
+        treeDensity: 0,
+        slope: 0,
+        biome: 'grass',
+        ground: 'turf',
+        lavaRing: 0,
+      }),
+    fillSampleAtDirection: (ux, uy, uz, out): TerrainSample => {
       const res = evaluateDirection(ux, uy, uz);
       const relH = res.height - field.waterLevel;
-      return {
-        height: res.height,
-        waterDepth: Math.max(0, -relH),
-        lavaIntensity: res.lavaIntensity,
-        grassBiomass: res.grassBiomass,
-        treeDensity: res.treeDensity,
-        slope: res.slope,
-        biome: res.biome,
-        ground: res.ground,
-        lavaRing: res.lavaRing,
-      };
+      out.height = res.height;
+      out.waterDepth = Math.max(0, -relH);
+      out.lavaIntensity = res.lavaIntensity;
+      out.grassBiomass = res.grassBiomass;
+      out.treeDensity = res.treeDensity;
+      out.slope = res.slope;
+      out.biome = res.biome;
+      out.ground = res.ground;
+      out.lavaRing = res.lavaRing;
+      return out;
+    },
+    fillSample: (rx, rz, out): TerrainSample => {
+      coordsToSphereDirection(rx, rz, sphereRadius, _dirScratch);
+      return field.fillSampleAtDirection(_dirScratch.x, _dirScratch.y, _dirScratch.z, out);
     },
     heightAt: (rx, rz) => {
       coordsToSphereDirection(rx, rz, sphereRadius, _dirScratch);
@@ -701,6 +766,14 @@ export function createTerrainField(
       constrainImpl(rx, rz, habitat, speciesId),
     constrainDirectionToHabitat: (ux, uy, uz, habitat, speciesId) =>
       constrainDirImpl(ux, uy, uz, habitat, speciesId),
+    sampleIsHabitat: (sample, habitat, speciesId) => isValidHabitat(sample, habitat, speciesId),
+    directionIsHabitat: (ux, uy, uz, habitat, speciesId) => {
+      const res = evaluateDirection(ux, uy, uz);
+      habitatProbe.height = res.height;
+      habitatProbe.biome = res.biome;
+      habitatProbe.ground = res.ground;
+      return isValidHabitat(habitatProbe, habitat, speciesId);
+    },
     findHabitatPoint: (habitat, index, speciesOffset = 0, speciesId) =>
       findHabitatImpl(habitat, index, speciesOffset, speciesId),
     findGlobalHabitatDirection: (habitat, index, speciesOffset = 0, speciesId) =>

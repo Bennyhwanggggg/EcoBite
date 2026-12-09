@@ -1717,6 +1717,7 @@ export function stepHeadingAndBank(
     airborne: boolean;
     dt: number;
   },
+  out?: { heading: number; turnRate: number; bankRad: number },
 ): {
   heading: number;
   turnRate: number;
@@ -1725,11 +1726,16 @@ export function stepHeadingAndBank(
   const profile = getSpeciesLocomotionProfile(speciesId);
   const safeDt = clamp(options.dt, 0, 0.5);
   if (safeDt <= 1e-6) {
-    return {
-      heading: wrapAngleSigned(options.currentHeading),
-      turnRate: options.prevTurnRate,
-      bankRad: options.prevBankRad ?? 0,
-    };
+    const heading = wrapAngleSigned(options.currentHeading);
+    const turnRate = options.prevTurnRate;
+    const bankRad = options.prevBankRad ?? 0;
+    if (out) {
+      out.heading = heading;
+      out.turnRate = turnRate;
+      out.bankRad = bankRad;
+      return out;
+    }
+    return { heading, turnRate, bankRad };
   }
 
   const baseMaxTurn =
@@ -1787,6 +1793,12 @@ export function stepHeadingAndBank(
   const prevBank = Number.isFinite(options.prevBankRad) ? options.prevBankRad! : 0;
   const bankRad = prevBank + (targetBank - prevBank) * bankAlpha;
 
+  if (out) {
+    out.heading = heading;
+    out.turnRate = turnRate;
+    out.bankRad = bankRad;
+    return out;
+  }
   return { heading, turnRate, bankRad };
 }
 
@@ -1806,6 +1818,13 @@ export function stepStrideAnimationPhase(
     airborne: boolean;
     entityScale?: number;
     dt: number;
+  },
+  out?: {
+    locoPhase: number;
+    idlePhase: number;
+    strideRateRadPerSec: number;
+    normalizedSpeed: number;
+    walkBlendWeight: number;
   },
 ): {
   locoPhase: number;
@@ -1864,6 +1883,14 @@ export function stepStrideAnimationPhase(
   const normalizedSpeed = clamp(speedRu / refCruiseRu, 0, 2.2);
   const walkBlendWeight = clamp01(normalizedSpeed * 1.15);
 
+  if (out) {
+    out.locoPhase = locoPhase;
+    out.idlePhase = idlePhase;
+    out.strideRateRadPerSec = strideRateRadPerSec;
+    out.normalizedSpeed = normalizedSpeed;
+    out.walkBlendWeight = walkBlendWeight;
+    return out;
+  }
   return {
     locoPhase,
     idlePhase,

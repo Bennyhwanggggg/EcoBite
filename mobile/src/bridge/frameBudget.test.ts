@@ -121,6 +121,16 @@ describe('frame budget gate', () => {
     expect(heavy.violations.some((line) => line.includes('triangles p95'))).toBe(true);
   });
 
+  it('prints the worst idle js p50 without treating it as a gate', () => {
+    const result = gateRepeats(
+      [sample({ js: 18 }), sample({ js: 42 }), sample({ js: 20 })],
+      budgets,
+    ) as { violations: string[]; gated: { idle: { jsMsP50: number; jsMsP50Worst: number } } };
+    expect(result.violations.some((line) => line.includes('jsMs p50'))).toBe(false);
+    expect(result.gated.idle.jsMsP50).toBe(20);
+    expect(result.gated.idle.jsMsP50Worst).toBe(42);
+  });
+
   it('fails when the median render-tick p50 leaves the CI band', () => {
     const result = gateRepeats([sample({ js: 36 }), sample({ js: 22 }), sample({ js: 33 })], budgets);
     expect(result.violations.some((line) => line.includes('jsMs p50 median'))).toBe(true);
