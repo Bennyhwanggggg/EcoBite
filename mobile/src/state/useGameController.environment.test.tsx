@@ -198,6 +198,8 @@ describe('useGameController: one environment per game instance', () => {
     await act(async () => {
       first.ctrl().logMeal(buildManualMealDraft({ pickedFoodIds: ['steak'] })!);
     });
+    // The meal left a row in the event history, which belongs to the instance being left.
+    expect(first.ctrl().eventLog.events.length).toBeGreaterThan(0);
     first.posted.length = 0;
 
     await act(async () => {
@@ -210,13 +212,18 @@ describe('useGameController: one environment per game instance', () => {
     expect(newSeed).not.toBe(DEFAULT_WORLD_SEED);
     expect(reset.attributes).toEqual(NEUTRAL_ATTRIBUTES);
     expect(first.ctrl().meals).toEqual([]);
+    expect(first.ctrl().legacyBaseline).toBeNull();
+    expect(first.ctrl().eventLog.events).toEqual([]);
 
-    // The new environment is on disk before the world has sent a single autosave.
+    // The new environment is on disk before the world has sent a single autosave,
+    // with the meal history, the legacy baseline and the event history all cleared.
     await flushAutosaveQueue();
     let onDisk = await loadShellSave();
     expect(onDisk?.environment.seed).toBe(newSeed);
     expect(onDisk?.session).toBeNull();
     expect(onDisk?.meals).toEqual([]);
+    expect(onDisk?.legacyBaseline).toBeNull();
+    expect(onDisk?.eventLog.events).toEqual([]);
 
     // A late autosave from the world that was just left is not saved over the new instance.
     await autosaveFromWorld(first.ctrl, worldSession(DEFAULT_WORLD_SEED, 999));
