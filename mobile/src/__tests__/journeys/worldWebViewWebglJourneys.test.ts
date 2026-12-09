@@ -107,10 +107,12 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     await bootWorldPage();
   }, 30_000);
 
+  // Closing a page that holds a software-GL world takes seconds on a slow runner, so the
+  // teardown gets the same allowance as the boot. It asserts nothing about the app.
   afterAll(async () => {
     await context?.close();
     await browser?.close();
-  });
+  }, 30_000);
 
   it('boots embedded 3D diorama cleanly at 430x932 with gl.getError() === 0, emits world:ready, and transitions into Play + 24h catch-up + gradual diet inertia', async () => {
     expect(worldMessages.some((m) => m.type === 'world:ready')).toBe(true);
