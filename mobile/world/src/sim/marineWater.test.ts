@@ -320,7 +320,7 @@ describe('Sea biomes, 9-axis MarineWaterState & strict salinity separation', () 
         integratedSubsteps: catchUp.integratedSubsteps,
       });
     }
-    expect(catchUpPaceViolation(paceSamples)).toBeNull();
+    expect(catchUpPaceViolation(paceSamples, { medianCpuMs: 50 })).toBeNull();
     expect(catchUp.session.state.marineState.temperatureC).toBeGreaterThan(
       polluted.state.marineState.temperatureC,
     );

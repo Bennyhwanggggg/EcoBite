@@ -621,7 +621,7 @@ describe('strict health decrease invariant & natural lifespan turnover', () => {
         integratedSubsteps: catchUp.integratedSubsteps,
       });
     }
-    expect(catchUpPaceViolation(paceSamples)).toBeNull();
+    expect(catchUpPaceViolation(paceSamples, { medianCpuMs: 50 })).toBeNull();
     const sampleAfter = catchUp.session.state.entities[0]!;
     expect(sampleAfter.health).toBe(1);
     expect(sampleAfter.ageDays).toBeGreaterThan(0.5);

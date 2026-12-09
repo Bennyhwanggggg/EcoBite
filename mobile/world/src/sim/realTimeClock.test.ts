@@ -192,9 +192,10 @@ describe('RealTimeSimClock 1:1 wall-clock pacing & offline elapsed-time catch-up
           integratedSubsteps: res.integratedSubsteps,
         });
       }
-      // One GitHub sample of this loop read 51.49ms against a 50ms ceiling.
-      // The median of several repeats, plus the hard substep cap, is the check.
-      expect(catchUpPaceViolation(samples)).toBeNull();
+      // One GitHub sample of this loop read 51.49ms against the 50ms ceiling.
+      // The median of several repeats against that ceiling, plus the hard
+      // substep cap, is the check.
+      expect(catchUpPaceViolation(samples, { medianCpuMs: 50 })).toBeNull();
       expect(res.elapsedWallSec).toBeCloseTo(elapsedSec, 3);
       expect(res.session.simTime).toBeCloseTo(preClose.simTime + elapsedSec, 2);
 

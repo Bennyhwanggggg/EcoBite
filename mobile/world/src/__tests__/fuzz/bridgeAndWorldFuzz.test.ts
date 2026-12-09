@@ -186,7 +186,7 @@ describe('Fuzz Suite 3B: 3D Spherical World Simulation, Camera & Creature Inspec
           integratedSubsteps: res.integratedSubsteps,
         });
       }
-      expect(catchUpPaceViolation(paceSamples)).toBeNull();
+      expect(catchUpPaceViolation(paceSamples, { medianCpuMs: 120 })).toBeNull();
       session = res.session;
       expect(Number.isFinite(session.simTime)).toBe(true);
       for (const e of session.state.entities) {

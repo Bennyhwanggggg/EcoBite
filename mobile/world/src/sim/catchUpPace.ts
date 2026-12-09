@@ -12,14 +12,6 @@ export const CATCH_UP_SUBSTEP_CAP = 12;
  */
 export const CATCH_UP_PACE_REPEATS = 5;
 
-/**
- * Median `cpuDurationMs` ceiling. Local medians of this catch-up are about
- * 8–17ms. The 51.49ms GitHub sample was one slow slice of that same work, so
- * the ceiling sits above it (120ms) and still fails a catch-up that stops
- * being a handful of coarse steps.
- */
-export const CATCH_UP_MEDIAN_CPU_MS = 120;
-
 export type CatchUpPaceSample = {
   cpuDurationMs: number;
   integratedSubsteps: number;
@@ -36,13 +28,15 @@ export function median(values: number[]): number {
 /**
  * Pass/fail for offline catch-up pace. Substep count is strict on every
  * repeat. Timing uses the median, so one slow sample cannot fail the test.
+ * `medianCpuMs` is the caller's own ceiling: each suite keeps the ceiling it
+ * had when it judged a single sample. Local medians are about 8–17ms.
  * Returns null when the samples are inside the limit.
  */
 export function catchUpPaceViolation(
   samples: CatchUpPaceSample[],
-  limits: { medianCpuMs?: number; maxSubsteps?: number } = {},
+  limits: { medianCpuMs: number; maxSubsteps?: number },
 ): string | null {
-  const medianCpuMs = limits.medianCpuMs ?? CATCH_UP_MEDIAN_CPU_MS;
+  const medianCpuMs = limits.medianCpuMs;
   const maxSubsteps = limits.maxSubsteps ?? CATCH_UP_SUBSTEP_CAP;
   if (samples.length === 0) return 'catch-up pace has no samples';
   for (const [index, sample] of samples.entries()) {

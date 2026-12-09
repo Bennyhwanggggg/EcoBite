@@ -140,7 +140,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(previewDiag.glError).toBe(0);
 
     // 2. Enter Play mode. Offline catch-up pace is the median of several 24h
-    // resumes plus the substep cap, not one sample against 80ms.
+    // resumes against the same 80ms ceiling, plus the substep cap.
     await postFromShell({ type: 'shell:mode', mode: 'play' });
     const catchUpSamples = await page.evaluate((repeats) => {
       const dbg = (
@@ -165,7 +165,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       expect(sample.elapsedWallSec).toBe(86_400);
       expect(sample.integratedSubsteps).toBeGreaterThan(0);
     }
-    expect(catchUpPaceViolation(catchUpSamples)).toBeNull();
+    expect(catchUpPaceViolation(catchUpSamples, { medianCpuMs: 80 })).toBeNull();
 
     // 3. Verify gradual ecological inertia (exact frame-0 delta === 0, progressive shift over 18s)
     const extractiveAttrs = dietToAttributes(DIET_PRESETS.extractive.shares);
