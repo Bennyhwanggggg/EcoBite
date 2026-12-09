@@ -13,6 +13,14 @@ import {
   readEnvironmentHint,
   writeEnvironmentHint,
 } from './persistence/autosave';
+import {
+  NO_STANDING_CONDITIONS,
+  STANDING_NOTICE_ID_PREFIX,
+  STANDING_NOTICE_TEXT,
+  nextStandingNotice,
+  readStandingConditions,
+  type StandingConditions,
+} from './insights/standingNotices';
 import type { CameraMode } from './render/cameraControls';
 import { createWorld } from './render/createWorld';
 import { gameSessionToVisualSnapshot } from './render/simAdapter';
@@ -229,13 +237,17 @@ function start(): void {
     });
   };
 
-  const maybePushCallout = (id: string, text: string) => {
+  const maybePushCallout = (id: string, text: string): boolean => {
     const last = callouts[callouts.length - 1];
     const cooled = !last || session.simTime - last.at >= 12;
-    if (!cooled) return;
+    if (!cooled) return false;
     callouts.push({ id, at: session.simTime, text });
     if (callouts.length > 20) callouts.shift();
+    return true;
   };
+
+  /** State notices already raised. They are raised again only after the state has ended. */
+  let announced: StandingConditions = { ...NO_STANDING_CONDITIONS };
 
   const emitInsights = () => {
     const baseline = prevAttrs;
@@ -275,25 +287,16 @@ function start(): void {
           `${top.key}-${Math.floor(session.simTime * 10)}`,
           textByKey[top.key],
         );
-      } else if (session.state.landCover.lavaArea > 0.28) {
-        maybePushCallout(
-          `lava-${Math.floor(session.simTime)}`,
-          'Lava scars are spreading — pollution and extractive pressure are stressing habitat.',
-        );
-      } else if (session.state.pondState.dissolvedOxygen < 0.38) {
-        maybePushCallout(
-          `hypoxia-${Math.floor(session.simTime)}`,
-          'Pond dissolved oxygen dropped under dense surface shading — fish habitat faces hypoxia stress.',
-        );
       } else {
-        const counts = populationCounts(session);
-        const rabbits = counts.rabbit ?? 0;
-        const wolves = counts.wolf ?? 0;
-        if (rabbits > 14 && wolves < 2) {
+        const notice = nextStandingNotice(session, announced);
+        if (
+          notice &&
           maybePushCallout(
-            `prey-${Math.floor(session.simTime)}`,
-            'Herbivores are booming while predators stay low — plants may thin next.',
-          );
+            `${STANDING_NOTICE_ID_PREFIX[notice]}-${Math.floor(session.simTime)}`,
+            STANDING_NOTICE_TEXT[notice],
+          )
+        ) {
+          announced[notice] = true;
         }
       }
     }
@@ -363,6 +366,7 @@ function start(): void {
         const environmentSeed = sanitizeSeed(message.environment?.seed) ?? session.worldSeed;
         if (message.session == null) {
           loadedFromSavedSession = false;
+          announced = { ...NO_STANDING_CONDITIONS };
           ensureWorldForSeed(environmentSeed, simPaused);
           session = stampSessionClock(
             generateSession(
@@ -375,6 +379,8 @@ function start(): void {
         } else {
           loadedFromSavedSession = true;
           let restored = deserializeSession(message.session);
+          // A state the world was already in when it was saved has been reported before.
+          announced = readStandingConditions(restored);
           ensureWorldForSeed(restored.worldSeed, simPaused);
           const savedAnchorMs =
             restored.lastSimulatedAtMs ??
@@ -458,6 +464,7 @@ function start(): void {
         // A reset starts a new game instance, the only event that generates a new environment.
         const nowMs = Date.now();
         loadedFromSavedSession = false;
+        announced = { ...NO_STANDING_CONDITIONS };
         const nextSeed =
           sanitizeSeed(message.seed) ?? pickFreshSeed(session.worldSeed, nowMs);
         ensureWorldForSeed(nextSeed, simPaused);

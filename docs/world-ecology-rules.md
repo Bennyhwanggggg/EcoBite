@@ -183,6 +183,27 @@ Home tiles are the authority inside the home patch. Globe cells along its rim ar
 
 Rain shadows, slope aspect, rivers, tides and salt marsh, fire, and latitude bands of desert are not simulated. Moisture is seeded noise shaped by slope and water, and the only climate gradients are altitude and a mild cooling toward the poles. Open ocean in the home patch can end at a steep drop where the patch meets the globe.
 
+## Populations
+
+Cover says what can live where. This section says how many.
+
+**What the real world does.** A habitat feeds a limited number of each species, its carrying capacity, and populations settle around it [33]. Predators rarely eat a prey species to extinction. Scarce prey are hard to find and predators turn to commoner food, so the kill rate per prey animal falls as prey thin out (a sigmoid, or type III, functional response), and cover gives the last animals a refuge [34]. A patch that loses a species is recolonised from neighbouring patches [35]. The 23 animals in the game are a sample of a food web, not the whole of it: a fox also eats voles, insects and fruit.
+
+**How EcoBite encodes it** (`sim/engine.ts`, `sim/realTimeClock.ts`):
+
+- **Sustainable head-count.** `speciesCarryingCapacity` turns land cover, water chemistry and the diet attributes into a capacity per species. Rounded, that is the number of animals the habitat feeds. A diet that degrades habitat lowers it, and a recovering one raises it.
+- **Starvation is being over that number.** An animal whose species is within its head-count finds enough outside the tracked food web to stay lean (hunger stops at 0.6: hungry, still hunting or grazing, not starving). Above the head-count the excess is outcompeted, the hungriest first and half of the excess at a time, and those animals starve as before. So starvation is the visible consequence of a habitat that has shrunk, and exactly the excess is lost.
+- **Prey refuge.** A prey species at or below four fifths of its head-count, and never fewer than two animals, cannot be hunted. Predators take the surplus above that. Predation is still by physical contact only.
+- **Recolonisation.** A species below its head-count that cannot breed back, because fewer than two are left or all are one sex, gets one migrant of the missing sex every 18 seconds. At most one migrant arrives per step across all species.
+- **Breeding needs real food.** Mating still requires an animal to be well fed (hunger under 0.48), which only prey or grazing provides. Subsistence keeps an animal alive. It does not grow a population.
+- **Away time.** The offline catch-up moves each species toward the same head-count, at most two animals up or three down per planned substep. When a slow device folds its remaining substeps into one, that step keeps their combined bound, so the same save reopens with the same animals on any device, give or take one where a capacity sits on a rounding edge.
+
+Because live play and the catch-up share one number, a world reopened after days away shows what its habitat feeds and keeps it. In the first minute predators take the prey above each refuge, about a tenth of the animals in Benny's world, and it holds from there.
+
+**What this replaced.** Hunger used to rise for every animal all the time, a predator had to make a kill about every 90 seconds, and nothing protected scarce prey. A new world lost 14 of its 23 species within 12 minutes of play. The recolonisation countdown was floored at 0.25 seconds and could never reach zero, so no migrant ever arrived. The catch-up restocked every species to capacity on each reopen, and play starved or ate them again within minutes.
+
+**Not modelled.** The pond's oxygen is its own model and is not balanced by these rules. In a default world floating plants cover the pond within two minutes of play and dissolved oxygen falls to zero and stays there, which holds fish at one or two.
+
 ## Saved worlds
 
 **Generated once.** An environment is its seed, its generator version and the landforms those produce. It is created when a game instance starts and never again. The shell keeps the seed in its autosave (`environment.seed`) and names it on every load, so backgrounding, a cold restart, an app update or a lost session all come back on the same planet. Diet, meals and Health Sync only ease the world toward a target. The evolving cover is saved tile by tile and restored as saved, not recomputed.
@@ -194,7 +215,7 @@ Rain shadows, slope aspect, rivers, tides and salt marsh, fire, and latitude ban
 **Migration from version 1.** Worlds saved before versioning have no version and are treated as 1. They are moved to 2 once, on load, like this:
 
 - The seed and every elevation are kept. Continents, mountains, lakes, the sea and the vents are the same.
-- Cover changes only where a border or patch is impossible under the rules above. In a typical world that is a handful of tiles around the volcano and the snow.
+- Cover changes only where a border or patch is impossible under the rules above. How many tiles that is depends on the world. Benny's, eight days old, changed 34 of 1,024: mostly forest thinning to grass where it met bare ground (21), then alpine belts around snow and ash around lava. No land became water or the reverse, and two deep lake tiles beside a bank became shallows.
 - From then on the world follows the version 2 rules, so its cover eases toward the version 2 map for its diet at the normal two tiles a pulse.
 - Two things are corrected rather than preserved, because they were the bug: facet colours now come from the facet's own position, and the strip where the home patch meets the globe continues the rim instead of showing tiles from the opposite side.
 
@@ -206,6 +227,8 @@ Version 1 was not kept as a selectable generator. Its output is what this work s
 | --- | --- |
 | `world/src/__tests__/fuzz/worldEcologyFuzz.test.ts` (CI fuzz step) | 60 seeds by 13 diets: no impossible cover or ground border, no orphan patch. Five named borders stated directly (vegetation or shore or snow or water against lava, lowland or water against snow, forest or meadow against bare ground). Legal on every pulse through four diet swings, at most two tiles a pulse, and exact arrival at the target. The globe for 8 seeds by 12 driver states. Every plant rooted in ground that carries its layer, every creature homed on habitable ground |
 | `world/src/__tests__/fuzz/worldEcologyDrawnFuzz.test.ts` (CI fuzz step) | What is drawn: every pair of terrain facets sharing an edge, on 6 seeds by 3 diets, including the home and globe seam. Facets sampled at their true centre. A scene rebuilt from a save matches, facet for facet, the one kept up to date through play. Globe flora, grass tufts, boulders, snags and creature homes against ground |
+| `world/src/__tests__/fuzz/reopenedWorldFuzz.test.ts` (CI fuzz step) | Benny's simulator save, reopened after 2.26 days: every species at its sustainable head-count on a fast and a slow device, then four minutes of play with no species lost, the total within 15% of the loaded count, and no starvation. The same save opened with no time away refills from 29 animals to over 70 in three minutes, every species the habitat feeds back, one migrant at a time. Two new worlds keep all 23 species through play. A heavy diet still thins wildlife over minutes by starvation, down to what the poorer habitat feeds, and a plant-forward one brings it back. Health never falls without an attack, lava or starvation |
+| `world/src/sim/populationBalance.test.ts` | The head-count and refuge tables. A predator with nothing to hunt stays alive within capacity. Exactly the excess starves, in waves, and the rest keep full health. Prey at their refuge are left alone in contact with a predator. An emptied world is recolonised to a pair of each species it can carry, one migrant a step, and a single-sex group gets the other sex |
 | `world/src/environment/environment.test.ts` | The rule pass on a hand-made bad map. Version 2 pinned. Identical environment after a cold restart, through diet and health changes, and for older saves. A different one only for a different seed |
 | `src/state/useGameController.environment.test.tsx` | The shell names one seed per instance, across a cold restart, background and foreground, the ten-minute refresh, meals and health. Reset draws exactly one new seed and persists it at once. Older save shapes keep their world's seed |
 | `src/__tests__/journeys/worldWebViewWebglJourneys.test.ts`, Journey 9 | The real bundle in a browser: one world generated per instance, restored after a cold restart with the same landforms, replaced only by reset |
@@ -250,3 +273,6 @@ CHROME_PATH=/path/to/chrome node scripts/world-ecology-shot.mjs out.png
 30. Edge effects. <https://en.wikipedia.org/wiki/Edge_effects>
 31. FAO, Global Forest Resources Assessment, terms and definitions: forest is land of more than 0.5 ha with trees over 5 m and canopy cover above 10%. <https://www.fao.org/forest-resources-assessment/en/>
 32. CORINE Land Cover: minimum mapping unit 25 ha, minimum width 100 m. <https://land.copernicus.eu/en/products/corine-land-cover>
+33. Carrying capacity. <https://en.wikipedia.org/wiki/Carrying_capacity>
+34. Holling, C. S. (1959). The components of predation as revealed by a study of small-mammal predation of the European pine sawfly. *The Canadian Entomologist* 91, 293–320. Summary of functional response types: <https://en.wikipedia.org/wiki/Functional_response>
+35. Levins, R. (1969). Some demographic and genetic consequences of environmental heterogeneity for biological control. *Bulletin of the Entomological Society of America* 15, 237–240. Summary: <https://en.wikipedia.org/wiki/Metapopulation>

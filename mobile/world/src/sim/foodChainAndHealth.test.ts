@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import { CATCH_UP_PACE_REPEATS, catchUpPaceViolation, type CatchUpPaceSample } from './catchUpPace';
 import {
   advanceSessionToWallClock,
@@ -171,7 +172,8 @@ describe('strict collision-only predation', () => {
       ...base,
       state: {
         ...base.state,
-        entities: [separatedWolf, separatedRabbit],
+        // Rabbits are only hunted while there are more of them than their refuge count.
+        entities: [separatedWolf, separatedRabbit, ...herdAboveRefuge(base, 'rabbit', meadowTile)],
         migrationTimers: Object.fromEntries(
           ANIMAL_SPECIES.map((id) => [id, 999]),
         ) as Record<AnimalSpeciesId, number>,
@@ -252,7 +254,7 @@ describe('strict collision-only predation', () => {
       state: {
         ...base.state,
         // Put prey FIRST in array to verify order-independent post-pass removal!
-        entities: [collidingRabbit, collidingWolf],
+        entities: [collidingRabbit, collidingWolf, ...herdAboveRefuge(base, 'rabbit', meadowTile)],
         migrationTimers: Object.fromEntries(
           ANIMAL_SPECIES.map((id) => [id, 999]),
         ) as Record<AnimalSpeciesId, number>,
@@ -289,7 +291,7 @@ describe('strict collision-only predation', () => {
       ...base,
       state: {
         ...base.state,
-        entities: [deerLarge, wolfBiter],
+        entities: [deerLarge, wolfBiter, ...herdAboveRefuge(base, 'deer', meadowTile)],
         migrationTimers: Object.fromEntries(
           ANIMAL_SPECIES.map((id) => [id, 999]),
         ) as Record<AnimalSpeciesId, number>,
@@ -329,7 +331,7 @@ describe('strict collision-only predation', () => {
       ...base,
       state: {
         ...base.state,
-        entities: [jelly, turtle],
+        entities: [jelly, turtle, ...herdAboveRefuge(base, 'moon_jellyfish', seaTile)],
         migrationTimers: Object.fromEntries(
           ANIMAL_SPECIES.map((id) => [id, 999]),
         ) as Record<AnimalSpeciesId, number>,

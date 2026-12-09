@@ -111,6 +111,32 @@ export const ECOLOGICAL_INERTIA_TAU_SEC = REALTIME_ECOLOGICAL_INERTIA_TAU_SEC;
 /** Time constant (seconds) over which transient meal/health impulses relax toward sustained diet baseline. */
 export const IMPULSE_DECAY_TAU_SEC = REALTIME_IMPULSE_DECAY_TAU_SEC;
 
+/**
+ * Hunger an animal settles at when it finds none of the food the simulation tracks but its
+ * species is within what the habitat can feed: lean and still hunting or grazing, not starving.
+ */
+export const SUBSISTENCE_HUNGER = 0.6;
+
+/** Share of its sustainable head-count at or below which a prey species keeps to cover. */
+export const PREY_REFUGE_FRACTION = 0.8;
+
+/**
+ * Head-count of a species its habitat can feed. The offline catch-up settles each species
+ * on this number, and live play starves only the animals beyond it, so the two agree.
+ */
+export function sustainableHeadCount(capacity: number): number {
+  if (!Number.isFinite(capacity) || capacity < 0.45) return 0;
+  return Math.min(40, Math.round(capacity));
+}
+
+/**
+ * Prey at or below this count cannot be hunted. Scarce prey are hard to find, which is
+ * what stops a few predators from eating a small population down to nothing.
+ */
+export function preyRefugeCount(capacity: number): number {
+  return Math.max(2, Math.round(sustainableHeadCount(capacity) * PREY_REFUGE_FRACTION));
+}
+
 const MAX_SAMPLES = 120;
 const SAMPLE_INTERVAL = 1;
 const MAX_STEPS_PER_TICK = 64;
@@ -1230,6 +1256,20 @@ export function step(session: GameSession): GameSession {
     );
   }
 
+  // A habitat feeds a set number of each species. Animals beyond it are outcompeted for
+  // food and go hungry, the hungriest first and half of the excess at a time, so a habitat
+  // that has shrunk sheds exactly its excess, and sheds it in waves.
+  const outcompeted = new Set<string>();
+  for (const id of ANIMAL_SPECIES) {
+    const excess = (liveCounts.get(id) ?? 0) - sustainableHeadCount(capBySpecies.get(id) ?? 0);
+    if (excess <= 0) continue;
+    const cohort = session.state.entities
+      .filter((e) => e.speciesId === id)
+      .sort((a, b) => b.hunger - a.hunger || (a.id < b.id ? -1 : 1));
+    const losing = Math.ceil(excess / 2);
+    for (let i = 0; i < losing && i < cohort.length; i += 1) outcompeted.add(cohort[i]!.id);
+  }
+
   const spatialIndex = new SpatialEntityIndex(session.state.entities);
   const killedIds = new Set<string>();
   const pendingDamageById = new Map<string, number>();
@@ -1286,13 +1326,23 @@ export function step(session: GameSession): GameSession {
           ? 0.72
           : 1.0;
 
-    let hunger = clamp01(
-      prev.hunger +
-        (lifeHistory.basalHungerRatePerSec * effortMult +
-          crowding * 0.015 +
-          (prev.speciesId === 'fish' ? fishHypoxia.hungerPenaltyPerSec : 0)) *
-          dt,
-    );
+    const hungerRise =
+      (lifeHistory.basalHungerRatePerSec * effortMult +
+        crowding * 0.015 +
+        (prev.speciesId === 'fish' ? fishHypoxia.hungerPenaltyPerSec : 0)) *
+      dt;
+    let hunger: number;
+    if (outcompeted.has(prev.id)) {
+      hunger = clamp01(prev.hunger + hungerRise);
+    } else if (prev.hunger > SUBSISTENCE_HUNGER) {
+      // Back within what the habitat feeds: forage outside the tracked food web returns.
+      hunger = Math.max(
+        SUBSISTENCE_HUNGER,
+        prev.hunger - lifeHistory.basalHungerRatePerSec * dt,
+      );
+    } else {
+      hunger = Math.min(SUBSISTENCE_HUNGER, prev.hunger + hungerRise);
+    }
     let thirst = prev.thirst;
     if (def.domain === 'terrestrial') {
       if (currentTile.biome === 'shore') {
@@ -1432,6 +1482,8 @@ export function step(session: GameSession): GameSession {
               !killedIds.has(other.id) &&
               (other.health - (pendingDamageById.get(other.id) ?? 0)) > 0 &&
               def.preySpecies.includes(other.speciesId) &&
+              (liveCounts.get(other.speciesId) ?? 0) >
+                preyRefugeCount(capBySpecies.get(other.speciesId) ?? 0) &&
               isPreyReachable(prev, other, terrain),
           );
           if (prey) {
@@ -1912,8 +1964,11 @@ export function step(session: GameSession): GameSession {
 
   const entities = [...reconciledSurvivors, ...newborns];
 
-  // Gentle spherical-patch refugia migration ONLY when habitat health genuinely supports the species.
-  // Capped to at most 1 migrant per step so wildlife never mass-spawns on a single tick.
+  // Recolonisation from beyond the patch, only where the habitat feeds more of a species
+  // than it holds and the animals present cannot breed back on their own: fewer than two,
+  // or all one sex. One migrant per step across all species, then a cooldown for that species.
+  // The offline catch-up restocks to the same head-count, so the two never disagree about
+  // whether a species belongs here.
   const migrationTimers: Partial<Record<AnimalSpeciesId, number>> = {
     ...session.state.migrationTimers,
   };
@@ -1923,12 +1978,20 @@ export function step(session: GameSession): GameSession {
     attrs.pollution < 0.78 &&
     entities.length < MAX_TOTAL_ENTITIES - 2
   ) {
+    const present = new Map<AnimalSpeciesId, { count: number; females: number }>();
+    for (const e of entities) {
+      const tally = present.get(e.speciesId) ?? { count: 0, females: 0 };
+      tally.count += 1;
+      if (e.sex === 'female') tally.females += 1;
+      present.set(e.speciesId, tally);
+    }
     for (const speciesId of ANIMAL_SPECIES) {
       const prevTimer = (migrationTimers[speciesId] ?? 6) - dt;
-      const count = entities.filter((e) => e.speciesId === speciesId).length;
+      const { count, females } = present.get(speciesId) ?? { count: 0, females: 0 };
       const cap = capBySpecies.get(speciesId) ?? 0;
+      const cannotBreed = count <= 1 || females === 0 || females === count;
 
-      if (count <= 1 && cap >= 2.2) {
+      if (cannotBreed && count < sustainableHeadCount(cap)) {
         if (prevTimer <= 0 && !migratedThisStep) {
           const edgeTiles = collectCandidateTiles(terrain, speciesId, true);
           const pool =
@@ -1947,7 +2010,8 @@ export function step(session: GameSession): GameSession {
                 heading: Math.atan2(-tile.x, -tile.z),
                 age: SPECIES_DEFS[speciesId].maturityAge * 1.15,
                 hunger: 0.22,
-                sex: count === 1 ? 'male' : 'female',
+                // The sex the patch is missing, so the newcomer completes a pair.
+                sex: females === 0 ? 'female' : 'male',
                 mateCooldownTimer: 6 + nextRng(rng) * 6,
               }),
             );
@@ -1956,7 +2020,8 @@ export function step(session: GameSession): GameSession {
             migrationTimers[speciesId] = MIGRATION_COOLDOWN_SEC;
           }
         } else {
-          migrationTimers[speciesId] = Math.max(0.25, prevTimer);
+          // The countdown has to be able to reach zero, or no migrant ever arrives.
+          migrationTimers[speciesId] = Math.max(0, prevTimer);
         }
       } else {
         migrationTimers[speciesId] = MIGRATION_COOLDOWN_SEC * 0.6;
