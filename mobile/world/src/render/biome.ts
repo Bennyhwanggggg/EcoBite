@@ -17,7 +17,13 @@ import {
   fibonacciSphereDirection,
   orientOnSphereDirection,
 } from './sphereMath';
-import { createCornerColorBlend, createGroundMaterial, patchWaterShader } from './surfaceMaterial';
+import {
+  createGroundMaterial,
+  createVertexMean,
+  patchWaterShader,
+  writeCoverMaterial,
+  writePatchNoise,
+} from './surfaceMaterial';
 import { createTerrainField, type TerrainField } from './terrain';
 
 export type WaterVisualState = {
@@ -140,45 +146,83 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     }
     terrainCellFaces[best]!.push(f);
   }
-  // Cells carry no normals: the ground is flat shaded from screen-space derivatives.
+  // Cells share vertices between facets: colour, normal and cover are continuous across the surface.
+  const uniqueNormal = new Float32Array(uniqueCount * 3);
   const terrainCells: {
     mesh: THREE.Mesh;
+    verts: Uint32Array;
     pos: Float32Array;
+    norm: Float32Array;
     color: Float32Array;
-    faces: number[];
+    cover: Uint8Array;
   }[] = [];
   for (let c = 0; c < TERRAIN_CELLS; c += 1) {
     const faces = terrainCellFaces[c]!;
     if (faces.length === 0) continue;
-    const pos = new Float32Array(faces.length * 9);
-    const color = new Float32Array(faces.length * 9);
+    const local = new Map<number, number>();
+    const index = new Uint32Array(faces.length * 3);
+    for (let i = 0; i < faces.length; i += 1) {
+      for (let k = 0; k < 3; k += 1) {
+        const u = cornerToUnique[faces[i]! * 3 + k]!;
+        let at = local.get(u);
+        if (at === undefined) {
+          at = local.size;
+          local.set(u, at);
+        }
+        index[i * 3 + k] = at;
+      }
+    }
+    const verts = Uint32Array.from(local.keys());
+    const pos = new Float32Array(verts.length * 3);
+    const norm = new Float32Array(verts.length * 3);
+    const color = new Float32Array(verts.length * 3);
+    const cover = new Uint8Array(verts.length * 4);
+    const patch = new Uint8Array(verts.length * 3);
+    for (let i = 0; i < verts.length; i += 1) {
+      const u3 = verts[i]! * 3;
+      writePatchNoise(seed, terrain.sphereRadius, uniqueDirs[u3]!, uniqueDirs[u3 + 1]!, uniqueDirs[u3 + 2]!, patch, i * 3);
+    }
     const geo = new THREE.BufferGeometry();
+    geo.setIndex(new THREE.BufferAttribute(verts.length > 65535 ? index : Uint16Array.from(index), 1));
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    geo.setAttribute('aCover', new THREE.BufferAttribute(cover, 4, true));
+    geo.setAttribute('aPatch', new THREE.BufferAttribute(patch, 3, true));
     const mesh = new THREE.Mesh(geo, terrainMat);
     mesh.name = `terrain-cell-${c}`;
     mesh.frustumCulled = true;
     group.add(mesh);
-    terrainCells.push({ mesh, pos, color, faces });
+    terrainCells.push({ mesh, verts, pos, norm, color, cover });
   }
 
-  const cornerBlend = createCornerColorBlend(cornerToUnique, uniqueCount, faceCount);
+  const vertexColorMean = createVertexMean(cornerToUnique, uniqueCount, faceCount, 3);
+  const vertexCoverMean = createVertexMean(cornerToUnique, uniqueCount, faceCount, 4);
 
-  /** Copies the master surface into the drawn cells, blending each facet's corners toward its neighbours. */
-  function syncTerrainCells(faceColors: Float32Array): void {
-    cornerBlend.accumulate(faceColors);
+  /** Copies the master surface into the drawn cells, one value per vertex. */
+  function syncTerrainCells(): void {
+    const meanColor = vertexColorMean(currentFaceColors);
+    const meanCover = vertexCoverMean(currentFaceCover);
     for (const cell of terrainCells) {
-      const { faces, pos, color } = cell;
-      for (let i = 0; i < faces.length; i += 1) {
-        const face = faces[i]!;
-        const src = face * 9;
-        const dst = i * 9;
-        for (let k = 0; k < 9; k += 1) pos[dst + k] = posArray[src + k]!;
-        cornerBlend.write(faceColors, face, color, dst);
+      const { verts, pos, norm, color, cover } = cell;
+      for (let i = 0; i < verts.length; i += 1) {
+        const u3 = verts[i]! * 3;
+        const u4 = verts[i]! * 4;
+        const i3 = i * 3;
+        const i4 = i * 4;
+        pos[i3] = uniquePos[u3]!; pos[i3 + 1] = uniquePos[u3 + 1]!; pos[i3 + 2] = uniquePos[u3 + 2]!;
+        norm[i3] = uniqueNormal[u3]!; norm[i3 + 1] = uniqueNormal[u3 + 1]!; norm[i3 + 2] = uniqueNormal[u3 + 2]!;
+        color[i3] = meanColor[u3]!; color[i3 + 1] = meanColor[u3 + 1]!; color[i3 + 2] = meanColor[u3 + 2]!;
+        cover[i4] = meanCover[u4]! * 255 + 0.5;
+        cover[i4 + 1] = meanCover[u4 + 1]! * 255 + 0.5;
+        cover[i4 + 2] = meanCover[u4 + 2]! * 255 + 0.5;
+        cover[i4 + 3] = meanCover[u4 + 3]! * 255 + 0.5;
       }
       const geo = cell.mesh.geometry;
       (geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (geo.getAttribute('normal') as THREE.BufferAttribute).needsUpdate = true;
       (geo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+      (geo.getAttribute('aCover') as THREE.BufferAttribute).needsUpdate = true;
       if (!cell.mesh.userData.bounded) {
         geo.computeBoundingSphere();
         cell.mesh.userData.bounded = true;
@@ -189,7 +233,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   // --- 2. Closed 360° Spherical Faceted Water Shell (Freshwater Ponds + Marine Oceans, 1 draw call) ---
   const waterIco = buildClosedIcosphereTopology(42);
   const waterPositions: number[] = [];
-  const waterColors: number[] = [];
+  const waterNormals: number[] = [];
   /** Per corner: depth of the bed below the waterline, then 1 for sea or 0 for fresh water. */
   const waterDepths: number[] = [];
   const cTmp = new THREE.Color();
@@ -210,9 +254,9 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
 
     const mUx = waterIco.faceDirs[f * 3]!, mUy = waterIco.faceDirs[f * 3 + 1]!, mUz = waterIco.faceDirs[f * 3 + 2]!;
     const midSample = terrain.sampleAtDirection(mUx, mUy, mUz);
-    // The depth ramp is shaded per pixel; the colour attribute keeps only the facet's own tint.
-    const facetTint = 1 + (rng() - 0.5) * 0.11;
     const marine = isMarineBiome(midSample.biome) ? 1 : 0;
+    // One draw per water facet, as before, so every prop placed after the water keeps its place.
+    rng();
 
     const corners: [number, number, number, number][] = [
       [aUx, aUy, aUz, ha],
@@ -222,20 +266,18 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     for (const [ux, uy, uz, bed] of corners) {
       directionToSpherePoint(ux, uy, uz, terrain.sphereRadius, WORLD.waterLevel + 0.02, scratchPos);
       waterPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
-      waterColors.push(facetTint, facetTint, facetTint);
+      // Radial normals: the water is one smooth sheet, so the sun's glint does not break on facet edges.
+      waterNormals.push(ux, uy, uz);
       waterDepths.push(WORLD.waterLevel - bed, marine);
     }
   }
 
   const waterGeo = new THREE.BufferGeometry();
   waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(waterPositions, 3));
-  waterGeo.setAttribute('color', new THREE.Float32BufferAttribute(waterColors, 3));
+  waterGeo.setAttribute('normal', new THREE.Float32BufferAttribute(waterNormals, 3));
   waterGeo.setAttribute('aWater', new THREE.Float32BufferAttribute(waterDepths, 2));
-  waterGeo.computeVertexNormals();
 
   const waterMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
     transparent: true,
     opacity: 0.84,
     roughness: 0.24,
@@ -266,7 +308,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   group.add(waterMesh);
 
   const waterPosAttr = waterGeo.getAttribute('position') as THREE.BufferAttribute;
-  const waterColAttr = waterGeo.getAttribute('color') as THREE.BufferAttribute;
   const waterNormAttr = waterGeo.getAttribute('normal') as THREE.BufferAttribute;
   const waterDepthAttr = waterGeo.getAttribute('aWater') as THREE.BufferAttribute;
   const waterTriCount = Math.floor(waterPosAttr.count / 3);
@@ -296,7 +337,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     const tris = waterCellTris[c]!;
     if (tris.length === 0) continue;
     const pos = new Float32Array(tris.length * 9);
-    const col = new Float32Array(tris.length * 9);
     const nrm = new Float32Array(tris.length * 9);
     const depth = new Float32Array(tris.length * 6);
     let w = 0;
@@ -305,13 +345,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         const src = tri * 3 + v;
         pos[w] = waterPosAttr.getX(src);
         nrm[w] = waterNormAttr.getX(src);
-        col[w] = waterColAttr.getX(src);
         pos[w + 1] = waterPosAttr.getY(src);
         nrm[w + 1] = waterNormAttr.getY(src);
-        col[w + 1] = waterColAttr.getY(src);
         pos[w + 2] = waterPosAttr.getZ(src);
         nrm[w + 2] = waterNormAttr.getZ(src);
-        col[w + 2] = waterColAttr.getZ(src);
         depth[(w / 3) * 2] = waterDepthAttr.getX(src);
         depth[(w / 3) * 2 + 1] = waterDepthAttr.getY(src);
         w += 3;
@@ -320,7 +357,6 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setAttribute('aWater', new THREE.BufferAttribute(depth, 2));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, waterMat);
@@ -665,6 +701,8 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const targetUniqueHeights = new Float32Array(uniqueCount);
   const currentFaceColors = new Float32Array(faceCount * 3);
   const targetFaceColors = new Float32Array(faceCount * 3);
+  const currentFaceCover = new Float32Array(faceCount * 4);
+  const targetFaceCover = new Float32Array(faceCount * 4);
   const currentDeadScale = new Float32Array(deadPlacements.length);
   const targetDeadScale = new Float32Array(deadPlacements.length);
   const currentGrassBio = new Float32Array(grassPlacements.length);
@@ -681,6 +719,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       uniquePos[u3 + 2] = uniqueDirs[u3 + 2]! * r;
     }
 
+    uniqueNormal.fill(0);
     for (let f = 0; f < faceCount; f += 1) {
       const f3 = f * 3;
       const u0 = cornerToUnique[f3]! * 3;
@@ -701,6 +740,10 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       let nx = e1y * e2z - e1z * e2y;
       let ny = e1z * e2x - e1x * e2z;
       let nz = e1x * e2y - e1y * e2x;
+      // Unnormalised, so larger facets weigh more in the vertex normal.
+      uniqueNormal[u0] += nx; uniqueNormal[u0 + 1] += ny; uniqueNormal[u0 + 2] += nz;
+      uniqueNormal[u1] += nx; uniqueNormal[u1 + 1] += ny; uniqueNormal[u1 + 2] += nz;
+      uniqueNormal[u2] += nx; uniqueNormal[u2 + 1] += ny; uniqueNormal[u2 + 2] += nz;
       const invN = 1 / (Math.hypot(nx, ny, nz) || 1);
       nx *= invN; ny *= invN; nz *= invN;
 
@@ -712,6 +755,11 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         const dotUp = Math.abs(nx * faceDirs[f3]! + ny * faceDirs[f3 + 1]! + nz * faceDirs[f3 + 2]!);
         faceSteepness[f] = 1 - Math.min(1, dotUp);
       }
+    }
+    for (let u = 0; u < uniqueCount; u += 1) {
+      const u3 = u * 3;
+      const inv = 1 / (Math.hypot(uniqueNormal[u3]!, uniqueNormal[u3 + 1]!, uniqueNormal[u3 + 2]!) || 1);
+      uniqueNormal[u3] *= inv; uniqueNormal[u3 + 1] *= inv; uniqueNormal[u3 + 2] *= inv;
     }
     posAttr.needsUpdate = true;
     normAttr.needsUpdate = true;
@@ -759,7 +807,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     meanGrass /= Math.max(1, grassPlacements.length);
     grassMat.color.setHex(Palette.grassDry).lerp(colMeadowLush, THREE.MathUtils.clamp(meanGrass * 1.35, 0, 1));
     grassMesh.instanceMatrix.needsUpdate = true;
-    syncTerrainCells(currentFaceColors);
+    syncTerrainCells();
   }
 
   function computeTerrainTargets(snapImmediately: boolean): void {
@@ -811,7 +859,9 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         currentFaceColors[f3 + 1] = cTmp.g;
         currentFaceColors[f3 + 2] = cTmp.b;
       }
+      writeCoverMaterial(s.biome, targetFaceCover, f * 4);
     }
+    if (snapImmediately) currentFaceCover.set(targetFaceCover);
 
     rebuildLavaFissures(lavaFaces, lavaGlows);
 
@@ -969,6 +1019,7 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       if (reduceMotion) {
         currentUniqueHeights.set(targetUniqueHeights);
         currentFaceColors.set(targetFaceColors);
+        currentFaceCover.set(targetFaceCover);
         currentDeadScale.set(targetDeadScale);
         currentGrassBio.set(targetGrassBio);
         surfaceMorphing = false;
@@ -1003,7 +1054,14 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
           colorArray[vBase + 6] = nr; colorArray[vBase + 7] = ng; colorArray[vBase + 8] = nb;
         }
         colorAttr.needsUpdate = true;
-        syncTerrainCells(currentFaceColors);
+        for (let i = 0; i < currentFaceCover.length; i += 1) {
+          const d = targetFaceCover[i]! - currentFaceCover[i]!;
+          if (d !== 0) {
+            if (Math.abs(d) > maxDiff) maxDiff = Math.abs(d);
+            currentFaceCover[i] += d * cAlpha;
+          }
+        }
+        syncTerrainCells();
 
         for (let i = 0; i < deadPlacements.length; i += 1) {
           const d = targetDeadScale[i]! - currentDeadScale[i]!;
