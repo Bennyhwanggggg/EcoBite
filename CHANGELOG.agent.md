@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Give the ground terrain detail: grass, soil, sand, rock and snow (5 files) (PR #42)
+
+- **What:** Give the ground terrain detail: grass, soil, sand, rock and snow (5 files)
+- **Why:** Stacked on #41. Benny, after the #41 shots: "can we make the surface like grass etc also much more refined, like cities skyline grassland and mountain etc".
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Shade the ground and water surface per pixel in the material (4 files) (PR #41)
 
 - **What:** Shade the ground and water surface per pixel in the material (4 files)
