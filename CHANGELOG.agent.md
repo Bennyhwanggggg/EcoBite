@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Count real elapsed days on the HUD and in Insights (6 files) (PR #39)
+
+- **What:** Count real elapsed days on the HUD and in Insights (6 files)
+- **Why:** The day counter now counts whole real days since the game instance started. A new world is on day 0; a day-old world reads `D1`.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Stop offline catch-up tests failing on runner noise (8 files) (PR #44)
 
 - **What:** Stop offline catch-up tests failing on runner noise (8 files)
