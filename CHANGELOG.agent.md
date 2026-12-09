@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Keep the pond's oxygen and fish in a balanced world (10 files) (PR #47)
+
+- **What:** Keep the pond's oxygen and fish in a balanced world (10 files)
+- **Why:** In a new world on the default diet, floating plants covered the pond within two minutes, dissolved oxygen went to zero and stayed there, and fish were held at one to three. It did the same before #36 and #46.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (8), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Keep a reopened world's species: live play holds what the habitat feeds (19 files) (PR #46)
 
 - **What:** Keep a reopened world's species: live play holds what the habitat feeds (19 files)
