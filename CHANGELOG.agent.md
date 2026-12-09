@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Gate frame-time tails on the best repeat (4 files) (PR #45)
+
+- **What:** Gate frame-time tails on the best repeat (4 files)
+- **Why:** PR #40 stopped failing unchanged code by dropping render-tick and snapshot p95. That also stopped CI from catching a hitch on under half the frames, which leaves p50 inside budget. p50 ceilings stay where the review left them (`jsMsP50Max` 
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Count real elapsed days on the HUD and in Insights (6 files) (PR #39)
 
 - **What:** Count real elapsed days on the HUD and in Insights (6 files)
