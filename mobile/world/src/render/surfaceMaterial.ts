@@ -131,7 +131,12 @@ export function writePatchNoise(
 }
 
 const REEF_SEA = 0x38a8ad;
-const ABYSS_SEA = 0x164158;
+/**
+ * Colour of water over a deep bed. Deep water is darker than the shallows but
+ * stays blue, so that under moonlight it still reads as water.
+ */
+export const DEEP_SEA = 0x1e5f91;
+export const DEEP_FRESH = 0x24627e;
 
 /** The plain colour each cover channel is drawn with on the CPU, used to tell the covers apart at a border. */
 const PLAIN = {
@@ -339,8 +344,17 @@ export function patchGroundShader(shader: PatchableShader, sphereRadius: number)
 }
 
 /**
+ * Share of the key light's glint the water keeps. At full strength the sun's
+ * highlight is a white disc across the middle of the sea and the moon's a pale
+ * patch in a corner of the screen; at this share it is a sheen over blue water.
+ */
+export const WATER_GLINT = 0.2;
+
+/**
  * Water: colour, foam and opacity follow the interpolated depth of the bed under
  * each fragment. `aWater` is (depth below the waterline, 1 for sea / 0 for fresh water).
+ * Fresh water takes the material's colour as its tint and the sea takes `uSeaTint`,
+ * so the state of the pond does not colour the ocean.
  */
 export function patchWaterShader(shader: PatchableShader): void {
   shader.vertexShader = inject(
@@ -349,20 +363,29 @@ export function patchWaterShader(shader: PatchableShader): void {
     'attribute vec2 aWater;\nvarying vec2 vWater;',
   );
   shader.vertexShader = inject(shader.vertexShader, '#include <begin_vertex>', 'vWater = aWater;');
-  shader.fragmentShader = inject(shader.fragmentShader, '#include <common>', 'varying vec2 vWater;');
+  shader.fragmentShader = inject(
+    shader.fragmentShader,
+    '#include <common>',
+    'varying vec2 vWater;\nuniform vec3 uSeaTint;',
+  );
   shader.fragmentShader = inject(
     shader.fragmentShader,
     '#include <color_fragment>',
     `{
       float d = vWater.x;
       vec3 shallow = mix(${glslVec3(Palette.waterShallow)}, ${glslVec3(REEF_SEA)}, vWater.y);
-      vec3 deep = mix(${glslVec3(Palette.deep)}, ${glslVec3(ABYSS_SEA)}, vWater.y);
+      vec3 deep = mix(${glslVec3(DEEP_FRESH)}, ${glslVec3(DEEP_SEA)}, vWater.y);
       vec3 ramp = mix(shallow, ${glslVec3(Palette.water)}, smoothstep(0.35, 1.8, d));
       ramp = mix(ramp, deep, smoothstep(1.8, 4.8, d));
-      diffuseColor.rgb *= ramp;
+      diffuseColor.rgb = ramp * mix(diffuseColor.rgb, uSeaTint, vWater.y);
       diffuseColor.rgb = mix(diffuseColor.rgb, ${glslVec3(Palette.waterFoam)}, (1.0 - smoothstep(0.0, 0.3, d)) * 0.35);
       diffuseColor.a *= 0.1 + 0.9 * smoothstep(0.0, 1.5, d);
     }`,
+  );
+  shader.fragmentShader = inject(
+    shader.fragmentShader,
+    '#include <lights_fragment_end>',
+    `reflectedLight.directSpecular *= ${WATER_GLINT.toFixed(2)};`,
   );
 }
 
