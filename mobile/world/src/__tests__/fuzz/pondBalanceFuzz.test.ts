@@ -9,6 +9,7 @@ import {
   FIXED_DT,
   FLORA_SPECIES_SPECS,
   setAttributes,
+  SPENT_FLOATING_GROWTH,
   speciesCarryingCapacity,
   STARVATION_HUNGER_THRESHOLD,
   step,
@@ -62,6 +63,12 @@ function fishFed(session: GameSession): number {
   );
 }
 
+function duckweedPatches(session: GameSession): number[] {
+  return session.state.floraStands
+    .filter((s) => s.speciesId === 'common_duckweed')
+    .map((s) => s.growth);
+}
+
 function submergedStands(session: GameSession): number {
   return session.state.floraStands.filter(
     (s) => FLORA_SPECIES_SPECS[s.speciesId].layer === 'submerged_aquatic',
@@ -81,6 +88,8 @@ type PondLog = {
   steepestCover: number;
   /** Seconds during which the low-oxygen notice condition held. */
   hypoxicSeconds: number;
+  /** Duckweed patches on the pond at each second, starting with the count before play. */
+  duckweed: number[];
   fishStarved: number;
   /** Health lost by any animal that no predator was touching, off lava and not starving. */
   unexplainedHealthLoss: string[];
@@ -99,6 +108,7 @@ async function watchPond(start: GameSession, minutes: number): Promise<PondLog> 
     steepestOxygen: 0,
     steepestCover: 0,
     hypoxicSeconds: 0,
+    duckweed: [duckweedPatches(session).length],
     fishStarved: 0,
     unexplainedHealthLoss: [],
   };
@@ -136,6 +146,7 @@ async function watchPond(start: GameSession, minutes: number): Promise<PondLog> 
     }
     conditions = readStandingConditions(session, conditions);
     if (conditions.hypoxia) log.hypoxicSeconds += 1;
+    log.duckweed.push(duckweedPatches(session).length);
     if (second % 60 === 0) {
       log.oxygen.push(pond.dissolvedOxygen);
       log.cover.push(pond.floatingCover);
@@ -235,6 +246,24 @@ describe('Fuzz Suite 7: the pond holds its oxygen and its fish unless the diet t
     expect(played.fish.at(-1), label).toBeGreaterThanOrEqual(5);
     expect(played.fishStarved, label).toBe(0);
     expect(played.unexplainedHealthLoss, label).toEqual([]);
+    // The mat does not linger as a speck on every tile it covered. Its patches break up a
+    // few at a time, and the cover the water still feeds is left with the ones that remain.
+    const patches = played.duckweed;
+    const patchLabel = `${label}; duckweed patches each half minute ${patches.filter((_, i) => i % 30 === 0).join(',')}`;
+    expect(patches[0], patchLabel).toBe(19);
+    expect(patches[120]!, patchLabel).toBeLessThan(19);
+    expect(patches.at(-1)!, patchLabel).toBeLessThanOrEqual(6);
+    expect(Math.max(...patches), patchLabel).toBe(19);
+    for (let second = 10; second < patches.length; second += 1) {
+      expect(patches[second - 10]! - patches[second]!, `${patchLabel}; at ${second}s`).toBeLessThanOrEqual(2);
+    }
+    // Those that remain are near the size of a new patch or larger, not the specks of a
+    // twentieth that every patch used to be left as.
+    const remaining = duckweedPatches(played.session);
+    const meanSize = remaining.reduce((sum, growth) => sum + growth, 0) / Math.max(1, remaining.length);
+    if (remaining.length > 0) {
+      expect(meanSize, patchLabel).toBeGreaterThan(SPENT_FLOATING_GROWTH * 0.8);
+    }
     // Oxygen climbs minute on minute, with no dip back.
     for (let minute = 1; minute < played.oxygen.length; minute += 1) {
       expect(played.oxygen[minute]!, label).toBeGreaterThan(played.oxygen[minute - 1]! - 0.02);

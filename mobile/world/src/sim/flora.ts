@@ -122,6 +122,36 @@ export const ROOTED_FLOATING_COVER = 0.45;
 /** Seconds over which a floating mat spreads or thins toward the cover its water feeds. */
 export const FLOATING_COVER_TAU_SEC = 40;
 
+/**
+ * A floating patch smaller than this is spent: too thin to hold together. It is also the
+ * smallest size a new patch sprouts at, so a sprout is never spent on arrival.
+ */
+export const SPENT_FLOATING_GROWTH = 0.12;
+
+/**
+ * Thinning takes a patch down to this size and no further. From here patches break up one
+ * at a time, so a surface its water has stopped feeding does not lose them all at once.
+ */
+const THINNED_FLOATING_GROWTH = SPENT_FLOATING_GROWTH / 2;
+
+/** Seconds over which a spent patch breaks up. */
+export const SPENT_BREAKUP_TAU_SEC = 20;
+
+/** Size at which a thinning patch is gone. */
+const FLOATING_PATCH_GONE_GROWTH = 0.035;
+
+/**
+ * Spent patches break up only while the surface holds about what its water feeds. Once it
+ * is fed this much more than it holds, there is room to spread and small patches grow.
+ */
+const SURFACE_SHARE_WITH_ROOM = 1.25;
+
+/**
+ * While a kind has spent patches, room on the surface goes to the patches already there,
+ * and a new one sprouts only once the water feeds this many times what the surface holds.
+ */
+const SURFACE_SHARE_WIDE_OPEN = 1.5;
+
 /** Base rate of the pond's oxygen exchange, per second. Oxygen settles over about a minute. */
 const POND_OXYGEN_RATE_PER_SEC = 0.016;
 
@@ -154,19 +184,80 @@ function surfaceCoverDenominator(shallowCount: number, waterTileCount: number): 
 }
 
 /**
+ * The cover the water feeds each kind of floating plant. Rooted plants keep to their own
+ * share. Duckweed has what is left of the whole after the pads that are there: the
+ * nutrients' addition in enriched water, and in clean water only the part of the rooted
+ * share the pads do not reach.
+ */
+export function floatingSurfaceRoom(cover: PondSurfaceCover, pollution: number): PondSurfaceCover {
+  return {
+    rooted: ROOTED_FLOATING_COVER,
+    free: Math.max(0, sustainableFloatingCover(pollution) - cover.rooted),
+  };
+}
+
+/**
  * How far each kind of floating plant is from the cover its water feeds: above 1 there is
- * room to spread, below 1 the surface holds more than the water feeds. Rooted plants keep
- * to their own share; duckweed has whatever the water's nutrients add beyond the pads.
+ * room to spread, below 1 the surface holds more than the water feeds.
  */
 export function floatingSurfaceShares(
   cover: PondSurfaceCover,
   pollution: number,
 ): { rooted: number; free: number } {
-  const freeRoom = Math.max(0, sustainableFloatingCover(pollution) - cover.rooted);
+  const room = floatingSurfaceRoom(cover, pollution);
   return {
-    rooted: clamp(ROOTED_FLOATING_COVER / Math.max(0.02, cover.rooted), 0, 4),
-    free: clamp(freeRoom / Math.max(0.02, cover.free), 0, 4),
+    rooted: clamp(room.rooted / Math.max(0.02, cover.rooted), 0, 4),
+    free: clamp(room.free / Math.max(0.02, cover.free), 0, 4),
   };
+}
+
+/**
+ * Which spent patches of one kind break up over this step, as the factor each one's size
+ * is multiplied by; 0 clears the patch. Proportional thinning leaves every patch of a kind
+ * the same small fraction of itself, so without this a surface that has thinned keeps all
+ * of its patches as specks. Instead the smallest breaks up first, one patch at a time, and
+ * the patches that remain take up the cover it leaves.
+ *
+ * `spent` holds the kind's patches under `SPENT_FLOATING_GROWTH`; `cover` and `room` are
+ * what the kind shades now and what its water feeds; `coverOf` is one patch's part of it,
+ * and `sproutCover` what the smallest new patch would shade. Water that feeds less than
+ * one such patch holds none, so there the last spent patch breaks up as well.
+ */
+function planSpentBreakUp(
+  spent: readonly FloraStand[],
+  cover: number,
+  room: number,
+  sproutCover: number,
+  coverOf: (stand: FloraStand) => number,
+  dt: number,
+): Map<string, number> {
+  const plan = new Map<string, number>();
+  const feedsAPatch = room >= sproutCover;
+  if (spent.length === 0 || (feedsAPatch && room > cover * SURFACE_SHARE_WITH_ROOM)) return plan;
+
+  const smallestFirst = [...spent].sort(
+    (a, b) => a.growth - b.growth || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  // A long step clears several patches, but never so many that the surface is left short.
+  const leastCover = feedsAPatch ? room / SURFACE_SHARE_WITH_ROOM : 0;
+  let timeLeft = dt;
+  let coverLeft = cover;
+  for (let i = 0; i < smallestFirst.length && timeLeft > 0; i += 1) {
+    const stand = smallestFirst[i]!;
+    const timeToClear =
+      SPENT_BREAKUP_TAU_SEC *
+      Math.log(Math.max(1, stand.growth / FLOATING_PATCH_GONE_GROWTH));
+    if (timeToClear > timeLeft) {
+      plan.set(stand.id, Math.exp(-timeLeft / SPENT_BREAKUP_TAU_SEC));
+      break;
+    }
+    const coverAfter = coverLeft - coverOf(stand);
+    if (i > 0 && coverAfter < leastCover) break;
+    plan.set(stand.id, 0);
+    timeLeft -= timeToClear;
+    coverLeft = coverAfter;
+  }
+  return plan;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -1363,6 +1454,8 @@ export function stepFloraState(opts: {
   const tileLayersGrid = new Map<number, Set<FloraLayer>>();
   let rootedSurfaceSum = 0;
   let freeSurfaceSum = 0;
+  const spentRooted: FloraStand[] = [];
+  const spentFree: FloraStand[] = [];
   for (const stand of opts.floraStands) {
     if (
       stand.gridX < 0 ||
@@ -1390,8 +1483,12 @@ export function stepFloraState(opts: {
     const surfaceWeight = SURFACE_COVER_WEIGHT[stand.speciesId];
     if (surfaceWeight !== undefined) {
       const shaded = stand.growth * stand.health * surfaceWeight;
-      if (stand.speciesId === 'common_duckweed') freeSurfaceSum += shaded;
+      const freeFloating = stand.speciesId === 'common_duckweed';
+      if (freeFloating) freeSurfaceSum += shaded;
       else rootedSurfaceSum += shaded;
+      if (stand.growth < SPENT_FLOATING_GROWTH && isFreshwaterBiome(tiles[idx]!.biome)) {
+        (freeFloating ? spentFree : spentRooted).push(stand);
+      }
     }
   }
 
@@ -1410,13 +1507,52 @@ export function stepFloraState(opts: {
   const avgPondWarmth = pondTileCount > 0 ? pondWarmthSum / pondTileCount : 0.5;
 
   const surfaceDenominator = surfaceCoverDenominator(pondShallowCount, pondTileCount);
-  const surfaceShares = floatingSurfaceShares(
-    {
-      rooted: clamp01(rootedSurfaceSum / surfaceDenominator),
-      free: clamp01(freeSurfaceSum / surfaceDenominator),
-    },
-    attrs.pollution,
-  );
+  const surfaceCover: PondSurfaceCover = {
+    rooted: clamp01(rootedSurfaceSum / surfaceDenominator),
+    free: clamp01(freeSurfaceSum / surfaceDenominator),
+  };
+  const surfaceRoom = floatingSurfaceRoom(surfaceCover, attrs.pollution);
+  const surfaceShares = floatingSurfaceShares(surfaceCover, attrs.pollution);
+  const patchCover = (stand: FloraStand): number =>
+    (stand.growth * stand.health * (SURFACE_COVER_WEIGHT[stand.speciesId] ?? 0)) /
+    surfaceDenominator;
+  const sproutCover = (speciesId: FloraSpeciesId): number =>
+    ((SURFACE_COVER_WEIGHT[speciesId] ?? 0) * SPENT_FLOATING_GROWTH) / surfaceDenominator;
+  const spentBreakUp = new Map([
+    ...planSpentBreakUp(
+      spentRooted,
+      surfaceCover.rooted,
+      surfaceRoom.rooted,
+      sproutCover('sacred_lotus'),
+      patchCover,
+      dt,
+    ),
+    ...planSpentBreakUp(
+      spentFree,
+      surfaceCover.free,
+      surfaceRoom.free,
+      sproutCover('common_duckweed'),
+      patchCover,
+      dt,
+    ),
+  ]);
+  /**
+   * Whether a new floating patch can sprout: the water feeds its kind enough more cover to
+   * carry one, and the patches already there are not waiting on that room. Otherwise new
+   * patches would keep replacing the ones that break up.
+   */
+  const sproutFits = (speciesId: FloraSpeciesId): boolean => {
+    if (SURFACE_COVER_WEIGHT[speciesId] === undefined) return true;
+    const freeFloating = speciesId === 'common_duckweed';
+    const kind = freeFloating ? 'free' : 'rooted';
+    if (
+      (freeFloating ? spentFree : spentRooted).length > 0 &&
+      surfaceRoom[kind] <= surfaceCover[kind] * SURFACE_SHARE_WIDE_OPEN
+    ) {
+      return false;
+    }
+    return surfaceRoom[kind] - surfaceCover[kind] >= sproutCover(speciesId);
+  };
   const surfaceShareOf = (speciesId: FloraSpeciesId): number | undefined =>
     SURFACE_COVER_WEIGHT[speciesId] === undefined
       ? undefined
@@ -1522,14 +1658,22 @@ export function stepFloraState(opts: {
       const fairGrowth = clamp(prev.growth * (1 + (surfaceShare - 1) * surfaceEased), 0.03, 1);
       nextGrowth = Math.min(
         nextGrowth,
-        surfaceShare >= 1 ? Math.max(prev.growth, fairGrowth) : fairGrowth,
+        surfaceShare >= 1
+          ? Math.max(prev.growth, fairGrowth)
+          : Math.max(fairGrowth, Math.min(prev.growth, THINNED_FLOATING_GROWTH)),
       );
+      // A spent patch breaks up, however much the rest of the surface is growing.
+      const breakUp = spentBreakUp.get(prev.id);
+      if (breakUp !== undefined) nextGrowth = Math.min(nextGrowth, prev.growth * breakUp);
+      const gone =
+        nextGrowth <= FLOATING_PATCH_GONE_GROWTH && (surfaceShare < 1 || breakUp !== undefined);
       if (nextGrowth < prev.growth) {
         // Fronds that die back sink and rot.
-        aquaticDetritusInput += (prev.growth - nextGrowth) * prev.health * 0.08;
+        aquaticDetritusInput +=
+          (prev.growth - (gone ? 0 : nextGrowth)) * prev.health * 0.08;
       }
-      if (surfaceShare < 1 && nextGrowth <= 0.035) {
-        // A patch the water no longer feeds thins away to nothing.
+      if (gone) {
+        // A patch the water no longer feeds, or one too thin to hold together, is gone.
         standCountGrid[idx] = Math.max(0, standCountGrid[idx]! - 1);
         continue;
       }
@@ -1646,7 +1790,11 @@ export function stepFloraState(opts: {
                     : undefined,
                 },
               );
-              return check.growthDeltaPerSec > 0 && check.healthDeltaPerSec >= -0.01;
+              return (
+                check.growthDeltaPerSec > 0 &&
+                check.healthDeltaPerSec >= -0.01 &&
+                (!isFreshwaterBiome(probeTile.biome) || sproutFits(chosen))
+              );
             })();
         if (canColonize) {
           nextStands.push(
@@ -1908,7 +2056,12 @@ export function consumeTileFloraForAnimal(
       Math.max(0, targetStand.growth - 0.08),
       demand * (spec.layer === 'canopy' ? 0.18 : 0.65),
     );
-    targetStand.growth = clamp(targetStand.growth - standBite, 0.06, 1);
+    // A bite stops short of stripping a plant, and never adds to one that is smaller still.
+    targetStand.growth = clamp(
+      targetStand.growth - standBite,
+      Math.min(0.06, targetStand.growth),
+      1,
+    );
     if (
       (animalId === 'bird' || animalId === 'bear' || animalId === 'deer') &&
       (spec.foodResources.fruit > 0.3 || spec.foodResources.seeds > 0.4)

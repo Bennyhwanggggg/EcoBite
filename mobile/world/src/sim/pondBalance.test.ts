@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_ATTRIBUTES, type AttributeVector } from '../attributes/types';
 import {
   computePondMetricsFromStands,
+  consumeTileFloraForAnimal,
   createFloraStand,
   createInitialFloraState,
   createTerrainGrid,
   FLORA_SPECIES_SPECS,
   floatingSurfaceShares,
   ROOTED_FLOATING_COVER,
+  SPENT_FLOATING_GROWTH,
   stepFloraState,
   stepPondWaterState,
   sustainableFloatingCover,
@@ -195,5 +197,121 @@ describe('pond surface cover and oxygen', () => {
       expect(Math.abs(cover - covers[0]!), covers.join(',')).toBeLessThan(0.06);
     }
     expect(away.pondState.dissolvedOxygen).toBeGreaterThan(0.55);
+  });
+});
+
+describe('spent floating patches', () => {
+  const terrain = createTerrainGrid(20261128);
+  const water = terrain.tiles.filter(
+    (t) => t.biome === 'water_shallow' || t.biome === 'water_deep',
+  );
+
+  /** A pond with a full-grown lily on its first tiles and a duckweed patch on each of the rest. */
+  function pondWith(lilies: number, duckweedSize: number, attrs: AttributeVector) {
+    const floraStands = water.map((tile, i) =>
+      i < lilies
+        ? createFloraStand({ id: `lily-${i}`, speciesId: 'white_water_lily', tile, growth: 1, health: 1 })
+        : createFloraStand({ id: `duckweed-${i}`, speciesId: 'common_duckweed', tile, growth: duckweedSize, health: 1 }),
+    );
+    const pondState: PondWaterState = {
+      dissolvedOxygen: 0.72,
+      plantDetritus: 0.02,
+      ...computePondMetricsFromStands(terrain, floraStands, attrs),
+    };
+    return { floraStands, pondState, nextFloraSeq: 5000 };
+  }
+
+  const duckweed = (stands: readonly FloraStand[]) =>
+    stands.filter((s) => s.speciesId === 'common_duckweed');
+
+  /** The pond second by second: duckweed patches and floating cover, starting before any time passes. */
+  function watch(start: ReturnType<typeof pondWith>, attrs: AttributeVector, seconds: number) {
+    let pond = start;
+    const patches = [duckweed(pond.floraStands).length];
+    const cover = [pond.pondState.floatingCover];
+    for (let second = 0; second < seconds; second += 1) {
+      pond = growPond(terrain, pond, attrs, 1, 0.05);
+      patches.push(duckweed(pond.floraStands).length);
+      cover.push(pond.pondState.floatingCover);
+    }
+    return { pond, patches, cover };
+  }
+
+  it('breaks them up a few at a time and leaves the cover with the patches that remain', () => {
+    expect(water).toHaveLength(24);
+    // Clean water, eight lilies short of their share, and sixteen duckweed patches at a
+    // twentieth of full size: what a thinned mat used to be left as, on every tile.
+    const start = pondWith(8, 0.06, DEFAULT_ATTRIBUTES);
+    const { pond, patches, cover } = watch(start, DEFAULT_ATTRIBUTES, 240);
+    const label = `patches each half minute ${patches.filter((_, i) => i % 30 === 0).join(',')}; cover ${cover.filter((_, i) => i % 30 === 0).map((c) => c.toFixed(3)).join(',')}`;
+
+    expect(patches[0], label).toBe(16);
+    expect(patches[60]!, label).toBeLessThan(16);
+    expect(patches[60]!, label).toBeGreaterThan(8);
+    expect(patches.at(-1)!, label).toBeLessThanOrEqual(8);
+    // Never more than the surface started with, and never several at once.
+    expect(Math.max(...patches), label).toBe(16);
+    for (let second = 1; second < patches.length; second += 1) {
+      expect(patches[second - 1]! - patches[second]!, `${label}; at ${second}s`).toBeLessThanOrEqual(1);
+    }
+    for (let second = 10; second < patches.length; second += 1) {
+      expect(patches[second - 10]! - patches[second]!, `${label}; at ${second}s`).toBeLessThanOrEqual(2);
+    }
+    // The surface as a whole does not notice: the cover stays where the water feeds it.
+    for (const value of cover) {
+      expect(Math.abs(value - cover[0]!), label).toBeLessThan(0.03);
+    }
+    // What is left is patches, not specks.
+    const sizes = duckweed(pond.floraStands).map((s) => s.growth);
+    if (sizes.length > 0) {
+      const mean = sizes.reduce((sum, growth) => sum + growth, 0) / sizes.length;
+      expect(mean, `${label}; sizes ${sizes.map((g) => g.toFixed(3)).join(',')}`).toBeGreaterThan(
+        SPENT_FLOATING_GROWTH * 0.8,
+      );
+    }
+  });
+
+  it('lets small patches grow, not break up, when the water feeds more than the surface holds', () => {
+    const start = pondWith(8, 0.06, HEAVY);
+    const { pond, patches } = watch(start, HEAVY, 60);
+    expect(Math.min(...patches)).toBe(16);
+    for (const stand of duckweed(pond.floraStands)) {
+      expect(stand.growth, stand.id).toBeGreaterThan(SPENT_FLOATING_GROWTH);
+    }
+  });
+
+  it('clears every patch from water that feeds none, one after another, and none comes back', () => {
+    // Ten lilies hold more than the rooted share, so clean water has nothing left for duckweed.
+    const start = pondWith(10, 0.1, DEFAULT_ATTRIBUTES);
+    const { patches } = watch(start, DEFAULT_ATTRIBUTES, 240);
+    const label = `patches every ten seconds ${patches.filter((_, i) => i % 10 === 0).join(',')}`;
+    expect(patches[0], label).toBe(14);
+    expect(patches[5]!, label).toBe(14);
+    // Halfway through, about half are left: they do not all go on the same tick.
+    expect(patches[90]!, label).toBeGreaterThan(3);
+    expect(patches[90]!, label).toBeLessThan(11);
+    for (let second = 1; second < patches.length; second += 1) {
+      expect(patches[second - 1]! - patches[second]!, `${label}; at ${second}s`).toBeLessThanOrEqual(1);
+    }
+    for (let second = 10; second < patches.length; second += 1) {
+      expect(patches[second - 10]! - patches[second]!, `${label}; at ${second}s`).toBeLessThanOrEqual(2);
+    }
+    expect(patches[200]!, label).toBe(0);
+    expect(Math.max(...patches.slice(200)), label).toBe(0);
+  });
+
+  it('does not let a bite add to a plant smaller than a bite leaves', () => {
+    // A pond tile with other forage on it, so a fish feeds here whatever the patch's size.
+    const tile = { ...water[0]!, grassBiomass: 0.5 };
+    const speck = createFloraStand({ id: 'speck', speciesId: 'common_duckweed', tile, growth: 0.05, health: 1 });
+    const fed = consumeTileFloraForAnimal('fish', [speck], { ...tile }, 0.12);
+    expect(fed.consumedBiomass).toBeGreaterThan(0);
+    // This used to come back as 0.06: grazing a speck grew it.
+    expect(speck.growth).toBe(0.05);
+
+    const patch = createFloraStand({ id: 'patch', speciesId: 'common_duckweed', tile, growth: 0.5, health: 1 });
+    consumeTileFloraForAnimal('fish', [patch], { ...tile }, 0.12);
+    expect(patch.growth).toBeLessThan(0.5);
+    expect(patch.growth).toBeGreaterThanOrEqual(0.08);
   });
 });
