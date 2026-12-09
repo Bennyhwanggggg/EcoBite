@@ -1,11 +1,11 @@
 /**
  * Pass/fail math for the headless world frame gate.
  *
- * Timing tails are not a budget. On GitHub-hosted runners the same world
- * bundle produced idle snapshot p95 from 22ms to 107ms, and pan snapshot p95
- * up to 118ms, while snapshot p50 on those runs stayed between 12ms and 24ms.
- * The gate uses the median p50 across in-job repeats. Draw calls, triangles,
- * and liveliness are checked on every repeat.
+ * p50 is the median across in-job repeats. p95 is the best (lowest) repeat:
+ * on unchanged code a single idle snapshot p95 reached 105ms and 107ms, and
+ * one pan snapshot p95 reached 118ms, but those spikes were not in every run.
+ * A hitch on every run still fails, because the best repeat is slow too.
+ * Draw calls, triangles, and liveliness are checked on every repeat.
  */
 import { readFileSync } from 'node:fs';
 
@@ -36,6 +36,13 @@ export function median(values) {
   const mid = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return sorted[mid];
   return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** Lowest finite sample. One noisy repeat does not set the tail budget. */
+export function best(values) {
+  const finite = values.filter((n) => Number.isFinite(n));
+  if (finite.length === 0) return null;
+  return Math.min(...finite);
 }
 
 export function reportBlock(name, samples) {
@@ -118,17 +125,29 @@ export function gateRepeats(repeats, budgets) {
     const cap = budgets[phase];
     const jsMsP50 = median(repeats.map((result) => result[phase].jsMs.p50));
     const snapMsP50 = median(repeats.map((result) => result[phase].snapMs.p50));
+    const jsMsP95 = best(repeats.map((result) => result[phase].jsMs.p95));
+    const snapMsP95 = best(repeats.map((result) => result[phase].snapMs.p95));
     gated[phase] = {
       jsMsP50: round(jsMsP50),
       snapMsP50: round(snapMsP50),
+      jsMsP95: round(jsMsP95),
+      snapMsP95: round(snapMsP95),
       jsMsP50Max: cap.jsMsP50Max,
       snapMsP50Max: cap.snapMsP50Max,
+      jsMsP95Max: cap.jsMsP95Max,
+      snapMsP95Max: cap.snapMsP95Max,
     };
     if (jsMsP50 == null || jsMsP50 > cap.jsMsP50Max) {
       violations.push(`${phase} jsMs p50 median ${round(jsMsP50)} exceeds ${cap.jsMsP50Max}`);
     }
     if (snapMsP50 == null || snapMsP50 > cap.snapMsP50Max) {
       violations.push(`${phase} snapshot ms p50 median ${round(snapMsP50)} exceeds ${cap.snapMsP50Max}`);
+    }
+    if (jsMsP95 == null || jsMsP95 > cap.jsMsP95Max) {
+      violations.push(`${phase} jsMs p95 best ${round(jsMsP95)} exceeds ${cap.jsMsP95Max}`);
+    }
+    if (snapMsP95 == null || snapMsP95 > cap.snapMsP95Max) {
+      violations.push(`${phase} snapshot ms p95 best ${round(snapMsP95)} exceeds ${cap.snapMsP95Max}`);
     }
   }
   return { gated, violations };

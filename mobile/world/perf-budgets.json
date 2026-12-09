@@ -1,14 +1,18 @@
 {
-  "measured": "Fifteen Mobile CI runs of one unchanged world bundle, December 2026. Idle render-tick JS p50 was 14.0–26.8ms and pan JS p50 was 12.8–23.6ms, so the 30ms render-tick p50 ceiling held on every run and is unchanged. Idle snapshot p50 was 11.9–23.7ms and pan snapshot p50 was 12.2–23.9ms. On those same runs idle snapshot p95 was 22–107ms and pan snapshot p95 reached 118ms, which is why p95 timing is not a budget. Draw-call p95 stayed idle 339–387 and pan 425–432. Triangle p95 stayed idle 844k–856k and pan 865k–889k. Animals stayed near 237, creatures in the pan cap at 145, in-cap flora near 2054. A full-globe height resample still lands near 470ms snapshot p50 and fails this file. SwiftShader frame time is not a budget.",
+  "measured": "Fifteen Mobile CI runs of one unchanged world bundle, December 2026. Idle render-tick JS p50 was 14.0–26.8ms and pan JS p50 was 12.8–23.6ms. Idle snapshot p50 was 11.9–23.7ms and pan snapshot p50 was 12.2–23.9ms. Idle snapshot p95 was 22–107ms (2 of 15 over 100) and pan snapshot p95 reached 118ms (1 of 15 over 100). Render-tick p95 stayed under 55ms on all 15. p95 is the best of the in-job repeats, so one of those spikes does not fail the job. Draw-call p95 stayed idle 339–387 and pan 425–432. Triangle p95 stayed idle 844k–856k and pan 865k–889k. Animals stayed near 237, creatures in the pan cap at 145, in-cap flora near 2054. A full-globe height resample still lands near 470ms snapshot p50 and fails this file. SwiftShader frame time is not a budget.",
   "idle": {
     "jsMsP50Max": 30,
+    "jsMsP95Max": 55,
     "snapMsP50Max": 40,
+    "snapMsP95Max": 100,
     "callsP95Max": 430,
     "trianglesP95Max": 1050000
   },
   "pan": {
     "jsMsP50Max": 30,
+    "jsMsP95Max": 55,
     "snapMsP50Max": 40,
+    "snapMsP95Max": 100,
     "callsP95Max": 520,
     "trianglesP95Max": 1050000
   },
