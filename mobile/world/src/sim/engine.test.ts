@@ -160,8 +160,9 @@ describe('10-biome spherical patch terrain & exact LandCover', () => {
       recovery: 0.95,
     });
 
-    const afterPolluted = runSteps(polluted, 80);
-    const afterRest = runSteps(restorative, 80);
+    // A flow lays its ash apron before it advances, so give the front 20 sim-seconds.
+    const afterPolluted = runSteps(polluted, 400);
+    const afterRest = runSteps(restorative, 400);
 
     expect(afterPolluted.state.landCover.lavaArea).toBeGreaterThan(
       afterRest.state.landCover.lavaArea,

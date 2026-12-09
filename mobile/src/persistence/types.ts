@@ -15,8 +15,21 @@ export type AppSettings = {
 /** Shell save schema. Version 3 replaced the diet shares with a meal history. */
 export const SHELL_SAVE_VERSION = 3;
 
+/** Seed of the first environment on a device. Only a reset draws another. */
+export const DEFAULT_WORLD_SEED = 20261128;
+
+/**
+ * The environment of one game instance. Written when the instance starts and
+ * never changed until the player resets; the world is rebuilt from `seed`.
+ */
+export type EnvironmentRecord = {
+  seed: number;
+  createdAt: number;
+};
+
 export type ShellSave = {
   version: typeof SHELL_SAVE_VERSION;
+  environment: EnvironmentRecord;
   onboardingComplete: boolean;
   tourStep: number;
   settings: AppSettings;

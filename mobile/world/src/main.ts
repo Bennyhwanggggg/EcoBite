@@ -1,9 +1,18 @@
-import { clampAttributeVector, type AttributeVector } from './attributes/types';
+import {
+  ATTRIBUTE_KEYS,
+  clampAttributeVector,
+  DEFAULT_ATTRIBUTES,
+  type AttributeVector,
+} from './attributes/types';
 import {
   buildWorldInsightsSnapshot,
   type InsightCallout,
 } from './insights/snapshot';
-import { cacheSessionLocally } from './persistence/autosave';
+import {
+  cacheSessionLocally,
+  readEnvironmentHint,
+  writeEnvironmentHint,
+} from './persistence/autosave';
 import type { CameraMode } from './render/cameraControls';
 import { createWorld } from './render/createWorld';
 import { gameSessionToVisualSnapshot } from './render/simAdapter';
@@ -20,8 +29,10 @@ import {
   RealTimeSimClock,
   serializeSession,
   setAttributes,
+  terrainEnvironmentIdentity,
   tick,
   type DayCycleState,
+  type EnvironmentIdentity,
   type GameSession,
   type SerializedGameSession,
 } from './sim';
@@ -48,6 +59,15 @@ declare global {
     __ecobiteHandlesCamera?: boolean;
     __ecobiteDebug?: {
       getSession: () => GameSession;
+      /**
+       * Seed, generator version and landform fingerprint of the current environment, how many
+       * times this page has started a new game instance, and how many worlds it has generated
+       * from a seed rather than restored.
+       */
+      getEnvironment: () => EnvironmentIdentity & {
+        instanceEpoch: number;
+        worldsGenerated: number;
+      };
       getDayCycle: () => DayCycleState;
       setLocalHourOverride: (hour: number | null) => void;
       simulateOfflineSeconds: (seconds: number) => {
@@ -70,6 +90,28 @@ function postToShell(payload: unknown): void {
   } catch {
     // Never allow bridge serialization/transport issues to interrupt the world loop.
   }
+}
+
+/** Seed of the first environment on a device. A reset draws a new one. */
+const DEFAULT_WORLD_SEED = 20261128;
+
+function sanitizeSeed(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.floor(raw) >>> 0 : undefined;
+}
+
+function startingAttributes(raw: unknown): AttributeVector | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  return clampAttributeVector({ ...DEFAULT_ATTRIBUTES, ...(raw as Partial<AttributeVector>) });
+}
+
+function sameAttributes(a: AttributeVector, b: AttributeVector): boolean {
+  return ATTRIBUTE_KEYS.every((key) => Math.abs(a[key] - b[key]) < 1e-9);
+}
+
+/** A seed for a new game instance that differs from the one being left. */
+function pickFreshSeed(previous: number, nowMs: number): number {
+  const drawn = (Math.floor(Math.random() * 0xffff_ffff) ^ (nowMs >>> 0)) >>> 0;
+  return drawn === previous >>> 0 ? (drawn + 1) >>> 0 : drawn;
 }
 
 function parseInitialParams(): { mode: CameraMode; debug: boolean; perf: boolean } {
@@ -100,11 +142,36 @@ function start(): void {
     document.body.classList.add('show-debug');
   }
 
-  const world = createWorld(root, { initialMode });
+  // The environment is generated once per game instance. Start from the seed this device
+  // last played so a returning player's planet is built once, not built and then replaced.
+  let world = createWorld(root, { initialMode, seed: readEnvironmentHint() ?? DEFAULT_WORLD_SEED });
+  let perfLogging = perf;
+  let reduceMotion = false;
+  let hourOverride: number | null = null;
   if (perf) world.setPerfLogging(true);
   window.__ecobitePerf = {
     read: () => world.readPerfSamples(),
-    setEnabled: (enabled: boolean) => world.setPerfLogging(enabled),
+    setEnabled: (enabled: boolean) => {
+      perfLogging = enabled;
+      world.setPerfLogging(enabled);
+    },
+  };
+
+  /**
+   * Show the planet that belongs to `seed`. The same seed is a no-op; a
+   * different one (a loaded save from another instance, or a reset) rebuilds
+   * the scene around it.
+   */
+  const ensureWorldForSeed = (seed: number, paused: boolean): void => {
+    writeEnvironmentHint(seed);
+    if (world.seed === seed >>> 0) return;
+    const mode = world.getMode();
+    world.dispose();
+    world = createWorld(root, { initialMode: mode, seed });
+    world.setReduceMotion(reduceMotion);
+    world.setPerfLogging(perfLogging);
+    world.setLocalHourOverride(hourOverride);
+    world.setPaused(paused);
   };
   const simClock = new RealTimeSimClock(Date.now());
   let loadedFromSavedSession = false;
@@ -124,12 +191,20 @@ function start(): void {
 
   let session: GameSession = stampSessionClock(
     initialMode === 'preview'
-      ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
-      : createSession(),
+      ? createSession(world.seed, PREVIEW_SHOWCASE_ATTRIBUTES)
+      : createSession(world.seed),
     simClock.getLastSimulatedAtMs(),
   );
   world.applySnapshot(gameSessionToVisualSnapshot(session, { immediate: true }));
 
+  /** Counts resets. Nothing else may start a new game instance. */
+  let instanceEpoch = 0;
+  /** Counts worlds generated from a seed since boot, as opposed to restored from a save. */
+  let worldsGenerated = 0;
+  const generateSession = (seed: number, attrs?: AttributeVector): GameSession => {
+    worldsGenerated += 1;
+    return createSession(seed, attrs);
+  };
   let lastSave = 0;
   let lastInsights = 0;
   let lastVisualBucket = -1;
@@ -259,6 +334,8 @@ function start(): void {
       const message = data as {
         type: unknown;
         session?: SerializedGameSession | null;
+        environment?: { seed?: unknown } | null;
+        seed?: unknown;
         savedAtMs?: number;
         nowMs?: number;
         attributes?: AttributeVector;
@@ -281,17 +358,24 @@ function start(): void {
             : Date.now();
         let caughtUpSec = 0;
 
+        // With no saved session the shell still names the instance's environment, so a
+        // session that was lost or discarded comes back on the same planet.
+        const environmentSeed = sanitizeSeed(message.environment?.seed) ?? session.worldSeed;
         if (message.session == null) {
           loadedFromSavedSession = false;
+          ensureWorldForSeed(environmentSeed, simPaused);
           session = stampSessionClock(
-            world.getMode() === 'preview'
-              ? createSession(undefined, PREVIEW_SHOWCASE_ATTRIBUTES)
-              : createSession(),
+            generateSession(
+              environmentSeed,
+              startingAttributes(message.attributes) ??
+                (world.getMode() === 'preview' ? PREVIEW_SHOWCASE_ATTRIBUTES : undefined),
+            ),
             nowMs,
           );
         } else {
           loadedFromSavedSession = true;
           let restored = deserializeSession(message.session);
+          ensureWorldForSeed(restored.worldSeed, simPaused);
           const savedAnchorMs =
             restored.lastSimulatedAtMs ??
             (typeof message.savedAtMs === 'number' && Number.isFinite(message.savedAtMs)
@@ -339,9 +423,13 @@ function start(): void {
           (world.getMode() === 'preview' && !loadedFromSavedSession && !message.source);
 
         if (immediate && !loadedFromSavedSession && session.simTime < 0.25) {
-          session = createSession(session.worldSeed, safeAttrs);
-          prevAttrs = { ...session.attributes };
-          syncVisual({ immediate: true });
+          // A world that has not started yet opens already settled on its first diet. The seed
+          // is kept, so this is the same environment, and it is skipped when nothing differs.
+          if (!sameAttributes(session.attributes, safeAttrs)) {
+            session = generateSession(session.worldSeed, safeAttrs);
+            prevAttrs = { ...session.attributes };
+            syncVisual({ immediate: true });
+          }
         } else if (message.source === 'food') {
           session = applyFood(session, safeAttrs, { immediate });
           syncVisual();
@@ -367,9 +455,17 @@ function start(): void {
       }
 
       if (message.type === 'shell:reset') {
+        // A reset starts a new game instance, the only event that generates a new environment.
         const nowMs = Date.now();
         loadedFromSavedSession = false;
-        session = stampSessionClock(createSession(nowMs % 1_000_000), nowMs);
+        const nextSeed =
+          sanitizeSeed(message.seed) ?? pickFreshSeed(session.worldSeed, nowMs);
+        ensureWorldForSeed(nextSeed, simPaused);
+        session = stampSessionClock(
+          generateSession(nextSeed, startingAttributes(message.attributes)),
+          nowMs,
+        );
+        instanceEpoch += 1;
         simClock.syncAnchor(nowMs);
         callouts.length = 0;
         prevAttrs = { ...session.attributes };
@@ -386,6 +482,7 @@ function start(): void {
           typeof message.reduceMotion === 'boolean'
             ? message.reduceMotion
             : !!message.enabled;
+        reduceMotion = value;
         world.setReduceMotion(value);
       }
 
@@ -494,8 +591,14 @@ function start(): void {
 
   window.__ecobiteDebug = {
     getSession: () => session,
+    getEnvironment: () => ({
+      ...terrainEnvironmentIdentity(session.worldSeed, session.state.terrain),
+      instanceEpoch,
+      worldsGenerated,
+    }),
     getDayCycle: () => world.getDayCycleState(),
     setLocalHourOverride: (hour) => {
+      hourOverride = hour;
       simClock.setOverrideLocalHour(hour);
       world.setLocalHourOverride(hour);
       session = stampSessionClock(session, Date.now());

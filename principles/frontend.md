@@ -25,6 +25,8 @@ Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stac
 - **Assets:** author/import animated glTF (`.gltf` / `.glb`); keep poly counts and animation clips appropriate for mid-tier mobile GPUs.
 - Target **stable frame pacing** (≥30 FPS floor on mid-tier) before visual fidelity. Degrade lights, shadows, pixel ratio, and draw distance under thermal/GPU pressure.
 - Keep simulation **readable** on the sphere: land-use / population / vegetation shifts should be distinguishable without opening a stats panel.
+- **One owner for where things can be.** Ground cover, and what may grow, sit or live on it, comes from the environment manager (`mobile/world/src/environment/`, rules in [`docs/world-ecology-rules.md`](../docs/world-ecology-rules.md)). Diet shifts its fields; nothing writes cover or places flora, props or creatures around it.
+- **An environment is generated once per game instance.** Only the confirmed reset in settings draws a new seed. A change to the ecology rules is a new generator version, never an edit to a shipped one.
 - Separate **render loop** (`requestAnimationFrame` / Three.js) from **simulation tick** so UI jank does not stall ecology logic (and vice versa).
 - Camera: touch orbit/pan/zoom around the sphere; clamp extremes so players cannot lose the world or clip through it.
 - Never block the JS/UI thread on long simulation steps — chunk work or use workers when the shell allows.

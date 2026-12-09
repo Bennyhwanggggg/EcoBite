@@ -205,6 +205,10 @@ export type ShellToWorldMessage =
   | {
       type: 'shell:load';
       session: GameSessionSnapshot | null;
+      /** The game instance's environment. A missing session is rebuilt on this seed. */
+      environment?: { seed: number };
+      /** Starting attributes for a world created because `session` is null. */
+      attributes?: AttributeVector;
       savedAtMs?: number;
       nowMs?: number;
     }
@@ -219,7 +223,8 @@ export type ShellToWorldMessage =
   | { type: 'shell:requestAutosave' }
   | { type: 'shell:reduceMotion'; reduceMotion: boolean }
   | { type: 'shell:camera'; action: CameraAction; biome?: BiomeFocusId }
-  | { type: 'shell:reset' };
+  /** Starts a new game instance on `seed`: the only message that changes the environment. */
+  | { type: 'shell:reset'; seed?: number; attributes?: AttributeVector };
 
 export type WorldPerfSummary = {
   n: number;

@@ -1,0 +1,252 @@
+# World ecology rules
+
+How land, ground and ecology are laid out on the EcoBite planet, why, and where the code enforces it.
+
+The rules live in one place, the environment manager at [`mobile/world/src/environment/`](../mobile/world/src/environment/). The simulation's home patch, the renderer's globe, flora, grass, rocks and creature placement all read from it. Diet moves the fields the rules read. It never writes ground cover directly.
+
+## What was wrong before
+
+Three things produced borders that cannot exist, such as grass inside lava or trees on snow.
+
+1. **Facets were coloured from the wrong place.** Each terrain facet took its colour from a point that was not its centre (a one-letter slip in the centroid, `cz` for `cy`, in `sphereMath.ts`). Near the home volcano the sample landed about 18 units farther out, so green grass facets sat under the lava glow. Elsewhere on the globe the shift reached tens of units, which put snow facets on coasts and trees on white ground.
+2. **Three classifiers disagreed.** The simulation decided cover tile by tile from independent noise thresholds, with grass as the fall-through. The renderer drew lava from its own crack noise on a separate grid. The globe outside the home patch used a third point-by-point function. None looked at a neighbour.
+3. **Nothing sat between extremes.** A tile was lava or it was whatever the lowland noise said. There was no cooled margin, no ash, no pioneer stage, and no alpine belt required around snow.
+
+## What the real world does
+
+### Altitude
+
+Air cools as it rises, at about 6.5 °C per kilometre in the standard atmosphere [1]. That one gradient stacks ecosystems in belts up a mountain, the pattern Humboldt described and Merriam mapped onto latitude [2]:
+
+| Belt | What grows | Upper limit |
+| --- | --- | --- |
+| Lowland | Whatever the regional climate allows: forest, grassland or desert | Lower montane forest edge |
+| Montane | Closed forest, wettest at mid-elevation where rising air drops its rain | **Tree line**: growing-season mean near 6 °C, with at least about 94 growing days [3] |
+| Subalpine fringe | Stunted, wind-shaped trees (krummholz) and shrubs [4] | A little above the tree line, in shelter |
+| Alpine | Dwarf shrubs, turf, scree, bare rock. No trees [5] | **Snow line**: where snow lasts all year |
+| Nival | Permanent snow and ice | |
+
+The snow line is near 4,500 m at the equator, under 3,000 m in the Alps, and at sea level near the poles [6]. Snow is therefore always ringed by an alpine belt. It does not meet forest, meadow, desert lowland or a warm sea.
+
+### Temperature and moisture
+
+Whittaker reduced the world's biomes to two axes, mean annual temperature and precipitation [7]. Read along the moisture axis at a temperate temperature:
+
+| Annual precipitation (temperate) | Biome |
+| --- | --- |
+| Under about 250 mm | Desert, bare or sparsely vegetated ground |
+| About 250 to 750 mm | Grassland and shrubland |
+| Above about 750 mm | Forest |
+
+Read along the temperature axis, forest gives way to tundra as the mean falls toward freezing, which is the same sequence altitude produces. Holdridge's life zones use the same two drivers plus evaporation [8].
+
+Two consequences matter for a map. Moisture is a continuous field, so the biomes it produces are ordered: grassland lies between desert and forest. And the transitions are zones, not lines. An **ecotone** between forest and grassland can be metres or kilometres wide [9].
+
+### Slope and drainage
+
+Down a single hillside, soils form a repeating chain called a **catena**: thin, freely drained soil on the crest and steep midslope, deeper and wetter soil at the toe [10]. Steep ground sheds water and soil, so it carries less vegetation than flat ground in the same climate. Past the angle of repose it is **scree**, loose rock that lichens colonise first [11]. Sun-facing slopes are warmer and drier than shaded ones [12]. Rising air drops its rain on the windward side of a range and leaves a rain shadow behind it [13].
+
+### Coasts, banks and wetlands
+
+Water edges are zoned by depth and flooding.
+
+- **Lakes and ponds** fill in from the edge as a **hydrosere**: submerged plants in open water, then floating-leaved plants, reed swamp, marsh, wet woodland, and finally dry woodland [14]. The **littoral** zone, shallow enough for light to reach the bed, rings the deep open water [15].
+- **Sea coasts** run from the beach or cliff across the **continental shelf**, which is shallow out to a break near 140 m depth, then down the slope to the deep ocean [16]. Reef-building corals need warm, clear, shallow water, mostly under 50 m, and fringing reefs grow straight out from the shore [17]. Kelp needs rock, nutrients and light, so it also hugs the shallow margin [18].
+- **Salt marsh** is zoned by how often the tide covers it, from pioneer cordgrass on the mud to shrubs at the upland edge [19].
+- **River banks** carry a riparian strip of water-loving plants, often trees, through otherwise drier country [20].
+
+So deep water does not touch dry land without shallows between, and a bank can carry mud, sand, shingle, turf or forest, depending on slope and salt.
+
+### Volcanic ground
+
+Fresh lava is sterile rock. Life returns in a fixed order, **primary succession** [21]:
+
+1. **Molten or just-cooled lava.** Nothing.
+2. **Cooled basalt and ash.** Bare. Bacteria, algae and lichens arrive first. On Surtsey the first lichens were found on the lava seven years after the eruption began [22].
+3. **Mosses, ferns and the first tough vascular plants.** Moss on Surtsey after four years, and the first seashore plant after two, on sand rather than lava [22]. On Krakatau grass shoots were seen within a year, and ferns and grasses dominated the early interior [23]. On Mount St. Helens' pumice the first colonist was a nitrogen-fixing lupin, which built soil for what followed [24].
+4. **Shrubs and scrub** on a thin young soil. The first shrub on Surtsey, a willow, appeared 35 years in [22].
+5. **Grassland and forest**, on developed soil. In Hawaii a closed rain forest takes centuries on a lava flow [25]. Volcanic ash weathers into dark, fertile andosols, which is why old volcanic land is lush [26].
+
+Because lava cools from its edge and ash thins with distance, the same order is laid out in space around a vent. This is space-for-time substitution, a chronosequence [27].
+
+Islands of older vegetated land surrounded by a younger flow do exist. Hawaiians call one a **kīpuka** [28]. A kīpuka is older ground the flow went around, with its own soil and often a rise that diverted the lava. It is not a tuft of lawn in the middle of an active flow.
+
+### Which ground borders which
+
+Putting those sequences side by side gives the neighbour rules the game uses.
+
+| Ground | Typically beside it | Not beside it |
+| --- | --- | --- |
+| Open lava | Its own cooled basalt | Soil, turf, forest, sand, water, snow |
+| Cooled basalt | Lava, ash and scree, black sand, shallow sea or lake bed | Developed soil, turf, forest floor |
+| Ash and scree | Basalt, pioneer scrub, dry earth, banks, rock | Meadow loam, forest floor |
+| Pioneer scrub (thin young soil) | Ash, turf, meadow, forest edge, banks | Open lava, basalt |
+| Dry bare earth | Scrub, turf, banks, rock | Meadow loam, forest floor (grassland lies between) |
+| Sand, mud, shingle | Shallow water, turf, meadow, forest, dry earth, rock | Open lava, snow, deep water |
+| Turf, meadow loam, forest floor | Each other, banks, alpine ground, shallow water | Lava, basalt, snow |
+| Alpine turf, scree, bare rock | Snow above, any lowland ground below, cliffs into shallow water | Deep water |
+| Snow | Bare summit rock, scree, alpine turf | Everything else |
+| Shallow lake or sea bed | Banks and vegetated edges | |
+| Deep lake bed, abyssal floor | Only shallower water | Any land |
+
+### Patch size
+
+Landscape ecology treats land as a mosaic of patches [29], and a patch smaller than its own edge zone does not behave like the habitat it nominally is. Edge conditions (more light, wind and drying) reach tens of metres into a forest [30]. Mapping conventions carry the same idea: the FAO counts land as forest only above 0.5 ha [31], and the European CORINE land-cover map does not record a patch under 25 ha or narrower than 100 m [32]. Kīpukas studied in Hawaii range from a fraction of a hectare to many hectares [28].
+
+## How EcoBite encodes it
+
+One elevation unit reads as about one kilometre for the climate arithmetic. One home tile or globe cell stands for a landscape facet, hundreds of metres across, not a single plant.
+
+### Fields
+
+Every cell has continuous fields. The static part comes from the world seed. Diet shifts them.
+
+| Field | Source | What diet does |
+| --- | --- | --- |
+| Elevation | Seeded landform noise | Water demand, pollution and recovery raise or lower the waterline |
+| Temperature | 15 °C at sea level, less 6.5 °C per elevation unit, cooler toward the globe's poles | Pollution warms and recovery cools, so the tree and snow lines climb or drop |
+| Moisture | Seeded canopy affinity less aridity, less a share for slope, plus a little beside water | Recovery wets it. Land use and pollution dry it |
+| Fertility | Seeded meadow affinity | Recovery raises it. Pollution and land use lower it |
+| Volcanic activity | Distance to a vent, with ragged edges. None within four tiles of the home patch's rim | Pollution and land use raise it. Recovery lowers it |
+
+Outside the home patch the globe is driven by what the home patch has actually become (its lava, bare ground, canopy, biomass and waterline), so the planet changes at the pace the player sees at home. Those drivers are stepped, which makes the globe's cover a pure function of the saved home grid: nothing about it needs saving, and a restart rebuilds exactly the planet that was on screen.
+
+### Classification
+
+Each cell's cover is read from its own fields, in this order (`climate.ts`):
+
+1. Below the waterline: sea shelf, reef or kelp, open ocean by depth. Inland: shallow or deep fresh water.
+2. Volcanic activity at or above the lava threshold: open lava.
+3. Colder than the snow-line isotherm: snow. Colder than the tree-line isotherm (6 °C): alpine.
+4. At the waterline: shore.
+5. Lowland by moisture: bare ground when dry, forest when moist and not too steep, herb-rich meadow on fertile mesic ground, otherwise grass.
+
+### Neighbour rules
+
+Then `enforceEcologyRules` (`resolve.ts`) rewrites the map until no rule is broken. Water is set by the terrain and never moves, so land yields to it.
+
+Cover that may touch (`rules.ts`, symmetric):
+
+| Cover | May touch |
+| --- | --- |
+| Lava | Lava, bare ground, alpine rock |
+| Bare ground (`dirt`) | Lava, bare ground, grass, shore, alpine, shallow water |
+| Grass | Bare ground, grass, meadow, forest, shore, alpine, shallow water |
+| Meadow, forest | Grass, meadow, forest, shore, alpine, shallow water |
+| Shore | Any lowland cover, alpine, shallow water |
+| Alpine (`mountain`) | Everything except deep lake water and open ocean |
+| Snow | Snow and alpine only |
+| Shallow water (lake shallows, sea shelf, reef, kelp) | Each other within salt or fresh, and any land but lava and snow |
+| Deep lake water | Lake water only |
+| Open ocean | Sea only |
+
+Distance from open lava, in rings of cells:
+
+| Ring | Allowed | Ground |
+| --- | --- | --- |
+| 0 | Lava | Molten lava |
+| 1 | Bare ground, alpine | Cooled basalt |
+| 2 | The same, plus shore and water | Ash and scree; sand, mud or shingle on a bank |
+| 3 | The same, plus grass | Pioneer scrub |
+| 4 and beyond | Everything, including meadow, forest and snow | Ordinary soils |
+
+What the pass does with a violation:
+
+- Lava closer than two rings to water cools to bare ground. A lava patch under four cells is not a flow and cools too.
+- A non-lava island inside a flow, smaller than nine cells, is overrun. A larger one stays, as a kīpuka with its own basalt and ash margin.
+- Anything too close to lava becomes bare ground (rings 1 and 2) or grass (ring 3). Snow near lava melts to alpine rock.
+- A lowland cell beside snow becomes alpine. Where the neighbour is water, the snow retreats instead.
+- Forest or meadow beside bare ground thins to grass.
+- Deep water beside land becomes shallows.
+- Patches under the minimum merge into the commonest neighbour that is legal there: forest under 4 cells, meadow, grass and bare ground under 3. A thin grass strip that is the only legal buffer between two covers is kept.
+
+### Ground
+
+`ground.ts` gives each cell a ground type from its cover and surroundings: molten lava, basalt, ash and scree, pioneer scrub, dry earth, sand, mud, shingle, turf, meadow loam, forest litter, alpine turf, scree, bare rock, snow, and five water beds. Ground decides:
+
+- **Colour.** Basalt is near black, ash dark brown, pioneer scrub olive, and so on. Snow only dusts the bare summit rock beside a snowfield, not a tall sea cliff.
+- **Plants.** Nothing roots in lava, basalt, bare summit rock or snow. Ash carries a tussock grass and a fern. Pioneer scrub adds clover, heath and herbs, and no trees. Trees stop below the height where facets start to carry snow.
+- **Grass tufts and boulders.** Dense turf on soil, sparse on scrub, none on rock or ash. Boulders gather on basalt, scree and shingle.
+- **Creatures.** No animal is homed on lava, the bare basalt beside it, permanent snow, or the bare rock beside that. They may cross basalt and rock.
+
+### Change over time
+
+A cell changes one step at a time along a succession table: lava, bare ground, grass, then forest or meadow, and back the same way. Snow steps through alpine, and deep water through shallows and shore. The table for time is the neighbour table for space.
+
+Every 0.65 simulated seconds at most two home tiles change, each only if the result is legal against its neighbours as they are now. So the map is legal on every tick, not just when it settles. A flow advances only after its ash apron and pioneer belt are in place, which is why a polluting diet first browns the forest edge, then lays ash, then moves the lava. Lava cools only once recovery leads pollution. Change spreads from ground that already carries the cover. A patch with no front to arrive on (an inland hollow turning to shore) starts only when every front has stalled. Left alone, the patch settles exactly on the rule-legal map for the diet.
+
+### Seam
+
+Home tiles are the authority inside the home patch. Globe cells along its rim are checked against every home cover they overlap, not just one sampled tile, and adapt to it.
+
+### Not modelled
+
+Rain shadows, slope aspect, rivers, tides and salt marsh, fire, and latitude bands of desert are not simulated. Moisture is seeded noise shaped by slope and water, and the only climate gradients are altitude and a mild cooling toward the poles. Open ocean in the home patch can end at a steep drop where the patch meets the globe.
+
+## Saved worlds
+
+**Generated once.** An environment is its seed, its generator version and the landforms those produce. It is created when a game instance starts and never again. The shell keeps the seed in its autosave (`environment.seed`) and names it on every load, so backgrounding, a cold restart, an app update or a lost session all come back on the same planet. Diet, meals and Health Sync only ease the world toward a target. The evolving cover is saved tile by tile and restored as saved, not recomputed.
+
+**Reset.** Settings, "Reset World & Autosave", behind a confirmation, is the only thing that draws a new seed. It does so once, saves it before the world has sent anything, and clears the meal history with it. The first instance on a device uses a fixed seed, so the title preview and the first game are the same planet.
+
+**Generator versions.** `ENVIRONMENT_GENERATOR_VERSION` in `rules.ts` is 2. Each saved terrain records the version it was made with, and the rule set for that version is looked up by number. A rule set is frozen once shipped: changing ecology later means adding version 3 beside version 2, and worlds saved on 2 keep 2. A test pins version 2's output for two seeds and fails if an edit changes it.
+
+**Migration from version 1.** Worlds saved before versioning have no version and are treated as 1. They are moved to 2 once, on load, like this:
+
+- The seed and every elevation are kept. Continents, mountains, lakes, the sea and the vents are the same.
+- Cover changes only where a border or patch is impossible under the rules above. In a typical world that is a handful of tiles around the volcano and the snow.
+- From then on the world follows the version 2 rules, so its cover eases toward the version 2 map for its diet at the normal two tiles a pulse.
+- Two things are corrected rather than preserved, because they were the bug: facet colours now come from the facet's own position, and the strip where the home patch meets the globe continues the rim instead of showing tiles from the opposite side.
+
+Version 1 was not kept as a selectable generator. Its output is what this work set out to fix.
+
+## Tests
+
+| Suite | Enforces |
+| --- | --- |
+| `world/src/__tests__/fuzz/worldEcologyFuzz.test.ts` (CI fuzz step) | 60 seeds by 13 diets: no impossible cover or ground border, no orphan patch. Five named borders stated directly (vegetation or shore or snow or water against lava, lowland or water against snow, forest or meadow against bare ground). Legal on every pulse through four diet swings, at most two tiles a pulse, and exact arrival at the target. The globe for 8 seeds by 12 driver states. Every plant rooted in ground that carries its layer, every creature homed on habitable ground |
+| `world/src/__tests__/fuzz/worldEcologyDrawnFuzz.test.ts` (CI fuzz step) | What is drawn: every pair of terrain facets sharing an edge, on 6 seeds by 3 diets, including the home and globe seam. Facets sampled at their true centre. A scene rebuilt from a save matches, facet for facet, the one kept up to date through play. Globe flora, grass tufts, boulders, snags and creature homes against ground |
+| `world/src/environment/environment.test.ts` | The rule pass on a hand-made bad map. Version 2 pinned. Identical environment after a cold restart, through diet and health changes, and for older saves. A different one only for a different seed |
+| `src/state/useGameController.environment.test.tsx` | The shell names one seed per instance, across a cold restart, background and foreground, the ten-minute refresh, meals and health. Reset draws exactly one new seed and persists it at once. Older save shapes keep their world's seed |
+| `src/__tests__/journeys/worldWebViewWebglJourneys.test.ts`, Journey 9 | The real bundle in a browser: one world generated per instance, restored after a cold restart with the same landforms, replaced only by reset |
+
+To look at a spot yourself, from `mobile/`:
+
+```bash
+CHROME_PATH=/path/to/chrome node scripts/world-ecology-shot.mjs out.png
+```
+
+## Sources
+
+1. Lapse rate, International Standard Atmosphere, 6.5 °C/km. <https://en.wikipedia.org/wiki/Lapse_rate>
+2. Altitudinal zonation. <https://en.wikipedia.org/wiki/Altitudinal_zonation>
+3. Tree line. <https://en.wikipedia.org/wiki/Tree_line>. Körner, C. and Paulsen, J. (2004). A world-wide study of high altitude treeline temperatures. *Journal of Biogeography* 31, 713–732.
+4. Krummholz. <https://en.wikipedia.org/wiki/Krummholz>
+5. Alpine tundra. <https://en.wikipedia.org/wiki/Alpine_tundra>
+6. Snow line. <https://en.wikipedia.org/wiki/Snow_line>
+7. Whittaker, R. H. (1975). *Communities and Ecosystems*, 2nd ed. Macmillan. Summary: <https://en.wikipedia.org/wiki/Biome>
+8. Holdridge, L. R. (1947). Determination of world plant formations from simple climatic data. *Science* 105, 367–368. <https://en.wikipedia.org/wiki/Holdridge_life_zones>
+9. Ecotone. <https://en.wikipedia.org/wiki/Ecotone>
+10. Catena (soil). Milne, G. (1935). Some suggested units of classification and mapping, particularly for East African soils. *Soil Research* 4, 183–198. <https://en.wikipedia.org/wiki/Catena_(soil)>
+11. Scree. <https://en.wikipedia.org/wiki/Scree>
+12. Aspect (geography). <https://en.wikipedia.org/wiki/Aspect_(geography)>
+13. Rain shadow. <https://en.wikipedia.org/wiki/Rain_shadow>
+14. Hydrosere. <https://en.wikipedia.org/wiki/Hydrosere>
+15. Littoral zone. <https://en.wikipedia.org/wiki/Littoral_zone>
+16. Continental shelf. <https://en.wikipedia.org/wiki/Continental_shelf>
+17. Coral reef; fringing reef. <https://en.wikipedia.org/wiki/Coral_reef>, <https://en.wikipedia.org/wiki/Fringing_reef>
+18. Kelp forest. <https://en.wikipedia.org/wiki/Kelp_forest>
+19. Salt marsh. <https://en.wikipedia.org/wiki/Salt_marsh>
+20. Riparian zone. <https://en.wikipedia.org/wiki/Riparian_zone>
+21. Primary succession; pioneer species. <https://en.wikipedia.org/wiki/Primary_succession>, <https://en.wikipedia.org/wiki/Pioneer_species>
+22. Surtsey, plant colonisation record. <https://en.wikipedia.org/wiki/Surtsey>
+23. Krakatoa. <https://en.wikipedia.org/wiki/Krakatoa>. Whittaker, R. J., Bush, M. B. and Richards, K. (1989). Plant recolonization and vegetation succession on the Krakatau Islands, Indonesia. *Ecological Monographs* 59, 59–123.
+24. del Moral, R. and Wood, D. M. (1993). Early primary succession on the volcano Mount St. Helens. *Journal of Vegetation Science* 4, 223–234.
+25. Kitayama, K., Mueller-Dombois, D. and Vitousek, P. M. (1995). Primary succession of Hawaiian montane rain forest on a chronosequence of eight lava flows. *Journal of Vegetation Science* 6, 211–222.
+26. Andosol. <https://en.wikipedia.org/wiki/Andosol>
+27. Chronosequence. <https://en.wikipedia.org/wiki/Chronosequence>
+28. Kīpuka. <https://en.wikipedia.org/wiki/K%C4%ABpuka>
+29. Patch dynamics. <https://en.wikipedia.org/wiki/Patch_dynamics>
+30. Edge effects. <https://en.wikipedia.org/wiki/Edge_effects>
+31. FAO, Global Forest Resources Assessment, terms and definitions: forest is land of more than 0.5 ha with trees over 5 m and canopy cover above 10%. <https://www.fao.org/forest-resources-assessment/en/>
+32. CORINE Land Cover: minimum mapping unit 25 ha, minimum width 100 m. <https://land.copernicus.eu/en/products/corine-land-cover>

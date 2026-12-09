@@ -71,6 +71,7 @@ import {
   createTerrainGrid,
   getTileAt,
   getTileByGrid,
+  isHabitableForSpecies,
   isSafeForSpecies,
   isWaterBiome,
   makePatchPosition,
@@ -490,7 +491,7 @@ function collectCandidateTiles(
   const fallback: TerrainTile[] = [];
 
   for (const tile of terrain.tiles) {
-    if (!isSafeForSpecies(speciesId, def.domain, tile, terrain)) continue;
+    if (!isHabitableForSpecies(speciesId, def.domain, tile, terrain)) continue;
     if (
       speciesId === 'seagull' &&
       !isMarineBiome(tile.biome) &&

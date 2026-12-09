@@ -20,8 +20,10 @@ import {
 import type { LegacyBaseline } from '../meals/types';
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_WORLD_SEED,
   SHELL_SAVE_VERSION,
   type AppSettings,
+  type EnvironmentRecord,
   type ShellSave,
 } from './types';
 
@@ -128,6 +130,7 @@ export function createEmptyShellSave(nowMs = Date.now()): ShellSave {
   const safeNow = Number.isFinite(nowMs) && nowMs >= 0 ? nowMs : Date.now();
   return {
     version: SHELL_SAVE_VERSION,
+    environment: { seed: DEFAULT_WORLD_SEED, createdAt: safeNow },
     onboardingComplete: false,
     tourStep: 0,
     settings: { ...DEFAULT_SETTINGS },
@@ -144,6 +147,44 @@ export function createEmptyShellSave(nowMs = Date.now()): ShellSave {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+/**
+ * A seed for a new game instance, never equal to the one being left.
+ * `random` is injectable so tests can pin the draw.
+ */
+export function pickNewEnvironmentSeed(
+  previousSeed: number,
+  random: () => number = Math.random,
+): number {
+  const draw = random();
+  const seed = Math.floor((Number.isFinite(draw) ? Math.abs(draw) % 1 : 0.5) * 0xffff_ffff) >>> 0;
+  return seed === previousSeed >>> 0 ? (seed + 1) >>> 0 : seed;
+}
+
+/**
+ * The environment a save belongs to. A saved world names it by its seed; saves
+ * from before the record existed, and saves with no world yet, fall back to
+ * the world's seed and then to the first-launch seed. Nothing here draws a new seed.
+ */
+function sanitizeEnvironment(
+  raw: unknown,
+  session: GameSessionSnapshot | null,
+  nowMs: number,
+): EnvironmentRecord {
+  const saved = isPlainRecord(raw) ? raw : {};
+  const savedSeed =
+    typeof saved.seed === 'number' && Number.isFinite(saved.seed)
+      ? Math.floor(saved.seed) >>> 0
+      : null;
+  const createdAt =
+    typeof saved.createdAt === 'number' && Number.isFinite(saved.createdAt) && saved.createdAt >= 0
+      ? Math.min(saved.createdAt, nowMs)
+      : nowMs;
+  return {
+    seed: session ? session.worldSeed >>> 0 : (savedSeed ?? DEFAULT_WORLD_SEED),
+    createdAt,
+  };
 }
 
 function sanitizeSettings(raw: unknown): AppSettings {
@@ -328,6 +369,7 @@ export function coerceShellSave(raw: unknown, nowMs = Date.now()): ShellSave | n
 
     return {
       version: SHELL_SAVE_VERSION,
+      environment: sanitizeEnvironment(raw.environment, session, safeNow),
       onboardingComplete:
         typeof raw.onboardingComplete === 'boolean' ? raw.onboardingComplete : false,
       tourStep: rawTourStep,
@@ -354,6 +396,7 @@ export function coerceShellSave(raw: unknown, nowMs = Date.now()): ShellSave | n
     const empty = createEmptyShellSave(safeNow);
     return {
       ...empty,
+      environment: sanitizeEnvironment(null, session, safeNow),
       onboardingComplete: true,
       legacyBaseline: migrateLegacyBaseline(null, session, safeNow),
       session,

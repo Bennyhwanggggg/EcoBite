@@ -118,7 +118,9 @@ export function SettingsSheet({
         <View style={styles.confirmCard} accessibilityRole="alert">
           <Text style={styles.confirmTitle}>Reset living biosphere?</Text>
           <Text style={styles.body}>
-            This clears your single local autosave and reseeds a fresh planet.
+            Your planet is generated once and kept every time you come back. Resetting
+            clears your single local autosave and meal history and generates a new one.
+            This cannot be undone.
           </Text>
           <View style={styles.confirmActions}>
             <PrimaryButton

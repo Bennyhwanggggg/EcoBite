@@ -29,6 +29,8 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const worldMessages: WorldToShellMessage[] = [];
+  /** Loads the embedded world into a fresh JS context, as a cold app start does. */
+  let bootWorldPage: () => Promise<void> = async () => undefined;
 
   const postFromShell = async (msg: ShellToWorldMessage): Promise<void> => {
     await page.evaluate((script) => {
@@ -87,16 +89,21 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       `<head><script>${beforeContentLoadedScript}</script>`,
     );
 
-    await page.setContent(htmlWithNativeBridge, { waitUntil: 'load' });
-    await page.waitForFunction(
-      () =>
-        Boolean(
-          (window as unknown as { __ecobiteWorld?: unknown }).__ecobiteWorld &&
-            (window as unknown as { __ecobiteDebug?: unknown }).__ecobiteDebug,
-        ),
-      undefined,
-      { timeout: 15_000 },
-    );
+    bootWorldPage = async () => {
+      // Navigating away first discards the window, so nothing survives from a previous boot.
+      await page.goto('about:blank');
+      await page.setContent(htmlWithNativeBridge, { waitUntil: 'load' });
+      await page.waitForFunction(
+        () =>
+          Boolean(
+            (window as unknown as { __ecobiteWorld?: unknown }).__ecobiteWorld &&
+              (window as unknown as { __ecobiteDebug?: unknown }).__ecobiteDebug,
+          ),
+        undefined,
+        { timeout: 15_000 },
+      );
+    };
+    await bootWorldPage();
   }, 30_000);
 
   afterAll(async () => {
@@ -523,6 +530,136 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       return gl ? gl.getError() : -1;
     });
     expect(finalGlError).toBe(0);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it('Journey 9: one environment per game instance. Diet, health and a cold restart keep it; only reset draws a new one, once', async () => {
+    type Environment = {
+      seed: number;
+      generatorVersion: number;
+      fingerprint: string;
+      instanceEpoch: number;
+      worldsGenerated: number;
+    };
+    type DebugWindow = {
+      __ecobiteDebug: {
+        getEnvironment: () => Environment;
+        getSession: () => {
+          simTime: number;
+          state: { terrain: { tiles: { biome: string; elevation: number }[] } };
+        };
+        advanceSeconds: (seconds: number) => void;
+      };
+      __ecobiteWorld: { seed: number };
+    };
+    const environment = () =>
+      page.evaluate(() => (window as unknown as DebugWindow).__ecobiteDebug.getEnvironment());
+    const sceneSeed = () => page.evaluate(() => (window as unknown as DebugWindow).__ecobiteWorld.seed);
+    const landforms = () =>
+      page.evaluate(() =>
+        (window as unknown as DebugWindow).__ecobiteDebug
+          .getSession()
+          .state.terrain.tiles.map((t) => (t.biome === 'lava' ? 'lava' : t.elevation.toFixed(3))),
+      );
+    const neutral = dietToAttributes(DIET_PRESETS.balanced.shares);
+    const heavy = dietToAttributes(DIET_PRESETS['livestock-heavy'].shares);
+
+    // A new game instance on seed 4242, the way the shell starts one.
+    const generatedBefore = (await environment()).worldsGenerated;
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({
+      type: 'shell:load',
+      session: null,
+      environment: { seed: 4242 },
+      attributes: neutral,
+      nowMs: Date.now(),
+    });
+    await postFromShell({ type: 'shell:setAttributes', attributes: neutral, immediate: true });
+    const first = await environment();
+    expect(first.seed).toBe(4242);
+    expect(first.generatorVersion).toBe(2);
+    expect(await sceneSeed()).toBe(4242);
+    // Generated once: the `immediate` target that follows the load finds the world already there.
+    expect(first.worldsGenerated).toBe(generatedBefore + 1);
+
+    // Everything the shell does during play: a meal target, a workout, pause and resume,
+    // the periodic re-derivation, even a late `immediate`. None may rebuild the environment.
+    await page.evaluate(() => (window as unknown as DebugWindow).__ecobiteDebug.advanceSeconds(4));
+    await postFromShell({ type: 'shell:setAttributes', attributes: heavy, source: 'diet' });
+    await postFromShell({ type: 'shell:setAttributes', attributes: neutral, source: 'health' });
+    await postFromShell({ type: 'shell:pause' });
+    await postFromShell({ type: 'shell:resume' });
+    await postFromShell({ type: 'shell:setAttributes', attributes: heavy, source: 'diet' });
+    await postFromShell({ type: 'shell:setAttributes', attributes: heavy, immediate: true });
+    await page.evaluate(() => (window as unknown as DebugWindow).__ecobiteDebug.advanceSeconds(20));
+    expect(await environment()).toEqual(first);
+    expect(await sceneSeed()).toBe(4242);
+
+    // Autosave, then a cold restart: a fresh JS context that is handed the save.
+    const shapeBefore = await landforms();
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:requestAutosave' });
+    await expect
+      .poll(() => worldMessages.some((m) => m.type === 'world:autosave'), { timeout: 10_000 })
+      .toBe(true);
+    const saved = worldMessages.find(
+      (m): m is Extract<WorldToShellMessage, { type: 'world:autosave' }> => m.type === 'world:autosave',
+    )!.session;
+    expect(saved.worldSeed).toBe(4242);
+
+    await bootWorldPage();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    const anchor = saved.lastSimulatedAtMs ?? Date.now();
+    await postFromShell({
+      type: 'shell:load',
+      session: saved,
+      environment: { seed: 4242 },
+      savedAtMs: anchor,
+      nowMs: anchor,
+    });
+    await postFromShell({ type: 'shell:setAttributes', attributes: heavy });
+    const reopened = await environment();
+    expect(reopened.seed).toBe(4242);
+    expect(reopened.fingerprint).toBe(first.fingerprint);
+    expect(reopened.generatorVersion).toBe(first.generatorVersion);
+    expect(reopened.instanceEpoch).toBe(0);
+    // Restored from the save, not generated again.
+    expect(reopened.worldsGenerated).toBe(0);
+    expect(await sceneSeed()).toBe(4242);
+    // Same landforms tile for tile. A lava tile sits a little proud of its ground, so
+    // compare those by presence; the water level may have eased a hair since the save.
+    const shapeAfter = await landforms();
+    expect(shapeAfter).toHaveLength(shapeBefore.length);
+    let moved = 0;
+    shapeAfter.forEach((value, i) => {
+      const was = shapeBefore[i]!;
+      if (value === 'lava' || was === 'lava') return;
+      if (Math.abs(Number(value) - Number(was)) > 0.02) moved += 1;
+    });
+    expect(moved).toBe(0);
+
+    // Reset through settings: the only thing that draws a new environment, and it does so once.
+    await postFromShell({ type: 'shell:reset', seed: 9001, attributes: neutral });
+    await postFromShell({ type: 'shell:setAttributes', attributes: neutral, immediate: true });
+    const afterReset = await environment();
+    expect(afterReset.seed).toBe(9001);
+    expect(afterReset.fingerprint).not.toBe(first.fingerprint);
+    expect(afterReset.instanceEpoch).toBe(1);
+    expect(afterReset.worldsGenerated).toBe(1);
+    expect(await sceneSeed()).toBe(9001);
+
+    await postFromShell({ type: 'shell:setAttributes', attributes: heavy, source: 'diet' });
+    await postFromShell({ type: 'shell:setAttributes', attributes: neutral, source: 'health' });
+    await page.evaluate(() => (window as unknown as DebugWindow).__ecobiteDebug.advanceSeconds(10));
+    expect(await environment()).toEqual(afterReset);
+
+    const glError = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas')!;
+      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+      return gl ? gl.getError() : -1;
+    });
+    expect(glError).toBe(0);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);

@@ -13,7 +13,10 @@ import {
   stepMarineWaterState,
 } from './marineWater';
 import type { AnimalSpeciesId } from './species';
+import { groundSupportsFlora } from '../environment/ground';
+import { GROUND_TYPES, type GroundType } from '../environment/rules';
 import {
+  describeTerrainEnvironment,
   isWaterBiome,
   patchToSpherical,
   SPHERE_RADIUS,
@@ -826,7 +829,29 @@ export function createFloraStand(opts: {
   };
 }
 
+/** First colonists of volcanic ash: a tussock grass and a fern, as on young lava and tephra. */
+const ASH_PIONEERS: readonly FloraSpeciesId[] = ['red_fescue', 'male_fern'];
+/** Nitrogen-fixing clover and heath join them once a thin soil has formed. */
+const SCRUB_PIONEERS: readonly FloraSpeciesId[] = ['red_fescue', 'red_clover', 'heather', 'male_fern'];
+
+/**
+ * Species a tile can carry: the regional and wetland niche list, narrowed to
+ * what its ground can root. Nothing grows on lava, fresh basalt or snow.
+ */
 function pickTileCandidateSpecies(
+  tile: TerrainTile,
+  climate: TileMicroclimate,
+  ground: GroundType,
+): FloraSpeciesId[] {
+  if (ground === 'ash_scree') return [...ASH_PIONEERS];
+  const niche = pickNicheSpecies(tile, climate).filter((id) =>
+    groundSupportsFlora(ground, FLORA_SPECIES_SPECS[id].layer),
+  );
+  if (ground !== 'pioneer_scrub') return niche;
+  return [...new Set([...niche, ...SCRUB_PIONEERS])];
+}
+
+function pickNicheSpecies(
   tile: TerrainTile,
   climate: TileMicroclimate,
 ): FloraSpeciesId[] {
@@ -1093,6 +1118,7 @@ export function createInitialFloraState(
 } {
   const rng = { value: (seed ^ 0x4f10_7a91) >>> 0 };
   const initialClimates = computeTileMicroclimates(terrain, attrs, 0, []);
+  const initialGround = describeTerrainEnvironment(terrain).ground;
   const stands: FloraStand[] = [];
   let seq = 1;
 
@@ -1100,7 +1126,11 @@ export function createInitialFloraState(
     if (stands.length >= MAX_FLORA_STANDS) break;
     const tile = terrain.tiles[i]!;
     const climate = initialClimates[i]!;
-    const candidates = pickTileCandidateSpecies(tile, climate);
+    const candidates = pickTileCandidateSpecies(
+      tile,
+      climate,
+      GROUND_TYPES[initialGround[i]!]!,
+    );
     if (candidates.length === 0) continue;
 
     const densityChance =
@@ -1251,6 +1281,7 @@ export function stepFloraState(opts: {
   const prevMarine = opts.marineState ?? DEFAULT_MARINE_WATER_STATE;
   const seaOtterCount = opts.seaOtterCount ?? 2;
   const { width, height, tiles } = terrain;
+  const tileGround = describeTerrainEnvironment(terrain).ground;
   const seasonPhase =
     opts.seasonPhaseOverride ?? seasonPhaseFromSimTime(simTime);
 
@@ -1333,8 +1364,12 @@ export function stepFloraState(opts: {
     let fruitingTarget = 0;
     let bleachingTarget = prev.bleaching ?? 0;
 
-    if (tile.biome === 'snow_peak') {
-      // Gradual alpine freeze senescence rather than instant frame-0 removal.
+    if (
+      tile.biome === 'snow_peak' ||
+      !groundSupportsFlora(GROUND_TYPES[tileGround[idx]!]!, spec.layer)
+    ) {
+      // Gradual senescence on snow, or on ground that no longer roots this plant
+      // (ash and basalt spreading ahead of a flow), rather than instant removal.
       growthDeltaPerSec = -0.055;
       healthDeltaPerSec = -0.22;
     } else if (isMarineFloraSpecies(prev.speciesId)) {
@@ -1457,7 +1492,11 @@ export function stepFloraState(opts: {
       probeTile.biome !== 'snow_peak'
     ) {
       const existingLayers = tileLayersGrid.get(probeIdx);
-      const rawCandidates = pickTileCandidateSpecies(probeTile, climate);
+      const rawCandidates = pickTileCandidateSpecies(
+        probeTile,
+        climate,
+        GROUND_TYPES[tileGround[probeIdx]!]!,
+      );
       const candidates = existingLayers
         ? rawCandidates.filter(
             (cid) => !existingLayers.has(FLORA_SPECIES_SPECS[cid].layer),

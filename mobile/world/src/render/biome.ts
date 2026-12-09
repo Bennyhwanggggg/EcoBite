@@ -8,6 +8,7 @@ import {
   computeSculptedFacetColor,
   createMountainFormations,
 } from './mountains';
+import { groundRockFactor, groundTurfFactor } from '../environment/ground';
 import { Palette, RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
 import type { LandCoverFractions } from './simAdapter';
 import {
@@ -366,53 +367,27 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   const cLavaEdge = new THREE.Color(Palette.lava);
   const cLavaHot = new THREE.Color(Palette.lavaCore);
 
-  function rebuildLavaFissures(): void {
+  /**
+   * Glowing overlay on exactly the terrain facets the rules call open lava, so
+   * the glow can never sit on a facet that carries anything else.
+   */
+  function rebuildLavaFissures(lavaFaces: readonly number[], glows: readonly number[]): void {
     const lavaPositions: number[] = [];
     const lavaColors: number[] = [];
-    const half = WORLD.simPatchHalfExtent;
-    const lavaGrid = 44;
-    const step = (half * 2) / lavaGrid;
-
-    for (let gx = 0; gx < lavaGrid; gx += 1) {
-      for (let gz = 0; gz < lavaGrid; gz += 1) {
-        const x0 = -half + gx * step;
-        const z0 = -half + gz * step;
-        const x1 = x0 + step;
-        const z1 = z0 + step;
-        const s = terrain.sample((x0 + x1) * 0.5, (z0 + z1) * 0.5);
-        if (s.lavaIntensity < 0.44) continue;
-
-        const glow = THREE.MathUtils.clamp((s.lavaIntensity - 0.42) * 1.9, 0.15, 1);
-        cTmp.copy(cLavaEdge).lerp(cLavaHot, glow);
-
-        const tris: [number, number][][] = [
-          [[x0, z0], [x0, z1], [x1, z1]],
-          [[x0, z0], [x1, z1], [x1, z0]],
-        ];
-        for (const tri of tris) {
-          for (const [vx, vz] of tri) {
-            terrain.spherePoint(vx, vz, terrain.heightAt(vx, vz) + 0.045, scratchPos);
-            lavaPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
-            lavaColors.push(cTmp.r, cTmp.g, cTmp.b);
-          }
-        }
-      }
-    }
-
-    // Also emit molten fissure facets on global volcanic island vents outside the home patch!
-    for (let f = 0; f < faceCount; f += 1) {
-      const f3 = f * 3;
-      const fx = faceDirs[f3]!, fy = faceDirs[f3 + 1]!, fz = faceDirs[f3 + 2]!;
-      if (fy > 0.96) continue;
-      const s = terrain.sampleAtDirection(fx, fy, fz);
-      if (s.lavaIntensity < 0.44) continue;
-
-      const glow = THREE.MathUtils.clamp((s.lavaIntensity - 0.42) * 1.9, 0.15, 1);
-      cTmp.copy(cLavaEdge).lerp(cLavaHot, glow);
+    for (let i = 0; i < lavaFaces.length; i += 1) {
+      const f3 = lavaFaces[i]! * 3;
+      cTmp.copy(cLavaEdge).lerp(cLavaHot, glows[i]!);
       for (let c = 0; c < 3; c += 1) {
-        const uIdx = cornerToUnique[f3 + c]! * 3;
-        const ux = uniqueDirs[uIdx]!, uy = uniqueDirs[uIdx + 1]!, uz = uniqueDirs[uIdx + 2]!;
-        directionToSpherePoint(ux, uy, uz, terrain.sphereRadius, terrain.heightAtDirection(ux, uy, uz) + 0.05, scratchPos);
+        const u = cornerToUnique[f3 + c]!;
+        const uIdx = u * 3;
+        directionToSpherePoint(
+          uniqueDirs[uIdx]!,
+          uniqueDirs[uIdx + 1]!,
+          uniqueDirs[uIdx + 2]!,
+          terrain.sphereRadius,
+          targetUniqueHeights[u]! + 0.05,
+          scratchPos,
+        );
         lavaPositions.push(scratchPos.x, scratchPos.y, scratchPos.z);
         lavaColors.push(cTmp.r, cTmp.g, cTmp.b);
       }
@@ -480,8 +455,9 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   for (let i = 0; i < 2200 && deadPlacements.length < 120; i += 1) {
     const c = sampleCandidateDir(i, 2200, i < 420);
     const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
-    if (s.height < 0.35 || s.slope > 0.62 || s.biome === 'snow_peak') continue;
-    if (s.biome === 'dirt' || (s.biome === 'lava' && s.lavaIntensity < 0.18)) {
+    if (s.height < 0.35 || s.slope > 0.62) continue;
+    // Snags stand where trees once could: ash, dry earth and young scrub, never open lava or basalt.
+    if (s.ground === 'ash_scree' || s.ground === 'dry_earth' || s.ground === 'pioneer_scrub') {
       deadPlacements.push({
         ...c,
         baseY: s.height - 0.05,
@@ -497,9 +473,9 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   for (let i = 0; i < 4200 && grassPlacements.length < 1850; i += 1) {
     const c = sampleCandidateDir(i, 4200, i < 550);
     const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
-    if (s.height < 0.18 || s.height > 5.8 || s.biome === 'lava' || s.biome === 'snow_peak' || s.slope > 0.55) {
-      continue;
-    }
+    if (s.height < 0.18 || s.height > 5.8 || s.slope > 0.55) continue;
+    // Turf density follows the ground: full on soil, sparse on young scrub, none on rock, ash or lava.
+    if (rng() >= groundTurfFactor(s.ground)) continue;
     grassPlacements.push({
       ...c,
       baseY: s.height - 0.02,
@@ -514,10 +490,9 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   for (let i = 0; i < 2800 && rockPlacements.length < 520; i += 1) {
     const c = sampleCandidateDir(i, 2800, i < 420);
     const s = terrain.sampleAtDirection(c.ux, c.uy, c.uz);
-    if (s.height < -0.2) continue;
-    const wantRock =
-      s.biome === 'mountain' || s.biome === 'lava' || s.biome === 'dirt' || s.biome === 'shore' || rng() < 0.2;
-    if (!wantRock) continue;
+    if (s.height < 0) continue;
+    // Boulders gather on scree, basalt and shingle and thin out over deep soil.
+    if (rng() >= Math.max(groundRockFactor(s.ground), s.biome === 'mountain' ? 0.9 : 0)) continue;
     rockPlacements.push({
       ...c,
       baseY: s.height - 0.08,
@@ -593,7 +568,12 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
   rockPlacements.forEach((p, idx) => {
     rocks.setMatrixAt(idx, applySphericalMatrix(p, p.baseY, 1, 0.72));
     const s = terrain.sampleAtDirection(p.ux, p.uy, p.uz);
-    const hex = s.biome === 'lava' ? Palette.basalt : s.biome === 'mountain' ? Palette.mountainSlate : Palette.rock;
+    const hex =
+      s.ground === 'basalt' || s.ground === 'ash_scree'
+        ? Palette.basalt
+        : s.biome === 'mountain'
+          ? Palette.mountainSlate
+          : Palette.rock;
     cTmp.setHex(hex).offsetHSL(0, 0, ((idx * 7) % 5 - 2) * 0.018);
     rocks.setColorAt(idx, cTmp);
   });
@@ -802,6 +782,8 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
     }
 
     const rad = terrain.sphereRadius;
+    const lavaFaces: number[] = [];
+    const lavaGlows: number[] = [];
     for (let f = 0; f < faceCount; f += 1) {
       const f3 = f * 3;
       const i0 = cornerToUnique[f3]!, i1 = cornerToUnique[f3 + 1]!, i2 = cornerToUnique[f3 + 2]!;
@@ -826,7 +808,12 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
         steep,
         faceJitter[f]!,
         cTmp,
+        s.ground,
       );
+      if (s.ground === 'molten_lava') {
+        lavaFaces.push(f);
+        lavaGlows.push(THREE.MathUtils.clamp((s.lavaIntensity - 0.42) * 1.9, 0.15, 1));
+      }
       targetFaceColors[f3] = cTmp.r;
       targetFaceColors[f3 + 1] = cTmp.g;
       targetFaceColors[f3 + 2] = cTmp.b;
@@ -837,22 +824,38 @@ export function createBiome(seed = 20261128, existingTerrain?: TerrainField): Bi
       }
     }
 
-    rebuildLavaFissures();
+    rebuildLavaFissures(lavaFaces, lavaGlows);
 
     const stressRatio = THREE.MathUtils.clamp(0.3 + (targetCover.dirt + targetCover.lava * 2.2) * 1.3, 0.18, 1);
     deadPlacements.forEach((p, idx) => {
       const s = terrain.sampleAtDirection(p.ux, p.uy, p.uz);
-      const show = s.height > 0.15 && s.lavaIntensity < 0.4 && p.priority <= stressRatio;
+      const show =
+        s.height > 0.15 &&
+        s.ground !== 'molten_lava' &&
+        s.ground !== 'basalt' &&
+        p.priority <= stressRatio;
       targetDeadScale[idx] = show ? 1 : 0;
       if (snapImmediately) currentDeadScale[idx] = targetDeadScale[idx]!;
     });
 
     grassPlacements.forEach((p, idx) => {
       const s = terrain.sampleAtDirection(p.ux, p.uy, p.uz);
-      const localBio = s.biome === 'lava' || s.height < 0.12 ? 0 : s.grassBiomass;
+      const localBio = s.height < 0.12 || groundTurfFactor(s.ground) <= 0 ? 0 : s.grassBiomass;
       targetGrassBio[idx] = localBio;
       if (snapImmediately) currentGrassBio[idx] = localBio;
     });
+
+    // A boulder the flow has reached is swallowed; it returns when the lava cools.
+    rockPlacements.forEach((p, idx) => {
+      const s = terrain.sampleAtDirection(p.ux, p.uy, p.uz);
+      rocks.setMatrixAt(
+        idx,
+        s.ground === 'molten_lava' || s.height < 0
+          ? hideMatrix
+          : applySphericalMatrix(p, s.height - 0.08, 1, 0.72),
+      );
+    });
+    rocks.instanceMatrix.needsUpdate = true;
 
     terrainDirty = false;
     if (snapImmediately) {

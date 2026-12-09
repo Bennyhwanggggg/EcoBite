@@ -124,6 +124,8 @@ export function computeAtmosphereTargets(
 }
 
 export type WorldHandle = SimSnapshotConsumer & {
+  /** Seed of the environment this scene was built for. */
+  seed: number;
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -210,7 +212,7 @@ export function createWorld(
   container: HTMLElement,
   options?: WorldOptions,
 ): WorldHandle {
-  const seed = options?.seed ?? 20261128;
+  const seed = (options?.seed ?? 20261128) >>> 0;
   let mode: CameraMode = options?.initialMode ?? 'play';
 
   const scene = new THREE.Scene();
@@ -504,6 +506,8 @@ export function createWorld(
 
   (window as unknown as { __ecobiteHandlesCamera?: boolean }).__ecobiteHandlesCamera = true;
   (window as unknown as { __ecobiteWorld?: unknown }).__ecobiteWorld = {
+    /** Seed of the environment the scene was built for. */
+    seed,
     get animalCount() {
       return animals.getVisibleCount();
     },
@@ -743,6 +747,7 @@ export function createWorld(
   tick();
 
   return {
+    seed,
     renderer,
     scene,
     camera,
