@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Give every logged meal an event-history row and keep fatal errors on screen (19 files) (PR #37)
+
+- **What:** Give every logged meal an event-history row and keep fatal errors on screen (19 files)
+- **Why:** Stacked on #35 (the notification bell). This PR's diff is only the two follow-ups below; it will be rebased onto `main` and retargeted once #35 lands.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (18), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Move world notifications behind a top-bar bell with an event history (23 files) (PR #35)
 
 - **What:** Move world notifications behind a top-bar bell with an event history (23 files)
