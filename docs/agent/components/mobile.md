@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-10** — Keep a reopened world's species: live play holds what the habitat feeds (19 files) (PR #46). Touched components: mobile. Top path buckets: mobile (17), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Give the ground terrain detail: grass, soil, sand, rock and snow (5 files) (PR #42). Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Shade the ground and water surface per pixel in the material (4 files) (PR #41). Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Lay out land and ecology from one set of rules, and generate each world once (40 files) (PR #36). Touched components: mobile. Top path buckets: mobile (37), AGENTS.md (1), docs (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-09** — Stabilize the world frame budget against shared-runner tails (6 files) (PR #40). Touched components: mobile. Top path buckets: mobile (4), github (1), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-06** — Drive the world from a meal history instead of diet sliders (44 files) (PR #34). Touched components: mobile. Top path buckets: mobile (38), docs (4), cursor (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-06** — Gate the world frame budget in Mobile CI (5 files) (PR #33). Touched components: mobile. Top path buckets: mobile (3), github (1), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-06** — Enable the world perf readout in a dev build (9 files) (PR #32). Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

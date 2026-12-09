@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Keep a reopened world's species: live play holds what the habitat feeds (19 files) (PR #46)
+
+- **What:** Keep a reopened world's species: live play holds what the habitat feeds (19 files)
+- **Why:** Benny's saved world, reopened on the simulator after 2.26 days:
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Give the ground terrain detail: grass, soil, sand, rock and snow (5 files) (PR #42)
 
 - **What:** Give the ground terrain detail: grass, soil, sand, rock and snow (5 files)
