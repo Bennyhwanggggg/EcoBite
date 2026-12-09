@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Keep the open sea blue at every hour (4 files) (PR #49)
+
+- **What:** Keep the open sea blue at every hour (4 files)
+- **Why:** On Benny's simulator at 4:30 AM the pond reads clear blue and the open sea reads near-black, about RGB (0, 16, 29), with only the shore strip blue.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Keep the pond's oxygen and fish in a balanced world (10 files) (PR #47)
 
 - **What:** Keep the pond's oxygen and fish in a balanced world (10 files)
