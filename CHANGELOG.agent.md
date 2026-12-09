@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Report time away only after ten minutes, on load and on return from the background (6 files) (PR #48)
+
+- **What:** Report time away only after ten minutes, on load and on return from the background (6 files)
+- **Why:** On Benny's simulator, 177 seconds on the title screen raised a "While you were away" event when he pressed Continue World.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Keep the open sea blue at every hour (4 files) (PR #49)
 
 - **What:** Keep the open sea blue at every hour (4 files)

@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-10** — Report time away only after ten minutes, on load and on return from the background (6 files) (PR #48). Touched components: mobile. Top path buckets: mobile (5), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Keep the open sea blue at every hour (4 files) (PR #49). Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Keep the pond's oxygen and fish in a balanced world (10 files) (PR #47). Touched components: mobile. Top path buckets: mobile (8), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Keep a reopened world's species: live play holds what the habitat feeds (19 files) (PR #46). Touched components: mobile. Top path buckets: mobile (17), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-10** — Gate frame-time tails on the best repeat (4 files) (PR #45). Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Count real elapsed days on the HUD and in Insights (6 files) (PR #39). Touched components: mobile. Top path buckets: mobile (5), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Stop offline catch-up tests failing on runner noise (8 files) (PR #44). Touched components: mobile. Top path buckets: mobile (8). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-09** — Stabilize the world frame budget against shared-runner tails (6 files) (PR #40). Touched components: mobile. Top path buckets: mobile (4), github (1), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->
