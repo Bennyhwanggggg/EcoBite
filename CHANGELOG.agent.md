@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Clear spent floating patches from the pond, a few at a time (7 files) (PR #50)
+
+- **What:** Clear spent floating patches from the pond, a few at a time (7 files)
+- **Why:** After #47, Benny's pond thinned its duckweed mat correctly (cover 1.0 to 0.45), but all 19 duckweed patches were still on the pond eight and a half minutes in, at about a twentieth of full size each. The renderer draws a patch at no less th
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Report time away only after ten minutes, on load and on return from the background (6 files) (PR #48)
 
 - **What:** Report time away only after ten minutes, on load and on return from the background (6 files)
