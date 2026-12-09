@@ -35,7 +35,7 @@ The shell is [`mobile/src/app/index.tsx`](../mobile/src/app/index.tsx). It keeps
 
 | Piece | Where it lives | What it does |
 | --- | --- | --- |
-| Expo shell | `mobile/src/app`, `mobile/src/ui` | Title, tour, HUD, and meal history / meal entry / photo scan / health / insights / settings sheets |
+| Expo shell | `mobile/src/app`, `mobile/src/ui` | Title, tour, HUD, and meal history / meal entry / photo scan / health / insights / settings / event history sheets |
 | Meal history | `mobile/src/meals` | Meal records, the food list for manual entry, and the model that turns the history into attributes |
 | Food recognition | `mobile/src/foodRecognition`, `mobile/assets/models/food101` | Classifies JPEG bytes on device |
 | Health input | `mobile/src/adapters/healthSyncAdapter.ts` | Turns seeded local numbers into the same attribute vector |
@@ -212,7 +212,7 @@ Shell messages the world handles include `shell:ready`, `shell:mode` (`preview` 
 
 There is one save slot. [`autosave.ts`](../mobile/src/persistence/autosave.ts) stores a version-3 `ShellSave` JSON blob in AsyncStorage under `ecobite:single-autosave`.
 
-The blob holds onboarding progress, tour step, settings, the meal history (`meals`, up to 60 records), an optional `legacyBaseline`, the serialized world session, up to 120 insight samples, up to 20 callouts, the last insights snapshot, and `savedAt`. Future `lastSimulatedAtMs` and meal times are clamped to now so elapsed time does not go negative. Meal records are sanitized on every load and write.
+The blob holds onboarding progress, tour step, settings, the meal history (`meals`, up to 60 records), an optional `legacyBaseline`, the serialized world session, up to 120 insight samples, up to 20 callouts, the last insights snapshot, the event log behind the notification bell (up to 120 entries, 30-day retention), and `savedAt`. Future `lastSimulatedAtMs` and meal times are clamped to now so elapsed time does not go negative. Meal records are sanitized on every load and write.
 
 `coerceShellSave` also accepts a version 1 or 2 shell envelope and an older world-only session. Those were written when the player set diet shares with sliders and presets, and they hold no meals. Migration:
 

@@ -24,6 +24,7 @@ mobile/
   src/meals/         Meal records, manual-entry food list, and the meal history → attributes model
   src/attributes/    Food-group shares → attributes formula; health input is still mocked
   src/insights/      Callouts + land-cover helpers
+  src/events/        Event log behind the top-bar notification bell (coalesce, cap, read state)
   src/persistence/   Single-slot AsyncStorage autosave (interval + background)
   src/state/         Game controller (bridge + sheets + save)
   world/             Three.js + Vite world bundle

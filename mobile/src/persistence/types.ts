@@ -4,6 +4,7 @@ import type {
   InsightsSnapshot,
   TimeSeriesSample,
 } from '../bridge/messages';
+import type { EventLog } from '../events/eventLog';
 import type { LegacyBaseline, MealRecord } from '../meals/types';
 
 export type AppSettings = {
@@ -27,6 +28,8 @@ export type ShellSave = {
   insightsHistory: TimeSeriesSample[];
   callouts: InsightCallout[];
   lastInsights: InsightsSnapshot | null;
+  /** Event history behind the top-bar notification bell. */
+  eventLog: EventLog;
   savedAt: number;
 };
 

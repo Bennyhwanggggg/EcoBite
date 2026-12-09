@@ -34,6 +34,23 @@ export const HUD_ZOOM_CONTROLS: readonly {
   { action: 'zoomOut', symbol: '−', accessibilityLabel: 'Zoom out' },
 ] as const;
 
+export type HudTopBarDensity = 'roomy' | 'regular' | 'compact';
+
+/**
+ * How much the top status pill can show beside the settings and notification
+ * buttons before the clock and day count would be cut off. The balance `%`,
+ * creature count, local time and elapsed days show at every density.
+ * - `roomy`: also the balance status word and the sun/moon glyph.
+ * - `regular`: drops the status word (it stays in the accessibility label).
+ * - `compact`: also drops the sun/moon glyph.
+ */
+export function resolveHudTopBarDensity(windowWidth: number): HudTopBarDensity {
+  if (!Number.isFinite(windowWidth) || windowWidth <= 0) return 'regular';
+  if (windowWidth >= 430) return 'roomy';
+  if (windowWidth >= 380) return 'regular';
+  return 'compact';
+}
+
 function fallbackFormatClock(date: Date): string {
   const h24 = date.getHours();
   const mins = date.getMinutes();

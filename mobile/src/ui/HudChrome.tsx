@@ -1,15 +1,24 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type {
   BiomeFocusId,
   CameraAction,
-  InsightCallout,
   InsightsSnapshot,
 } from '../bridge/messages';
+import { buildNotificationBellModel } from '../events/eventHistoryModel';
+import type { EventLog } from '../events/eventLog';
 import { colors, fonts, radii, spacing, touch } from '../theme/tokens';
 import {
+  BellIcon,
   ChartBarsIcon,
   FoodScanIcon,
   GearIcon,
@@ -17,10 +26,13 @@ import {
   LeafPairIcon,
   MoonCrescentIcon,
   PawIcon,
-  SproutCrestIcon,
   SunCycleIcon,
 } from './Icons';
-import { buildHudTopStatusModel, HUD_ZOOM_CONTROLS } from './hudModel';
+import {
+  buildHudTopStatusModel,
+  HUD_ZOOM_CONTROLS,
+  resolveHudTopBarDensity,
+} from './hudModel';
 
 export type SheetId =
   | 'meals'
@@ -28,12 +40,12 @@ export type SheetId =
   | 'food'
   | 'health'
   | 'insights'
-  | 'settings';
+  | 'settings'
+  | 'events';
 
 type Props = {
   insights: InsightsSnapshot | null;
-  activeCalloutToast: InsightCallout | null;
-  onDismissToast: () => void;
+  eventLog: EventLog;
   onControlCamera: (action: CameraAction, biome?: BiomeFocusId) => void;
   onOpen: (sheet: SheetId) => void;
 };
@@ -65,19 +77,24 @@ const DOCK_ITEMS: {
   },
 ];
 
+const TOP_BAR_BTN_SIZE = 40;
+/** Extends each 40pt top-bar button to a 52pt touch target. */
+const TOP_BAR_BTN_HIT_SLOP = 6;
+
 /**
  * Minimal in-world HUD overlay.
  * Every container uses `pointerEvents="box-none"` so single-finger great-circle pan
  * and two-finger pinch-zoom reach the underlying Three.js WebView unhindered.
+ * World events never appear over the world: they collect behind the top-right bell.
  */
 export function HudChrome({
   insights,
-  activeCalloutToast,
-  onDismissToast,
+  eventLog,
   onControlCamera,
   onOpen,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const density = resolveHudTopBarDensity(useWindowDimensions().width);
   const [clockTick, setClockTick] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -106,6 +123,7 @@ export function HudChrome({
   }, []);
 
   const topStatus = buildHudTopStatusModel(insights, clockTick);
+  const bell = buildNotificationBellModel(eventLog);
 
   const healthColor =
     topStatus.balanceStatus === 'Thriving'
@@ -138,9 +156,11 @@ export function HudChrome({
               <Text style={styles.statusPrimary}>
                 {topStatus.balancePercentLabel}
               </Text>
-              <Text style={[styles.statusBadgeText, { color: healthColor }]}>
-                {topStatus.balanceStatusLabel}
-              </Text>
+              {density === 'roomy' ? (
+                <Text style={[styles.statusBadgeText, { color: healthColor }]}>
+                  {topStatus.balanceStatusLabel}
+                </Text>
+              ) : null}
             </View>
 
             <View style={styles.divider} />
@@ -155,7 +175,7 @@ export function HudChrome({
             <View style={styles.divider} />
 
             <View style={styles.statusTimeSegment}>
-              {topStatus.clockIcon === 'moon' ? (
+              {density === 'compact' ? null : topStatus.clockIcon === 'moon' ? (
                 <MoonCrescentIcon size={13} color="#A8D0E6" />
               ) : (
                 <SunCycleIcon size={13} color={colors.sand} />
@@ -169,14 +189,33 @@ export function HudChrome({
           <Pressable
             onPress={() => onOpen('settings')}
             style={({ pressed }) => [
-              styles.settingsBtn,
+              styles.topBarBtn,
               pressed && styles.subtlePressed,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Settings"
-            hitSlop={8}
+            hitSlop={TOP_BAR_BTN_HIT_SLOP}
           >
             <GearIcon size={19} color={colors.mist} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => onOpen('events')}
+            style={({ pressed }) => [
+              styles.topBarBtn,
+              pressed && styles.subtlePressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={bell.accessibilityLabel}
+            accessibilityHint="Opens the event history"
+            hitSlop={TOP_BAR_BTN_HIT_SLOP}
+          >
+            <BellIcon size={19} color={colors.mist} />
+            {bell.badgeLabel ? (
+              <View style={styles.bellBadge} pointerEvents="none">
+                <Text style={styles.bellBadgeText}>{bell.badgeLabel}</Text>
+              </View>
+            ) : null}
           </Pressable>
         </View>
       </View>
@@ -207,7 +246,7 @@ export function HudChrome({
         </View>
       </View>
 
-      {/* Bottom area: floating ecological callout toast + floating glass dock */}
+      {/* Bottom area: floating glass dock */}
       <View
         pointerEvents="box-none"
         style={[
@@ -215,39 +254,6 @@ export function HudChrome({
           { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.xs },
         ]}
       >
-        {activeCalloutToast ? (
-          <View pointerEvents="box-none" style={styles.toastWrap}>
-            <Pressable
-              onPress={() => {
-                onDismissToast();
-                onOpen('insights');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Ecological update: ${activeCalloutToast.text}. Tap to view Insights.`}
-              style={({ pressed }) => [
-                styles.toastCard,
-                pressed && styles.subtlePressed,
-              ]}
-            >
-              <View style={styles.toastIconWrap}>
-                <SproutCrestIcon size={16} color={colors.meadow} />
-              </View>
-              <Text style={styles.toastText} numberOfLines={2}>
-                {activeCalloutToast.text}
-              </Text>
-              <Pressable
-                onPress={onDismissToast}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss notification"
-                hitSlop={10}
-                style={styles.toastDismiss}
-              >
-                <Text style={styles.toastDismissText}>×</Text>
-              </Pressable>
-            </Pressable>
-          </View>
-        ) : null}
-
         <View style={styles.dock}>
           {DOCK_ITEMS.map((item) => (
             <Pressable
@@ -284,7 +290,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   statusPill: {
     flex: 1,
@@ -292,8 +298,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
-    paddingHorizontal: 12,
+    gap: 5,
+    paddingHorizontal: 11,
     paddingVertical: 8,
     borderRadius: radii.pill,
     backgroundColor: colors.glassDark,
@@ -338,15 +344,36 @@ const styles = StyleSheet.create({
     height: 14,
     backgroundColor: 'rgba(242, 246, 243, 0.2)',
   },
-  settingsBtn: {
-    width: touch.min,
-    height: touch.min,
-    borderRadius: touch.min / 2,
+  topBarBtn: {
+    width: TOP_BAR_BTN_SIZE,
+    height: TOP_BAR_BTN_SIZE,
+    borderRadius: TOP_BAR_BTN_SIZE / 2,
     backgroundColor: colors.glassDark,
     borderWidth: 1,
     borderColor: colors.glassBorder,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bellBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: colors.coral,
+    borderWidth: 1.5,
+    borderColor: colors.mossDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bellBadgeText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: colors.card,
+    fontVariant: ['tabular-nums'],
   },
   cameraClusterWrap: {
     position: 'absolute',
@@ -382,52 +409,6 @@ const styles = StyleSheet.create({
     right: spacing.md,
     bottom: 0,
     gap: 10,
-  },
-  toastWrap: {
-    alignItems: 'stretch',
-  },
-  toastCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    paddingLeft: 12,
-    paddingRight: 8,
-    borderRadius: radii.lg,
-    backgroundColor: colors.glassDarkStrong,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    shadowColor: '#07120C',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    elevation: 5,
-  },
-  toastIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(168, 201, 107, 0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toastText: {
-    flex: 1,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.mist,
-  },
-  toastDismiss: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toastDismissText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 18,
-    color: 'rgba(242, 246, 243, 0.65)',
   },
   dock: {
     flexDirection: 'row',

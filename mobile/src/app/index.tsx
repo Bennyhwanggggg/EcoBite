@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { WorldWebView, type WorldBridgeHandle } from '../bridge/WorldWebView';
 import { useGameController } from '../state/useGameController';
-import { colors, fonts } from '../theme/tokens';
+import { colors } from '../theme/tokens';
 import { HudChrome } from '../ui/HudChrome';
 import { OnboardingTour } from '../ui/OnboardingTour';
 import { TitleScreen } from '../ui/TitleScreen';
+import { EventHistorySheet } from '../ui/sheets/EventHistorySheet';
 import { FoodSheet } from '../ui/sheets/FoodSheet';
 import { HealthSheet } from '../ui/sheets/HealthSheet';
 import { InsightsSheet } from '../ui/sheets/InsightsSheet';
@@ -27,10 +28,9 @@ export default function HomeScreen() {
     sheet,
     setSheet,
     insights,
-    activeCalloutToast,
-    dismissCalloutToast,
+    eventLog,
+    eventsNewSinceSeq,
     controlCamera,
-    bootError,
     onWorldMessage,
     startPlay,
     finishTour,
@@ -59,8 +59,7 @@ export default function HomeScreen() {
         {phase === 'play' || phase === 'tour' ? (
           <HudChrome
             insights={insights}
-            activeCalloutToast={activeCalloutToast}
-            onDismissToast={dismissCalloutToast}
+            eventLog={eventLog}
             onControlCamera={controlCamera}
             onOpen={setSheet}
           />
@@ -171,10 +170,13 @@ export default function HomeScreen() {
           />
         ) : null}
 
-        {bootError ? (
-          <View style={styles.errorBanner} pointerEvents="none">
-            <Text style={styles.errorText}>{bootError}</Text>
-          </View>
+        {sheet === 'events' ? (
+          <EventHistorySheet
+            visible
+            eventLog={eventLog}
+            newSinceSeq={eventsNewSinceSeq}
+            onClose={() => setSheet(null)}
+          />
         ) : null}
       </View>
     </SafeAreaProvider>
@@ -185,19 +187,5 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.deep,
-  },
-  errorBanner: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 120,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: 'rgba(224, 122, 95, 0.92)',
-  },
-  errorText: {
-    fontFamily: fonts.bodyMedium,
-    color: colors.mist,
-    fontSize: 13,
   },
 });
