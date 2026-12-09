@@ -317,6 +317,55 @@ describe('shell save: environment across saved-state versions', () => {
     expect(createEmptyShellSave(NOW).environment).toEqual({ seed: DEFAULT_WORLD_SEED, createdAt: NOW });
   });
 
+  it('dates a world from when it began, not from when an older save was first loaded', () => {
+    // Benny's save: last ticked 7 Dec with 719,600 s of world time behind it, first loaded
+    // on the new build 2.26 days later.
+    const lastSimulatedAtMs = 1_796_631_776_100;
+    const simTime = 719_600.661;
+    const loadedAt = 1_796_827_258_523;
+    const began = Math.round(lastSimulatedAtMs - simTime * 1000);
+    const session = { ...worldSession(20261128, simTime), lastSimulatedAtMs };
+    const older = {
+      version: 3, onboardingComplete: true, tourStep: 3, savedAt: lastSimulatedAtMs,
+      meals: [], legacyBaseline: null, session,
+    };
+
+    // A save from before the record existed gets the world's own start, about 29 Nov.
+    const migrated = coerceShellSave(JSON.parse(JSON.stringify(older)), loadedAt)!;
+    expect(migrated.environment).toEqual({ seed: 20261128, createdAt: began });
+    expect(new Date(began).toISOString().slice(0, 10)).toBe('2026-11-29');
+
+    // A save that was already migrated the old way carries the load time. It is moved back,
+    // once, and then stays put however much longer the world runs.
+    const playedUntil = loadedAt + 558_000;
+    const played = {
+      ...session,
+      simTime: simTime + (playedUntil - lastSimulatedAtMs) / 1000,
+      lastSimulatedAtMs: playedUntil,
+    };
+    const affected = { ...older, session: played, environment: { seed: 20261128, createdAt: loadedAt } };
+    const repaired = coerceShellSave(JSON.parse(JSON.stringify(affected)), loadedAt + 600_000)!;
+    expect(Math.abs(repaired.environment.createdAt - began)).toBeLessThan(1000);
+    const later = {
+      ...repaired,
+      session: { ...played, simTime: played.simTime + 86_400.4, lastSimulatedAtMs: played.lastSimulatedAtMs + 86_400_000 },
+    };
+    expect(coerceShellSave(JSON.parse(JSON.stringify(later)), loadedAt + 90_000_000)!.environment).toEqual(
+      repaired.environment,
+    );
+
+    // A world started by a reset keeps the moment of the reset.
+    const fresh = {
+      ...older,
+      session: { ...worldSession(77, 40), lastSimulatedAtMs: loadedAt + 41_000 },
+      environment: { seed: 77, createdAt: loadedAt },
+    };
+    expect(coerceShellSave(JSON.parse(JSON.stringify(fresh)), loadedAt + 50_000)!.environment).toEqual({
+      seed: 77,
+      createdAt: loadedAt,
+    });
+  });
+
   it('always picks a reset seed different from the one being left', () => {
     expect(pickNewEnvironmentSeed(DEFAULT_WORLD_SEED, () => 0.25)).toBe(Math.floor(0.25 * 0xffff_ffff));
     const collide = DEFAULT_WORLD_SEED / 0xffff_ffff;

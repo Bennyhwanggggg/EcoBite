@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import { dietToAttributes } from '../attributes/diet';
 import { buildWorldInsightsSnapshot } from '../insights/snapshot';
 import {
@@ -476,11 +477,13 @@ describe('grazing, predation & reproduction', () => {
       hunger: 0.2,
     });
 
+    const rabbitHerd = herdAboveRefuge(baseSession, 'rabbit', landTile);
     let session: GameSession = {
       ...baseSession,
       state: {
         ...baseSession.state,
-        entities: [wolf, rabbit],
+        // The rest of the rabbits graze out of reach: prey are hunted only above their refuge count.
+        entities: [wolf, rabbit, ...rabbitHerd],
         // Keep migration cooldown high so we isolate this 1v1 chase.
         migrationTimers: Object.fromEntries(
           ANIMAL_SPECIES.map((id) => [id, 999]),
@@ -501,7 +504,8 @@ describe('grazing, predation & reproduction', () => {
     expect(wolfAfter).toBeDefined();
     expect(session.state.entities.find((e) => e.id === 'rabbit-prey')).toBeUndefined();
     expect(wolfAfter.hunger).toBeLessThan(0.5);
-    expect(populationCounts(session).rabbit).toBe(0);
+    // The herd is now at its refuge count and is left alone.
+    expect(populationCounts(session).rabbit).toBe(rabbitHerd.length);
     expect(populationCounts(session).wolf).toBe(1);
   });
 
@@ -517,6 +521,12 @@ describe('grazing, predation & reproduction', () => {
       (t) => t.biome === 'grass',
     )!;
 
+    // Prey are hunted only above their refuge count, so each scene's prey has a herd elsewhere.
+    const herds = {
+      sardine: herdAboveRefuge(baseSession, 'sardine', marineTile),
+      deer: herdAboveRefuge(baseSession, 'deer', shoreTile),
+      frog: herdAboveRefuge(baseSession, 'frog', meadowTile),
+    };
     let session: GameSession = {
       ...baseSession,
       state: {
@@ -576,14 +586,21 @@ describe('grazing, predation & reproduction', () => {
             terrain: baseSession.state.terrain,
             hunger: 0.2,
           }),
+          ...herds.sardine,
+          ...herds.deer,
+          ...herds.frog,
         ],
       },
     };
 
     session = runSteps(session, 25);
-    expect(populationCounts(session).sardine).toBe(0);
-    expect(populationCounts(session).deer).toBe(0);
-    expect(populationCounts(session).frog).toBe(0);
+    for (const eaten of ['sardine-1', 'deer-1', 'frog-1']) {
+      expect(session.state.entities.find((e) => e.id === eaten), eaten).toBeUndefined();
+    }
+    // Each prey species is left at its refuge count, where it can no longer be hunted.
+    expect(populationCounts(session).sardine).toBe(herds.sardine.length);
+    expect(populationCounts(session).deer).toBe(herds.deer.length);
+    expect(populationCounts(session).frog).toBe(herds.frog.length);
     expect(populationCounts(session).shark).toBe(1);
     expect(populationCounts(session).crocodile).toBe(1);
     expect(populationCounts(session).falcon).toBe(1);

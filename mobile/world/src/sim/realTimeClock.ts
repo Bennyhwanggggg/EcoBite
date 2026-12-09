@@ -20,6 +20,7 @@ import {
   sanitizeEcologicalImpulse,
   spawnSpeciesCohortOnTerrain,
   speciesCarryingCapacity,
+  sustainableHeadCount,
   tick,
 } from './engine';
 import {
@@ -754,6 +755,8 @@ function stepCoarseEcologicalSubstep(
   floraStepDt: number,
   onCoarseSubstep?: (session: GameSession, dt: number) => GameSession,
   wallDaysStep?: number,
+  /** Planned substeps this one stands in for, when the CPU budget folds the rest into one. */
+  foldedSubsteps = 1,
 ): GameSession {
   const prevEffective = clampAttributeVector(
     session.effectiveAttributes ??
@@ -844,13 +847,14 @@ function stepCoarseEcologicalSubstep(
       steppedFlora.floraStands,
       terrain,
     );
-    const desiredCount =
-      cap < 0.45 ? 0 : Math.min(40, Math.max(0, Math.round(cap)));
+    const desiredCount = sustainableHeadCount(cap);
 
-    // Logistic relaxation rate bounded to ±2 individuals per substep.
+    // Logistic relaxation rate bounded to +2 / -3 individuals per planned substep. A folded
+    // step keeps the bound of the substeps it replaces, so a slow device and a fast one
+    // reopen the same world with the same number of animals.
     const countDiff = desiredCount - currentCohort.length;
     const relaxAlpha = 1 - Math.exp(-substepDt * Math.max(0.012, def.birthRate * 0.18));
-    const maxDelta = countDiff >= 0 ? 2 : 3;
+    const maxDelta = (countDiff >= 0 ? 2 : 3) * Math.max(1, Math.floor(foldedSubsteps));
     const rawStepDelta = Math.round(countDiff * relaxAlpha);
     const targetCohortLen = clamp(
       currentCohort.length + clamp(rawStepDelta, -maxDelta, maxDelta),
@@ -1199,6 +1203,7 @@ export function advanceSessionToWallClock(
           foldFloraDt,
           options.onCoarseSubstep,
           remainingWallDays,
+          plan.substeps.length - i,
         );
         completedSubsteps += 1;
         break;

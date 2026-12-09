@@ -162,6 +162,24 @@ export function pickNewEnvironmentSeed(
   return seed === previousSeed >>> 0 ? (seed + 1) >>> 0 : seed;
 }
 
+/** Clock drift between simulated and wall time smaller than this is not a wrong record. */
+const CREATED_AT_REPAIR_MARGIN_MS = 10 * 60_000;
+
+/**
+ * When a saved world began. Simulated time runs at wall-clock pace, offline time included,
+ * so the start is the world's simulated age before its last tick.
+ */
+function worldStartFromSession(
+  session: GameSessionSnapshot | null,
+  nowMs: number,
+): number | null {
+  if (!session) return null;
+  const anchor = session.lastSimulatedAtMs;
+  if (typeof anchor !== 'number' || !Number.isFinite(anchor) || anchor <= 0) return null;
+  const began = Math.min(anchor, nowMs) - session.simTime * 1000;
+  return Number.isFinite(began) ? Math.min(nowMs, Math.max(0, Math.round(began))) : null;
+}
+
 /**
  * The environment a save belongs to. A saved world names it by its seed; saves
  * from before the record existed, and saves with no world yet, fall back to
@@ -177,10 +195,16 @@ function sanitizeEnvironment(
     typeof saved.seed === 'number' && Number.isFinite(saved.seed)
       ? Math.floor(saved.seed) >>> 0
       : null;
-  const createdAt =
+  const began = worldStartFromSession(session, nowMs);
+  let createdAt =
     typeof saved.createdAt === 'number' && Number.isFinite(saved.createdAt) && saved.createdAt >= 0
       ? Math.min(saved.createdAt, nowMs)
-      : nowMs;
+      : (began ?? nowMs);
+  // A world cannot have been simulated for longer than it has existed. A record stamped when
+  // an older save was first loaded is moved back to when that world began.
+  if (began !== null && createdAt - began > CREATED_AT_REPAIR_MARGIN_MS) {
+    createdAt = began;
+  }
   return {
     seed: session ? session.worldSeed >>> 0 : (savedSeed ?? DEFAULT_WORLD_SEED),
     createdAt,
