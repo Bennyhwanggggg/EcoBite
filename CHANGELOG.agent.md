@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Lay out land and ecology from one set of rules, and generate each world once (40 files) (PR #36)
+
+- **What:** Lay out land and ecology from one set of rules, and generate each world once (40 files)
+- **Why:** What Benny asked for
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (37), AGENTS.md (1), docs (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Give every logged meal an event-history row and keep fatal errors on screen (19 files) (PR #37)
 
 - **What:** Give every logged meal an event-history row and keep fatal errors on screen (19 files)
