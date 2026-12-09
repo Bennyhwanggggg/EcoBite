@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Shade the ground and water surface per pixel in the material (4 files) (PR #41)
+
+- **What:** Shade the ground and water surface per pixel in the material (4 files)
+- **Why:** "For the surface, is it better to use a material mesh instead to improve its quality while maintaining performance, we can just do this for surfaces but not objects."
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Lay out land and ecology from one set of rules, and generate each world once (40 files) (PR #36)
 
 - **What:** Lay out land and ecology from one set of rules, and generate each world once (40 files)

@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-10** — Shade the ground and water surface per pixel in the material (4 files) (PR #41). Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Lay out land and ecology from one set of rules, and generate each world once (40 files) (PR #36). Touched components: mobile. Top path buckets: mobile (37), AGENTS.md (1), docs (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Give every logged meal an event-history row and keep fatal errors on screen (19 files) (PR #37). Touched components: mobile. Top path buckets: mobile (18), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Move world notifications behind a top-bar bell with an event history (23 files) (PR #35). Touched components: mobile. Top path buckets: mobile (22), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-06** — Gate the world frame budget in Mobile CI (5 files) (PR #33). Touched components: mobile. Top path buckets: mobile (3), github (1), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-06** — Enable the world perf readout in a dev build (9 files) (PR #32). Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-06** — Shorten the world frame without thinning the globe (13 files) (PR #31). Touched components: mobile. Top path buckets: mobile (13). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-06** — Set the approved EcoBite app icon (6 files) (PR #30). Touched components: mobile. Top path buckets: mobile (6). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->
