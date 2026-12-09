@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Move world notifications behind a top-bar bell with an event history (23 files) (PR #35)
+
+- **What:** Move world notifications behind a top-bar bell with an event history (23 files)
+- **Why:** What changes for the player
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Gate frame-time tails on the best repeat (4 files) (PR #45)
 
 - **What:** Gate frame-time tails on the best repeat (4 files)
