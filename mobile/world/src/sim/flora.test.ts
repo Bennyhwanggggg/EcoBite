@@ -585,21 +585,29 @@ describe('meadow grass competition, woodland canopy shade, pond zonation & aquat
     };
     let simStands = chokedStands;
     const rng = { value: 12345 };
-    for (let i = 0; i < 40; i += 1) {
-      const next = stepFloraState({
-        terrain,
-        floraStands: simStands,
-        pondState: eutrophicPond,
-        attrs: { ...DEFAULT_ATTRIBUTES, pollution: 0.85, recovery: 0.1 },
-        simTime: i * 0.5,
-        dt: 0.5,
-        fishCount: 12,
-        nextFloraSeq: 500,
-        rng,
-      });
-      simStands = next.floraStands;
-      eutrophicPond = next.pondState;
-    }
+    const stepChokedPond = (from: number, to: number) => {
+      for (let i = from; i < to; i += 1) {
+        const next = stepFloraState({
+          terrain,
+          floraStands: simStands,
+          pondState: eutrophicPond,
+          attrs: { ...DEFAULT_ATTRIBUTES, pollution: 0.85, recovery: 0.1 },
+          simTime: i * 0.5,
+          dt: 0.5,
+          fishCount: 12,
+          nextFloraSeq: 500,
+          rng,
+        });
+        simStands = next.floraStands;
+        eutrophicPond = next.pondState;
+      }
+    };
+
+    // Oxygen runs down over minutes under the mat: lower after 20 seconds, not yet gone.
+    stepChokedPond(0, 40);
+    expect(eutrophicPond.dissolvedOxygen).toBeLessThan(0.75);
+    expect(eutrophicPond.dissolvedOxygen).toBeGreaterThan(0.4);
+    stepChokedPond(40, 480);
 
     const hornwortAfter = simStands.filter((s) => s.speciesId === 'rigid_hornwort');
     const avgHornwortHealth =

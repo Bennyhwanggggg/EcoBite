@@ -7,7 +7,6 @@ import {
   createSession,
   deserializeSession,
   FIXED_DT,
-  getTileAt,
   isWaterBiome,
   setAttributes,
   speciesCarryingCapacity,
@@ -17,6 +16,7 @@ import {
   type AnimalSpeciesId,
   type GameSession,
 } from '../../sim';
+import { explainHealthLoss } from '../helpers/healthLossAudit';
 import {
   REOPENED_WORLD_AWAY_SECONDS,
   REOPENED_WORLD_SAVED_ANIMALS,
@@ -57,7 +57,7 @@ type PlayLog = {
   eaten: number;
   /** Starvation deaths in a species that was within what its habitat feeds. */
   starvedWithinCapacity: string[];
-  /** Health lost by an animal that was neither starving nor just attacked. */
+  /** Health lost by an animal no predator was touching, off lava and not starving. */
   unexplainedHealthLoss: string[];
 };
 
@@ -90,6 +90,7 @@ async function play(start: GameSession, minutes: number): Promise<PlayLog> {
       // Let the test runner breathe during a long run.
       if (i % 200 === 1) await new Promise((resolve) => setTimeout(resolve, 0));
     }
+    const beforeStep = session;
     session = step(session);
     const now = new Map(session.state.entities.map((e) => [e.id, e]));
 
@@ -109,12 +110,10 @@ async function play(start: GameSession, minutes: number): Promise<PlayLog> {
         }
         continue;
       }
-      if (is.health < was.health - 1e-9) {
-        const attacked = (is.lastAttackedTimer ?? 0) > 0;
-        const onLava = getTileAt(session.state.terrain, is.position.x, is.position.z).biome === 'lava';
-        if (!starving && !attacked && !onLava && is.hunger < STARVATION_HUNGER_THRESHOLD - 0.01) {
-          log.unexplainedHealthLoss.push(`${id} at ${(i * FIXED_DT).toFixed(0)}s`);
-        }
+      if (is.health < was.health - 1e-9 && explainHealthLoss(beforeStep, was, is) === null) {
+        log.unexplainedHealthLoss.push(
+          `${id} lost ${(was.health - is.health).toFixed(4)} at ${(i * FIXED_DT).toFixed(2)}s`,
+        );
       }
     }
     previous = now;
