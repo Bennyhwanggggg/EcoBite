@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-09 — Stabilize the world frame budget against shared-runner tails (6 files) (PR #40)
+
+- **What:** Stabilize the world frame budget against shared-runner tails (6 files)
+- **Why:** The frame budget from #33 failed unchanged code. On fifteen Mobile CI runs of one world bundle, idle snapshot p95 ran 22, 31, 36, 42, 65, 70, 70, 75, 82, 87, 97, 105, and 107ms (plus a pan snapshot p95 of 118ms). The two "idle snapshot p95 
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (4), github (1), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-06 — Drive the world from a meal history instead of diet sliders (44 files) (PR #34)
 
 - **What:** Drive the world from a meal history instead of diet sliders (44 files)
