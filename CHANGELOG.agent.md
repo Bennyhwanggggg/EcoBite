@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-10 — Regenerate the embedded world bundle after #51 (1 files) (PR #52)
+
+- **What:** Regenerate the embedded world bundle after #51 (1 files)
+- **Why:** On current `main` (`4080d0c`), `npm run world:build` rewrites `mobile/src/bridge/generatedWorldHtml.ts`. #51 changed the world source and did not commit a new bundle. The phone loads this file, so it was still the previous world.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Stop per-frame globe samples from hitching animal updates (11 files) (PR #51)
 
 - **What:** Stop per-frame globe samples from hitching animal updates (11 files)
