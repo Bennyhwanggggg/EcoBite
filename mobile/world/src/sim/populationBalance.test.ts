@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import {
@@ -25,6 +25,10 @@ const NO_MIGRATION = Object.fromEntries(ANIMAL_SPECIES.map((id) => [id, 999])) a
   AnimalSpeciesId,
   number
 >;
+
+// These tests step the simulation flat out, about a minute in all on a slow runner. The
+// test runner gives a file 60 s to report back, so each test hands it a turn when it ends.
+afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 function withAnimals(
   base: GameSession,
