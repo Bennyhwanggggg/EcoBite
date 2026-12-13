@@ -18,16 +18,18 @@ import { gateRepeats, loadBudgets, reportBlock } from './frameBudget.mjs';
 
 const VIEW = { width: 390, height: 844, deviceScaleFactor: 2 };
 const IDLE_FRAMES = 40;
-const PAN_FRAMES = 48;
 /**
- * Ground the pan run covers each frame, in degrees of arc east and north. It is the 5.6 render
- * units a frame that the budgets in perf-budgets.json were measured with: 58° of the globe over
- * the run, so new terrain, flora and animals stream in on every frame. A finger now moves the
- * ground it covers, which is far less at the default zoom; this is the hardest pan a flick
- * zoomed right out can ask for. The run fails if it did not travel that far.
+ * Ground the pan run covers each frame, in degrees of arc east and north. Same step the budgets
+ * were measured with (about 1.22° and 5.6 render units a frame). The run keeps that step and
+ * repeats it until the camera has gone once around the globe, so the p95 is taken over every
+ * direction, not a 58° arc of the home patch. The run fails if it did not travel that far.
  */
 const PAN_STEP_DEG = { east: -1.0297, north: 0.6509 };
-const PAN_ARC_RAD = (Math.hypot(PAN_STEP_DEG.east, PAN_STEP_DEG.north) * Math.PI * PAN_FRAMES) / 180;
+const PAN_STEP_ARC_DEG = Math.hypot(PAN_STEP_DEG.east, PAN_STEP_DEG.north);
+const PAN_FRAMES = Math.ceil(360 / PAN_STEP_ARC_DEG);
+const PAN_ARC_RAD = (PAN_STEP_ARC_DEG * Math.PI * PAN_FRAMES) / 180;
+/** Six days away. Catch-up integrates at most one day of ecology, which is the saved-world path. */
+const AGED_WORLD_SEC = 6 * 24 * 60 * 60;
 
 function repeatCount() {
   const raw = process.env.WORLD_FRAME_REPEATS;
@@ -92,15 +94,21 @@ async function collect(page, run) {
   await page.waitForFunction(
     (start) => window.__ecobitePerf.read().length >= start + 8,
     mark,
-    { timeout: 60_000 },
+    { timeout: 180_000 },
   );
   return page.evaluate((start) => window.__ecobitePerf.read().slice(start), mark);
 }
 
 async function measure(page, url) {
+  page.setDefaultTimeout(180_000);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await page.waitForFunction(() => window.__ecobiteWorld && window.__ecobitePerf, null, { timeout: 90_000 });
+  await page.waitForFunction(
+    () => window.__ecobiteWorld && window.__ecobitePerf && window.__ecobiteDebug,
+    null,
+    { timeout: 90_000 },
+  );
   await page.evaluate(() => window.__ecobitePerf.setEnabled(true));
+  await page.evaluate((seconds) => window.__ecobiteDebug.simulateOfflineSeconds(seconds), AGED_WORLD_SEC);
   await page.waitForTimeout(800);
 
   const idle = await collect(page, async () => {
@@ -219,6 +227,7 @@ try {
       `pan js p95 [${nums(repeats, 'pan', 'jsMs', 'p95')}] best ${gated.pan.jsMsP95}`,
       `pan snap p50 [${nums(repeats, 'pan', 'snapMs', 'p50')}] median ${gated.pan.snapMsP50}`,
       `pan snap p95 [${nums(repeats, 'pan', 'snapMs', 'p95')}] best ${gated.pan.snapMsP95}`,
+      `pan frames ${PAN_FRAMES} arc rad [${repeats.map((r) => r.panArcRad).join(', ')}]`,
     ].join('; '),
   );
   if (violations.length > 0) {
