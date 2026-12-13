@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-14 — Start hunting gradually when a world is opened, and hold a migrant back after a kill (15 files) (PR #79)
+
+- **What:** Start hunting gradually when a world is opened, and hold a migrant back after a kill (15 files)
+- **Why:** Follows the watch of #77 in Benny's simulator save, where 6 of the first 14 kills came in the first 24 seconds after entering Play, and a deer taken by a wolf was replaced by a migrant 11 seconds later.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (13), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-14 — Add thirteen land animals to the world as breeding pairs (54 files) (PR #59)
 
 - **What:** Add thirteen land animals to the world as breeding pairs (54 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Add one-command local mobile start (9 files)
 - **Why:** Add root `npm start` that bootstraps missing `mobile/` dependencies and delegates to the existing Expo mobile startup path.
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5), README.md (1), docs (1), package.json (1), scripts (1). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files) (PR #23)
-
-- **What:** Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files)
-- **Why:** Fixes every cause of bounded/limited swiping, trackpad scrolling, and barren off-patch globe regions so players can swipe or scroll seamlessly across **100% of the closed `360°` sphere** in any direction (`360°`, `720°`+, across poles and a
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (13). Re-read AGENTS.md index + component notes before follow-up work.
 
