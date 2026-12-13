@@ -637,6 +637,9 @@ export function createWorld(
     getSelectedCreature: () => inspector.getSelectedViewModel(),
     /** Colour of the selection ring's inner band, as `rrggbb`. */
     selectionRingColor: () => inspector.getRingColorHex(),
+    /** Where the selected creature's card lands if the creature were at this screen point. */
+    inspectorCardBoxAt: (clientX: number, clientY: number) =>
+      inspector.layoutCardAt(clientX, clientY),
     speciesCounts: () => {
       const out: Record<string, number> = {};
       for (const s of RENDER_ANIMAL_SPECIES) {

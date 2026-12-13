@@ -441,6 +441,78 @@ export function buildInspectorViewModel(options: {
   };
 }
 
+/** Widest the card is drawn, border and padding included. Narrow screens get less. */
+export const INSPECTOR_CARD_MAX_WIDTH_PX = 264;
+
+/** Gap kept between the card and the left and right screen edges. */
+export const INSPECTOR_CARD_SIDE_MARGIN_PX = 12;
+
+/** Height reserved at the top of the screen for the shell's top bar. */
+const INSPECTOR_CARD_TOP_INSET_PX = 74;
+
+/** Height reserved at the bottom of the screen for the shell's dock. */
+const INSPECTOR_CARD_BOTTOM_INSET_PX = 108;
+
+/** Gap between the card and the animal it points at. */
+const INSPECTOR_CARD_ANCHOR_GAP_PX = 16;
+
+/** Closest the tail may sit to either end of the card. */
+const INSPECTOR_TAIL_INSET_PX = 20;
+
+function clampTo(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+/**
+ * Where to draw the inspector card for an animal at `(anchorX, anchorY)` on a
+ * `viewportWidth` by `viewportHeight` screen, all in CSS pixels.
+ *
+ * `cardWidth` and `cardHeight` are the card's drawn size, border and padding
+ * included. Given that, the whole card is on screen wherever the animal is:
+ * centred above it when there is room, and otherwise held inside the side
+ * margins, below the top bar and above the dock. A card too tall for the
+ * space between the bars stays below the top bar and runs over the dock; one
+ * too tall even for that is kept on screen.
+ * `tailX` is where the tail leaves the card's bottom edge, measured from the
+ * card's left edge, as close to the animal as the card allows.
+ */
+export function placeInspectorCard(input: {
+  anchorX: number;
+  anchorY: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  cardWidth: number;
+  cardHeight: number;
+}): { left: number; top: number; tailX: number } {
+  const { anchorX, anchorY, viewportWidth, viewportHeight, cardWidth, cardHeight } = input;
+
+  // A card wider than the space between the margins gives up the margins before the screen.
+  const sideMargin = Math.max(
+    0,
+    Math.min(INSPECTOR_CARD_SIDE_MARGIN_PX, (viewportWidth - cardWidth) / 2),
+  );
+  const left = clampTo(
+    anchorX - cardWidth / 2,
+    sideMargin,
+    viewportWidth - cardWidth - sideMargin,
+  );
+
+  const lowestTop = Math.max(
+    viewportHeight - INSPECTOR_CARD_BOTTOM_INSET_PX - cardHeight,
+    Math.min(INSPECTOR_CARD_TOP_INSET_PX, viewportHeight - cardHeight),
+  );
+  const highestTop = Math.max(0, Math.min(INSPECTOR_CARD_TOP_INSET_PX, lowestTop));
+  const top = clampTo(anchorY - cardHeight - INSPECTOR_CARD_ANCHOR_GAP_PX, highestTop, lowestTop);
+
+  const tailX = clampTo(
+    anchorX - left,
+    INSPECTOR_TAIL_INSET_PX,
+    cardWidth - INSPECTOR_TAIL_INSET_PX,
+  );
+
+  return { left, top, tailX };
+}
+
 const INSPECTOR_STYLE_ID = 'eb-creature-inspector-styles';
 
 const { radii: themeRadii, motion: themeMotion } = worldMetrics;
@@ -486,7 +558,9 @@ const INSPECTOR_CSS = `
   position: absolute;
   left: 0;
   top: 0;
-  width: min(236px, calc(100vw - 24px));
+  /* Border and padding count towards the width, so this is the size the card is placed with. */
+  box-sizing: border-box;
+  width: min(${INSPECTOR_CARD_MAX_WIDTH_PX}px, calc(100vw - ${INSPECTOR_CARD_SIDE_MARGIN_PX * 2}px));
   padding: 10px 12px 12px;
   border-radius: ${themeRadii.lg}px;
   background: ${themeVar.surfaceCard};
@@ -621,6 +695,16 @@ export type CreatureInspectorHandle = {
   setScheme: (scheme: ColorScheme) => void;
   /** Colour of the ring's inner band as it is drawn now, `rrggbb`. */
   getRingColorHex: () => string;
+  /**
+   * Draws the selected creature's card as if the creature were at client point
+   * `(clientX, clientY)` and returns the card's box as the browser laid it out, or
+   * null when nothing is selected. For checking placement; the next frame puts the
+   * card back over the creature.
+   */
+  layoutCardAt: (
+    clientX: number,
+    clientY: number,
+  ) => { left: number; top: number; right: number; bottom: number } | null;
   dispose: () => void;
 };
 
@@ -881,30 +965,25 @@ export function createCreatureInspector(options: {
       ageFillEl.style.backgroundColor = STATUS_FILL.info;
     }
 
-    const cardWidth = Math.min(236, Math.max(180, width - 24));
-    const cardHeight = cardEl.offsetHeight || 134;
-    const minLeft = 12;
-    const maxLeft = Math.max(minLeft, width - cardWidth - 12);
-    const clampedLeft = THREE.MathUtils.clamp(
-      vm.screenX - cardWidth * 0.5,
-      minLeft,
-      maxLeft,
+    // Place the card with the size it is drawn at, rounded up to whole pixels so that
+    // rounding the position can never push an edge past its limit. Where layout is not
+    // available (no size yet), fall back to the size the style sheet asks for.
+    const drawn =
+      typeof cardEl.getBoundingClientRect === 'function' ? cardEl.getBoundingClientRect() : null;
+    const cardWidth = Math.ceil(
+      drawn?.width ||
+        cardEl.offsetWidth ||
+        Math.min(INSPECTOR_CARD_MAX_WIDTH_PX, Math.max(0, width - INSPECTOR_CARD_SIDE_MARGIN_PX * 2)),
     );
-
-    const safeTop = 74;
-    const safeBottom = Math.max(safeTop + cardHeight, height - 108);
-    const desiredTop = vm.screenY - cardHeight - 16;
-    const clampedTop = THREE.MathUtils.clamp(
-      desiredTop,
-      safeTop,
-      safeBottom - cardHeight,
-    );
-
-    const tailX = THREE.MathUtils.clamp(
-      vm.screenX - clampedLeft,
-      20,
-      cardWidth - 20,
-    );
+    const cardHeight = Math.ceil(drawn?.height || cardEl.offsetHeight || 134);
+    const { left: clampedLeft, top: clampedTop, tailX } = placeInspectorCard({
+      anchorX: vm.screenX,
+      anchorY: vm.screenY,
+      viewportWidth: width,
+      viewportHeight: height,
+      cardWidth,
+      cardHeight,
+    });
     cardEl.style.setProperty('--eb-tail-x', `${tailX.toFixed(1)}px`);
     cardEl.style.transform = `translate3d(${clampedLeft.toFixed(1)}px, ${clampedTop.toFixed(1)}px, 0)`;
   };
@@ -1144,6 +1223,22 @@ export function createCreatureInspector(options: {
       syncSelectionNow(0, false);
     },
     getRingColorHex: () => innerRingMat.color.getHexString(),
+    layoutCardAt: (clientX: number, clientY: number) => {
+      if (!cardEl || !lastViewModel) return null;
+      const rect = getViewportRect();
+      renderDomCard(
+        {
+          ...lastViewModel,
+          screenX: clientX - rect.left,
+          screenY: clientY - rect.top,
+          visibleOnScreen: true,
+        },
+        rect.width,
+        rect.height,
+      );
+      const box = cardEl.getBoundingClientRect();
+      return { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+    },
     dispose: () => {
       canvas.removeEventListener('touchstart', onTouchStart as EventListener);
       canvas.removeEventListener('touchmove', onTouchMove as EventListener);

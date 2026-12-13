@@ -7,8 +7,11 @@ import { PatchCameraControls } from './cameraControls';
 import {
   buildInspectorViewModel,
   createCreatureInspector,
+  INSPECTOR_CARD_MAX_WIDTH_PX,
+  INSPECTOR_CARD_SIDE_MARGIN_PX,
   MAX_TAP_TRAVEL_PX,
   pickCreatureAtScreenPoint,
+  placeInspectorCard,
   TapGestureTracker,
 } from './creatureInspector';
 import { WORLD } from './palette';
@@ -449,5 +452,132 @@ describe('3D creature tap hit-testing, inspector telemetry, and horizon occlusio
     inspector.dispose();
     controls.dispose();
     animals.dispose();
+  });
+});
+
+describe('inspector card placement', () => {
+  const TOP_BAR = 74;
+  const DOCK = 108;
+  const PHONE_WIDTHS = [360, 375, 390, 412, 430];
+  const PHONE_HEIGHTS = [640, 780, 844, 932];
+  // The card as drawn at the default text size, and taller as larger system text makes it.
+  const CARD_HEIGHTS = [134, 190, 260, 340];
+
+  /** The selected animal at each edge and corner of the screen, on it, and just past it. */
+  function edgeAnchors(width: number, height: number): [string, number, number][] {
+    const xs: [string, number][] = [
+      ['past left', -40],
+      ['left', 0],
+      ['near left', 30],
+      ['centre', width / 2],
+      ['near right', width - 30],
+      ['right', width],
+      ['past right', width + 40],
+    ];
+    const ys: [string, number][] = [
+      ['past top', -40],
+      ['top', 0],
+      ['under the top bar', 90],
+      ['middle', height / 2],
+      ['over the dock', height - 60],
+      ['bottom', height],
+      ['past bottom', height + 40],
+    ];
+    return xs.flatMap(([xName, x]) =>
+      ys.map(([yName, y]): [string, number, number] => [`${xName}, ${yName}`, x, y]),
+    );
+  }
+
+  it('keeps the whole card on screen wherever the animal is, on phones 360 to 430 wide', () => {
+    for (const width of PHONE_WIDTHS) {
+      const cardWidth = Math.min(INSPECTOR_CARD_MAX_WIDTH_PX, width - 2 * INSPECTOR_CARD_SIDE_MARGIN_PX);
+      for (const height of PHONE_HEIGHTS) {
+        for (const cardHeight of CARD_HEIGHTS) {
+          for (const [where, anchorX, anchorY] of edgeAnchors(width, height)) {
+            const { left, top, tailX } = placeInspectorCard({
+              anchorX,
+              anchorY,
+              viewportWidth: width,
+              viewportHeight: height,
+              cardWidth,
+              cardHeight,
+            });
+            const at = `${width}x${height}, card ${cardWidth}x${cardHeight}, animal at ${where}`;
+
+            // Inside the side margins, and never off the top or bottom of the screen.
+            expect(left, at).toBeGreaterThanOrEqual(INSPECTOR_CARD_SIDE_MARGIN_PX);
+            expect(left + cardWidth, at).toBeLessThanOrEqual(width - INSPECTOR_CARD_SIDE_MARGIN_PX);
+            expect(top, at).toBeGreaterThanOrEqual(0);
+            expect(top + cardHeight, at).toBeLessThanOrEqual(height);
+
+            // Below the top bar always, and above the dock whenever the card fits between them.
+            expect(top, at).toBeGreaterThanOrEqual(TOP_BAR);
+            if (cardHeight <= height - TOP_BAR - DOCK) {
+              expect(top + cardHeight, at).toBeLessThanOrEqual(height - DOCK);
+            }
+
+            // The tail leaves the card's bottom edge, clear of its rounded corners.
+            expect(tailX, at).toBeGreaterThanOrEqual(20);
+            expect(tailX, at).toBeLessThanOrEqual(cardWidth - 20);
+          }
+        }
+      }
+    }
+  });
+
+  it('centres the card over an animal in open space, with the tail pointing at it', () => {
+    const placed = placeInspectorCard({
+      anchorX: 195,
+      anchorY: 520,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      cardWidth: 264,
+      cardHeight: 134,
+    });
+    expect(placed.left).toBe(195 - 132);
+    expect(placed.top).toBe(520 - 134 - 16);
+    expect(placed.tailX).toBe(132);
+  });
+
+  it('holds the card at the margin and slides the tail towards an animal at the right edge', () => {
+    const placed = placeInspectorCard({
+      anchorX: 384,
+      anchorY: 520,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      cardWidth: 264,
+      cardHeight: 134,
+    });
+    // This is the case that used to run off the screen: right edge at 405 on a 390 screen.
+    expect(placed.left + 264).toBe(390 - INSPECTOR_CARD_SIDE_MARGIN_PX);
+    expect(placed.tailX).toBe(264 - 20);
+  });
+
+  it('places by the size it is given, so a card drawn wider than expected still fits', () => {
+    for (const cardWidth of [236, 264, 300, 340]) {
+      const { left } = placeInspectorCard({
+        anchorX: 1000,
+        anchorY: 400,
+        viewportWidth: 360,
+        viewportHeight: 780,
+        cardWidth,
+        cardHeight: 134,
+      });
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left + cardWidth).toBeLessThanOrEqual(360);
+    }
+  });
+
+  it('keeps a card larger than the screen pinned to the top-left rather than off it', () => {
+    const placed = placeInspectorCard({
+      anchorX: 200,
+      anchorY: 300,
+      viewportWidth: 240,
+      viewportHeight: 300,
+      cardWidth: 264,
+      cardHeight: 400,
+    });
+    expect(placed.left).toBe(0);
+    expect(placed.top).toBe(0);
   });
 });
