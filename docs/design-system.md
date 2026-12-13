@@ -19,6 +19,7 @@ The look is **Paper Planet**: the cream paper, bark, leaf, river and sand of the
 6. Every control is at least **44pt** in both directions (`touch.min`), by size or by `hitSlop`.
 7. Text scales with the system font size. Sheets scroll, so their text is uncapped. Chrome that floats over the world is capped with `fontScaleLimit` so it cannot grow across the world.
 8. The world stays the hero: nothing new floats over it. The HUD is the top bar, the zoom control and the dock.
+9. The dock holds five items and must fit a 360pt phone at the largest HUD text size. Each label is one word (the full name goes to screen readers), never wraps, and shrinks to fit its slot by at most a quarter. `dockFitJourney.test.ts` measures the labels with the bundled font.
 
 ## Colour
 

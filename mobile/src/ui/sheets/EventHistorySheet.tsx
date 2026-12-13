@@ -11,6 +11,7 @@ import {
   BellIcon,
   GearIcon,
   HeartLeafIcon,
+  JournalIcon,
   LeafPairIcon,
   MoonCrescentIcon,
   PawIcon,
@@ -37,6 +38,7 @@ const CATEGORY_TONE: Record<WorldEventCategory, ToneName> = {
   land: 'bad',
   water: 'info',
   time: 'neutral',
+  journal: 'warn',
   system: 'neutral',
 };
 
@@ -55,6 +57,8 @@ function renderCategoryIcon(category: WorldEventCategory, color: string): ReactN
       return <WaterDropIcon size={size} color={color} />;
     case 'time':
       return <MoonCrescentIcon size={size} color={color} />;
+    case 'journal':
+      return <JournalIcon size={size} color={color} />;
     case 'system':
       return <GearIcon size={size} color={color} />;
     default:

@@ -148,6 +148,10 @@ export function SettingsSheet({
             clears your single local autosave and meal history and generates a new one.
             This cannot be undone.
           </AppText>
+          <AppText variant="body">
+            Your Journal keeps the rings, rank and milestones you have earned. Its field
+            guide starts again with the new world.
+          </AppText>
           <View style={styles.confirmActions}>
             <Button
               label="Cancel"
