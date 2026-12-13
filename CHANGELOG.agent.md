@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Draw a herd with one instanced mesh per shared part (3 files) (PR #68)
+
+- **What:** Draw a herd with one instanced mesh per shared part (3 files)
+- **Why:** The globe-crossing gate (#66) fails the pan draw-call ceiling of 520, and that ceiling stays. On that run the tail is animals, not flora or the six-day catch-up.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Keep the creature inspector card whole on screen at every edge (5 files) (PR #64)
 
 - **What:** Keep the creature inspector card whole on screen at every edge (5 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files)
 - **Why:** Integrates EcoBite's 45-species procedural low-poly botanical catalog (`mobile/world/src/flora/`) and multi-axis flora + pond simulation (`mobile/world/src/sim/flora.ts`, `floraProfiles.ts`) end-to-end into the 3D spherical world renderer, 
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Add botanical metadata catalog and procedural low-poly 3D flora models (7 files) (PR #14)
-
-- **What:** Add botanical metadata catalog and procedural low-poly 3D flora models (7 files)
-- **Why:** Adds EcoBite's botanical metadata catalog (`FLORA_CATALOG`) and procedural faceted low-poly Three.js model builders (`buildFloraMesh`, `updateFloraMeshState`, `disposeFloraMesh`) in `mobile/world/src/flora/` matching `sim/flora.ts` 1:1 acro
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (7). Re-read AGENTS.md index + component notes before follow-up work.
 
