@@ -40,7 +40,24 @@ export type PopulationVisual = {
   count: number;
 };
 
-/** Visual-facing snapshot — subset of GameSession the renderer needs. */
+/**
+ * A kill drawn where it fell. These are the fields the animal sync reads to lay the body down.
+ * `visualPicture` in `simThread.ts` is the only place that copies them onto the snapshot.
+ */
+export type VisualCarcass = {
+  id: string;
+  speciesId: string;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  scale: number;
+  /** Seconds until the body is gone. */
+  ttl: number;
+  /** Seconds it started with. The body shrinks as `ttl / duration` falls. */
+  duration: number;
+};
+
 export type WorldVisualSnapshot = {
   simTime: number;
   worldSeed: number;
@@ -49,6 +66,8 @@ export type WorldVisualSnapshot = {
   populations: PopulationVisual[];
   landCover: LandCoverFractions;
   entities?: AnimalEntity[];
+  /** Kills being eaten. Empty or absent when nothing has died. */
+  carcasses?: VisualCarcass[];
   terrain?: TerrainGrid;
   floraStands?: FloraStand[];
   pondState?: PondWaterState;

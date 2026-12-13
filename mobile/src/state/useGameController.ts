@@ -829,7 +829,7 @@ export function useGameController({
     (message: WorldToShellMessage) => {
       if (!message || typeof message !== 'object') return;
 
-      if (message.type === 'world:perf') return;
+      if (message.type === 'world:perf' || message.type === 'world:simThread') return;
 
       if (message.type === 'world:ready') {
         worldReadyRef.current = true;

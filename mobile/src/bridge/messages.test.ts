@@ -40,6 +40,18 @@ describe('bridge messages', () => {
     }
   });
 
+  it('keeps which sim thread is in use on the ready message', () => {
+    expect(parseWorldMessage(JSON.stringify({ type: 'world:ready', simThread: 'worker' }))).toEqual({
+      type: 'world:ready',
+      simThread: 'worker',
+    });
+    expect(parseWorldMessage(JSON.stringify({ type: 'world:simThread', simThread: 'main' }))).toEqual({
+      type: 'world:simThread',
+      simThread: 'main',
+    });
+    expect(parseWorldMessage(JSON.stringify({ type: 'world:ready' }))).toEqual({ type: 'world:ready' });
+  });
+
   it('rejects malformed payloads safely', () => {
     expect(parseWorldMessage('not-json')).toBeNull();
     expect(parseWorldMessage(JSON.stringify({ hello: 'world' }))).toBeNull();

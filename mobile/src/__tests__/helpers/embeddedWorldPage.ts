@@ -90,6 +90,9 @@ export async function openEmbeddedWorld(
     postFromShell: async (message) => {
       await page.evaluate((script) => {
         (0, eval)(script);
+        const debug = (window as unknown as { __ecobiteDebug?: { idle?: () => Promise<void> } })
+          .__ecobiteDebug;
+        return debug?.idle?.();
       }, buildShellDispatchScript(message));
     },
     touch: async (type, points) => {

@@ -254,7 +254,8 @@ export type WorldPerfFrame = {
 };
 
 export type WorldToShellMessage =
-  | { type: 'world:ready' }
+  | { type: 'world:ready'; simThread?: 'worker' | 'main'; simThreadReason?: string }
+  | { type: 'world:simThread'; simThread: 'worker' | 'main'; reason?: string }
   | { type: 'world:autosave'; session: GameSessionSnapshot }
   | { type: 'world:insights'; snapshot: InsightsSnapshot }
   | { type: 'world:error'; message: string }
@@ -669,8 +670,22 @@ export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
   }
 
   switch (parsed.type) {
-    case 'world:ready':
-      return { type: 'world:ready' };
+    case 'world:ready': {
+      const simThread =
+        parsed.simThread === 'worker' || parsed.simThread === 'main' ? parsed.simThread : undefined;
+      const simThreadReason = typeof parsed.simThreadReason === 'string' ? parsed.simThreadReason : undefined;
+      if (!simThread && !simThreadReason) return { type: 'world:ready' };
+      return {
+        type: 'world:ready',
+        ...(simThread ? { simThread } : {}),
+        ...(simThreadReason ? { simThreadReason } : {}),
+      };
+    }
+    case 'world:simThread': {
+      if (parsed.simThread !== 'worker' && parsed.simThread !== 'main') return null;
+      const reason = typeof parsed.reason === 'string' ? parsed.reason : undefined;
+      return { type: 'world:simThread', simThread: parsed.simThread, ...(reason ? { reason } : {}) };
+    }
     case 'world:error': {
       const msg =
         typeof parsed.message === 'string' && parsed.message.trim().length > 0
