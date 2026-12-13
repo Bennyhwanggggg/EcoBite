@@ -61,7 +61,7 @@ function findProblems(log: EventLog, nowMs: number): string[] {
     if (!ok) problems.push(what);
   };
 
-  check(log.version === 1, 'version');
+  check(log.version === 2, 'version');
   check(log.events.length <= MAX_EVENT_LOG_ENTRIES, 'over cap');
   check(Number.isInteger(log.seq) && log.seq >= 0, 'seq');
   check(log.readSeq >= 0 && log.readSeq <= log.seq, 'readSeq');
@@ -180,11 +180,7 @@ describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () 
           const newest = stamps.length > 0 ? Math.max(...stamps) : now;
           const oldest = stamps.length > 0 ? Math.min(...stamps) : now;
           const restored = sanitizeEventLog(JSON.parse(JSON.stringify(log)), newest);
-          // Two rows for one entry (same category, wording and first occurrence) need a
-          // clock that revisits a millisecond, which the real-clock stamps above can do.
-          // The restore keeps one of them, so there is nothing to compare then either.
-          const entries = new Set(log.events.map((e) => `${e.category}|${e.firstAt}|${e.text}`));
-          if (newest - oldest <= MAX_EVENT_AGE_MS && entries.size === log.events.length) {
+          if (newest - oldest <= MAX_EVENT_AGE_MS) {
             expect(restored).toEqual(log);
           }
           log = restored;
@@ -255,7 +251,8 @@ describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () 
       });
       return { ...saved, events: [...saved.events, ...copies], seq };
     };
-    // Those builds never stored two rows under one ref: the later row lost its ref.
+    // Those builds wrote version 1 and never stored two rows under one ref: the
+    // later row lost its ref.
     const asStoredThen = (log: EventLog): EventLog => {
       const refs = new Set<string>();
       const events = log.events.map((row): WorldEvent => {
@@ -334,7 +331,7 @@ describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () 
 
       // As it was in memory, and as those builds wrote it to the save.
       for (const stored of [copied, asStoredThen(copied)]) {
-        const repaired = sanitizeEventLog(JSON.parse(JSON.stringify(stored)), now);
+        const repaired = sanitizeEventLog({ ...JSON.parse(JSON.stringify(stored)), version: 1 }, now);
         expect(content(repaired)).toEqual(content(healthy));
         expect(findProblems(repaired, now)).toEqual([]);
         if (laterEvents === 0) {

@@ -32,8 +32,15 @@ export type WorldEvent = {
   ref?: string;
 };
 
+/**
+ * Version 1 logs come from builds that could append the history to itself when the
+ * save was read twice in one session (fixed 13 Dec 2026). They are repaired once,
+ * when read. A version 2 log has been through that and is taken as it is.
+ */
+export const EVENT_LOG_VERSION = 2;
+
 export type EventLog = {
-  version: 1;
+  version: typeof EVENT_LOG_VERSION;
   /** Ordered by latest occurrence, oldest first. */
   events: WorldEvent[];
   seq: number;
@@ -92,7 +99,7 @@ const CALLOUT_CATEGORY_BY_KIND: Record<string, WorldEventCategory> = {
 };
 
 export function createEmptyEventLog(): EventLog {
-  return { version: 1, events: [], seq: 0, readSeq: 0 };
+  return { version: EVENT_LOG_VERSION, events: [], seq: 0, readSeq: 0 };
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -193,15 +200,26 @@ export function appendEvent(
 }
 
 /**
- * Keep one row per entry. Two rows are the same entry when they share a category,
- * wording and first occurrence: a later occurrence of the same thing either joins
- * the earlier row or starts a row with a first occurrence of its own, so separate
- * events never match, however alike they read.
- *
- * Copies exist because builds up to 13 Dec 2026 could put the whole history on the
- * end of itself when the save was read twice in one session. A copy that is still
- * identical is dropped and the original keeps its id and read state. If one of the
- * two has since taken further occurrences, that one is the entry and the other goes.
+ * True when `row` is `other` over again: the same entry, and no further along.
+ * Two rows are the same entry when they share a category, wording and first
+ * occurrence. A later occurrence of the same thing either joins the earlier row or
+ * starts a row with a first occurrence of its own, so separate events never match,
+ * however alike they read.
+ */
+function repeatsEvent(row: WorldEvent, other: WorldEvent): boolean {
+  if (row.category !== other.category || row.firstAt !== other.firstAt || row.text !== other.text) {
+    return false;
+  }
+  // A row that stands for one thing only repeats a row that stands for the same thing.
+  if (row.ref && row.ref !== other.ref) return false;
+  if (row.at === other.at && row.count === other.count) return true;
+  return !other.ref && row.at <= other.at && row.count <= other.count;
+}
+
+/**
+ * Undo a history that was appended to itself. A copy that is still identical to
+ * its original is dropped, and the original keeps its id and read state. If one of
+ * the two has since taken further occurrences, that one is kept and the other goes.
  *
  * Rows are never rewritten. When something was dropped, what is left is put back in
  * order of latest occurrence, because the size cap can cut the originals off a
@@ -209,47 +227,14 @@ export function appendEvent(
  * when there is nothing to drop.
  */
 function dropRepeatedEvents(events: WorldEvent[]): WorldEvent[] {
-  const kept: (WorldEvent | null)[] = [];
-  const slotsByEntry = new Map<string, number[]>();
-  let dropped = false;
-
+  let kept: WorldEvent[] = [];
   for (const row of events) {
-    const entry = `${row.category}|${row.firstAt}|${row.text}`;
-    let slots = slotsByEntry.get(entry);
-    if (!slots) {
-      slots = [];
-      slotsByEntry.set(entry, slots);
-    }
-
-    let isRepeat = false;
-    for (const slot of slots) {
-      const earlier = kept[slot];
-      if (!earlier) continue;
-      // A row that stands for one thing only repeats a row that stands for the same thing.
-      if (row.ref && row.ref !== earlier.ref) continue;
-      const same = row.at === earlier.at && row.count === earlier.count;
-      const behind = row.at <= earlier.at && row.count <= earlier.count;
-      const ahead = row.at >= earlier.at && row.count >= earlier.count;
-      if (same || (behind && !earlier.ref)) {
-        isRepeat = true;
-        break;
-      }
-      if (ahead && !earlier.ref) {
-        kept[slot] = null;
-        dropped = true;
-      }
-    }
-    if (isRepeat) {
-      dropped = true;
-      continue;
-    }
-    slots.push(kept.length);
+    if (kept.some((earlier) => repeatsEvent(row, earlier))) continue;
+    kept = kept.filter((earlier) => !repeatsEvent(earlier, row));
     kept.push(row);
   }
-
-  if (!dropped) return events;
+  if (kept.length === events.length) return events;
   return kept
-    .filter((row): row is WorldEvent => row !== null)
     .map((row, index) => ({ row, index }))
     .sort((a, b) => a.row.at - b.row.at || a.index - b.index)
     .map(({ row }) => row);
@@ -262,20 +247,15 @@ function dropRepeatedEvents(events: WorldEvent[]): WorldEvent[] {
  * or a log its own rows, changes nothing.
  */
 export function adoptEvents(log: EventLog, rows: readonly WorldEvent[]): EventLog {
-  if (rows.length === 0) return log;
-  const merged = dropRepeatedEvents([...log.events, ...rows]);
-  const own = new Set(log.events);
-  if (merged.length === log.events.length && merged.every((row) => own.has(row))) return log;
-
+  const fresh = rows.filter((row) => !log.events.some((held) => repeatsEvent(row, held)));
+  if (fresh.length === 0) return log;
   let seq = log.seq;
-  let newest = 0;
-  const events = merged.map((row): WorldEvent => {
-    if (own.has(row)) return row;
+  const adopted = fresh.map((row): WorldEvent => {
     seq += 1;
-    newest = Math.max(newest, row.at);
     return { ...row, id: `evt-${seq}`, seq };
   });
-  return { ...log, events: prune(events, newest), seq };
+  const newest = adopted.reduce((max, row) => Math.max(max, row.at), 0);
+  return { ...log, events: prune([...log.events, ...adopted], newest), seq };
 }
 
 function cleanRef(raw: unknown): string {
@@ -345,7 +325,10 @@ export function markEventLogRead(log: EventLog): EventLog {
   return log.readSeq === log.seq ? log : { ...log, readSeq: log.seq };
 }
 
-/** Rebuild a log from untrusted storage: drops malformed rows, clamps clocks, prunes and caps. */
+/**
+ * Rebuild a log from untrusted storage: drops malformed rows, clamps clocks, prunes
+ * and caps. A log from before {@link EVENT_LOG_VERSION} also has repeated rows removed.
+ */
 export function sanitizeEventLog(raw: unknown, nowMs: number = Date.now()): EventLog {
   if (!isPlainRecord(raw) || !Array.isArray(raw.events)) return createEmptyEventLog();
   const safeNow = Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
@@ -362,9 +345,7 @@ export function sanitizeEventLog(raw: unknown, nowMs: number = Date.now()): Even
     if (!text) continue;
     const rawAt = finiteOr(item.at, Number.NaN);
     if (!Number.isFinite(rawAt) || rawAt <= 0) continue;
-    // A clock that was wound back must not leave entries stamped in the future.
-    const at = Math.min(rawAt, safeNow);
-    const firstAt = Math.min(Math.max(0, finiteOr(item.firstAt, at)), at);
+    const firstAt = Math.min(Math.max(0, finiteOr(item.firstAt, rawAt)), rawAt);
     const seq = Math.max(1, cleanSeq(item.seq, 1));
     let id =
       typeof item.id === 'string' && item.id.length > 0 ? item.id.slice(0, 40) : `evt-${seq}`;
@@ -379,7 +360,7 @@ export function sanitizeEventLog(raw: unknown, nowMs: number = Date.now()): Even
       id,
       category: item.category,
       text,
-      at,
+      at: rawAt,
       firstAt,
       // A row that stands for one thing is one occurrence.
       count: keepsRef
@@ -390,8 +371,16 @@ export function sanitizeEventLog(raw: unknown, nowMs: number = Date.now()): Even
     });
   }
 
+  // Copies are matched on the times as stored: clamping can give rows that happened
+  // at different times the same one.
+  const rows = raw.version === EVENT_LOG_VERSION ? events : dropRepeatedEvents(events);
+  // A clock that was wound back must not leave entries stamped in the future.
+  const clamped = rows.map((row) =>
+    row.at > safeNow ? { ...row, at: safeNow, firstAt: Math.min(row.firstAt, safeNow) } : row,
+  );
+
   // The counter stays above every id that was handed out, dropped copies included.
   const seq = Math.max(maxSeq, cleanSeq(raw.seq, 0));
   const readSeq = Math.min(seq, Math.max(0, Math.floor(finiteOr(raw.readSeq, 0))));
-  return { version: 1, events: prune(dropRepeatedEvents(events), safeNow), seq, readSeq };
+  return { version: EVENT_LOG_VERSION, events: prune(clamped, safeNow), seq, readSeq };
 }

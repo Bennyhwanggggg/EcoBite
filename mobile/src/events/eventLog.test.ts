@@ -9,6 +9,7 @@ import {
   COALESCE_GAP_MS,
   countUnreadEvents,
   createEmptyEventLog,
+  EVENT_LOG_VERSION,
   markEventLogRead,
   MAX_EVENT_AGE_MS,
   MAX_EVENT_LOG_ENTRIES,
@@ -44,6 +45,11 @@ function appendToItself(saved: EventLog, inMemory: readonly WorldEvent[]): Event
 
 function throughStorage(log: EventLog, nowMs: number): EventLog {
   return sanitizeEventLog(JSON.parse(JSON.stringify(log)), nowMs);
+}
+
+/** Read a log the way one of those builds stored it: as version 1. */
+function readOldSave(log: EventLog, nowMs: number): EventLog {
+  return sanitizeEventLog({ ...JSON.parse(JSON.stringify(log)), version: 1 }, nowMs);
 }
 
 describe('event log', () => {
@@ -396,9 +402,11 @@ describe('event log', () => {
 
     it('brings the save from 13 Dec 2026 back from 26 rows to the 13 that happened', () => {
       expect(affected.events).toHaveLength(26);
-      expect(countUnreadEvents(affected as EventLog)).toBe(24);
+      expect(affected.version).toBe(1);
+      expect(countUnreadEvents(affected as unknown as EventLog)).toBe(24);
 
       const repaired = sanitizeEventLog(affected, readAt);
+      expect(repaired.version).toBe(EVENT_LOG_VERSION);
 
       // The rows as they were before the defect, ids and all.
       expect(repaired.events).toEqual(affected.events.slice(0, 13));
@@ -436,20 +444,20 @@ describe('event log', () => {
 
     it('removes every copy when the history was appended to itself several times', () => {
       const original: EventLog = {
-        version: 1,
+        version: EVENT_LOG_VERSION,
         events: affected.events.slice(0, 13) as WorldEvent[],
         seq: 16,
         readSeq: 5,
       };
       // One pass gives exactly the save that was found on the simulator.
       const twice = appendToItself(original, original.events);
-      expect(twice).toEqual(affected);
+      expect({ ...twice, version: 1 }).toEqual(affected);
       // Two more passes without a save in between left 78 rows in memory.
       const fourTimes = appendToItself(twice, appendToItself(twice, twice.events).events);
       expect(fourTimes.events).toHaveLength(78);
       expect(fourTimes.seq).toBe(81);
 
-      const repaired = sanitizeEventLog(fourTimes, readAt);
+      const repaired = readOldSave(fourTimes, readAt);
       expect(repaired.events).toEqual(original.events);
       expect(countUnreadEvents(repaired)).toBe(11);
     });
@@ -462,7 +470,7 @@ describe('event log', () => {
       const copied = appendToItself(log, log.events);
       expect(countUnreadEvents(copied)).toBe(2);
 
-      const repaired = throughStorage(copied, localMs(6, 9));
+      const repaired = readOldSave(copied, localMs(6, 9));
       expect(repaired.events).toEqual(log.events);
       expect(countUnreadEvents(repaired)).toBe(0);
     });
@@ -485,7 +493,7 @@ describe('event log', () => {
       log = appendEvent(log, { category: 'meal', text: meal }, localMs(5, 13, 0, 1));
       expect(log.events).toHaveLength(9);
 
-      expect(throughStorage(log, localMs(6, 9))).toEqual(log);
+      expect(readOldSave(log, localMs(6, 9))).toEqual(log);
     });
 
     it('drops the copy of a meal row and leaves the meal its own row', () => {
@@ -499,7 +507,7 @@ describe('event log', () => {
       const { ref: _ref, ...copyWithoutRef } = copied.events[2]!;
       const asStored = { ...copied, events: [copied.events[0]!, copied.events[1]!, copyWithoutRef, copied.events[3]!] };
       for (const stored of [copied, asStored]) {
-        const repaired = throughStorage(stored, localMs(6, 9));
+        const repaired = readOldSave(stored, localMs(6, 9));
         expect(repaired.events).toEqual(log.events);
         expect(removeRefEvent(repaired, 'meal:a').events.map((e) => e.text)).toEqual([AWAY]);
       }
@@ -529,14 +537,33 @@ describe('event log', () => {
       let expected = appendEvent(log, { category: 'water', text: 'Pond oxygen dropped.' }, localMs(6, 9, 1, 0));
       expected = appendEvent(expected, { category: 'water', text: 'Pond oxygen dropped.' }, localMs(6, 9, 1, 12));
 
-      const repaired = throughStorage(copied, localMs(6, 10));
+      const repaired = readOldSave(copied, localMs(6, 10));
       expect(repaired.events.map((e) => [e.category, e.count, e.firstAt, e.at])).toEqual(
         expected.events.map((e) => [e.category, e.count, e.firstAt, e.at]),
       );
       expect(new Set(repaired.events.map((e) => e.id)).size).toBe(2);
       // And the same again when that history was copied a second time before it was saved.
       const copiedAgain = appendToItself(copied, copied.events);
-      expect(throughStorage(copiedAgain, localMs(6, 10)).events).toEqual(repaired.events);
+      expect(readOldSave(copiedAgain, localMs(6, 10)).events).toEqual(repaired.events);
+    });
+
+    it('does not take rows clamped to the same time for copies, then or later', () => {
+      // Three returns logged while the clock was set ahead, read after it was put back.
+      const future = localMs(9, 8);
+      let log = createEmptyEventLog();
+      log = appendEvent(log, { category: 'time', text: AWAY }, future);
+      log = appendEvent(log, { category: 'time', text: AWAY }, future + 3_600_000);
+      log = appendEvent(log, { category: 'time', text: AWAY }, future + 7_200_000);
+
+      const now = localMs(6, 9);
+      const read = readOldSave(log, now);
+      expect(read.events.map((e) => [e.at, e.firstAt])).toEqual([
+        [now, now],
+        [now, now],
+        [now, now],
+      ]);
+      // Saved and read again by this build, they are still three rows.
+      expect(throughStorage(read, now + 60_000)).toEqual(read);
     });
 
     it('puts what the size cap left of a doubled history back in order', () => {
@@ -552,7 +579,7 @@ describe('event log', () => {
         'Shift 0',
       ]);
 
-      const repaired = throughStorage(capped, localMs(6, 9));
+      const repaired = readOldSave(capped, localMs(6, 9));
       expect(repaired.events.map((e) => [e.text, e.at])).toEqual(log.events.map((e) => [e.text, e.at]));
       expect(new Set(repaired.events.map((e) => e.id)).size).toBe(100);
     });

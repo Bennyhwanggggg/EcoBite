@@ -135,7 +135,7 @@ describe('game controller event log', () => {
       seq: n,
     });
     return {
-      version: 1,
+      version: 2,
       seq: 3,
       readSeq: 2,
       events: [
@@ -418,7 +418,7 @@ describe('game controller event log', () => {
     const stored = (await import('../persistence/autosave')).createEmptyShellSave();
     stored.onboardingComplete = true;
     stored.eventLog = {
-      version: 1,
+      version: 2,
       seq: 1,
       readSeq: 1,
       events: [
@@ -670,7 +670,8 @@ describe('game controller event log', () => {
 
   it('opens the save from 13 Dec 2026 with the 13 events that happened and saves it repaired', async () => {
     vi.setSystemTime(new Date(duplicatedSave.savedAt + 5 * 60_000));
-    storeSaveWithLog(duplicatedSave.eventLog as EventLog);
+    expect(duplicatedSave.eventLog.version).toBe(1);
+    storeSaveWithLog(duplicatedSave.eventLog as unknown as EventLog);
     await mountController();
 
     expect(ctrl.eventLog.events).toEqual(duplicatedSave.eventLog.events.slice(0, 13));
@@ -695,6 +696,7 @@ describe('game controller event log', () => {
     await flushAutosaveQueue();
     const stored = JSON.parse(storage.data.get(SAVE_KEY)!) as { eventLog: EventLog };
     expect(stored.eventLog.events).toEqual(duplicatedSave.eventLog.events.slice(0, 13));
+    expect(stored.eventLog.version).toBe(2);
     expect(stored.eventLog.readSeq).toBe(stored.eventLog.seq);
   });
 
@@ -799,7 +801,7 @@ describe('game controller event log', () => {
     expect(ctrl.sheet).toBeNull();
     await flushAutosaveQueue();
     expect((await loadShellSave())?.eventLog).toEqual({
-      version: 1,
+      version: 2,
       events: [],
       seq: 0,
       readSeq: 0,
