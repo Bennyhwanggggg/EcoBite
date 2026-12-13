@@ -14,6 +14,21 @@ export function isEcobitePerfEnabled(
 }
 
 /**
+ * One line, inlined into the release bundle. Launch prints it once.
+ * `inspect-android-perf-apk.mjs` searches the APK for the same text.
+ * Both full strings are written so a minified release bundle keeps only the
+ * branch for the flag it was built with.
+ */
+export const ECOBITE_PERF_BUILD_MARKER =
+  process.env.EXPO_PUBLIC_ECOBITE_PERF === '1'
+    ? 'EcoBitePerf build enabled=1'
+    : 'EcoBitePerf build enabled=0';
+
+export function logEcobitePerfBuild(): void {
+  console.info(ECOBITE_PERF_BUILD_MARKER);
+}
+
+/**
  * Calls `window.__ecobitePerf.setEnabled(true)` once the world bundle has
  * assigned it. Injected by the WebView bridge, not by the world URL.
  * WebView `injectedJavaScript` expects a trailing truthy value.

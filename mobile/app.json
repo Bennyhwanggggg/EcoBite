@@ -32,6 +32,7 @@
       "bundler": "metro"
     },
     "plugins": [
+      "./plugins/withEcobitePerfGradle",
       "expo-router",
       "expo-asset",
       "expo-font",
