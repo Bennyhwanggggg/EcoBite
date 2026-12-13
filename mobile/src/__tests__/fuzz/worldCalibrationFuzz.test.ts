@@ -64,7 +64,7 @@ function read(session: GameSession): WorldObservation {
 function fortnightOn(seed: number, diet: AttributeVector, msPerClockRead: number) {
   let session: GameSession = { ...createSession(seed), lastSimulatedAtMs: START_MS, localHour: 12 };
   session = setAttributes(session, diet);
-  session = live(session, 5);
+  session = live(session, 3);
   let weekOne: WorldObservation | null = null;
   for (let day = 1; day <= 14; day += 1) {
     const from = START_MS + (day - 1) * DAY_MS;
@@ -78,7 +78,8 @@ function fortnightOn(seed: number, diet: AttributeVector, msPerClockRead: number
     } finally {
       spy.mockRestore();
     }
-    session = live(session, 2);
+    // A short look each day. Most of what happens to a world happens while the app is closed.
+    session = live(session, 1);
     if (day === 7) weekOne = read(session);
   }
   return { weekOne: weekOne!, weekTwo: read(session) };
