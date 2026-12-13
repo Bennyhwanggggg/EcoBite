@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Remove the "Living Biosphere" badge and the drag-and-pinch hint from the title screen (2 files) (PR #54)
+
+- **What:** Remove the "Living Biosphere" badge and the drag-and-pinch hint from the title screen (2 files)
+- **Why:** What changes for the player
+- **Keep in mind:** Touched components: mobile. Top path buckets: docs (1), mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Give EcoBite a game-like design system and adopt it across the app (84 files) (PR #53)
 
 - **What:** Give EcoBite a game-like design system and adopt it across the app (84 files)
@@ -300,8 +306,3 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **Why:** Give agents a single index into PRD/principles/workflows/changelog/architecture, and keep context fresh without manual changelog toil.
 - **Keep in mind:** Pipeline actively revises **mobile** notes now; **backend** mapping is stubbed for later. Bot commits to `main` with `[agent-context][skip ci]` — do not treat that as a normal feature push. Prefer EcoBite naming only (no BiteSphere).
 
-## 2026-11-28 — Durable agent-context layout (PR #1)
-
-- **What:** Landed root `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/*`, `principles/{frontend,backend,shared}.md`, and lean `workflows/`.
-- **Why:** Portable how-to-build contract for Cursor/Codex/Claude before app scaffold exists.
-- **Keep in mind:** MVP is Three.js mobile-wrapped + single autosave + mock food/health — not Unity. Backend principles exist but services are optional until needed.
