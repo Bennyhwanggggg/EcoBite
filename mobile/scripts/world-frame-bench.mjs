@@ -31,6 +31,28 @@ const PAN_ARC_RAD = (PAN_STEP_ARC_DEG * Math.PI * PAN_FRAMES) / 180;
 /** Six days away. Catch-up integrates at most one day of ecology, which is the saved-world path. */
 const AGED_WORLD_SEC = 6 * 24 * 60 * 60;
 
+/**
+ * WORLD_FRAME_PLACED=1 fills the player's twelve places before measuring, to price a full
+ * player layer against the same budgets. The gate itself runs without it.
+ */
+const PLACED_KINDS =
+  process.env.WORLD_FRAME_PLACED === '1'
+    ? [
+        'oak-sapling',
+        'birch-sapling',
+        'pine-sapling',
+        'wildflower-patch',
+        'berry-bush',
+        'reed-bed',
+        'willow',
+        'nest-box',
+        'beehive',
+        'jetty',
+        'lookout-hide',
+        'lighthouse',
+      ]
+    : [];
+
 function repeatCount() {
   const raw = process.env.WORLD_FRAME_REPEATS;
   const n = raw == null || raw === '' ? 3 : Number(raw);
@@ -109,6 +131,11 @@ async function measure(page, url) {
   );
   await page.evaluate(() => window.__ecobitePerf.setEnabled(true));
   await page.evaluate((seconds) => window.__ecobiteDebug.simulateOfflineSeconds(seconds), AGED_WORLD_SEC);
+  if (PLACED_KINDS.length > 0) {
+    // Not part of the gate: measures a world with the player's places full.
+    const placed = await page.evaluate((kinds) => window.__ecobiteDebug.furnish(kinds), PLACED_KINDS);
+    console.error(`frame-budget placed ${placed.length} items: ${placed.map((item) => item.kind).join(', ')}`);
+  }
   await page.waitForTimeout(800);
 
   const idle = await collect(page, async () => {

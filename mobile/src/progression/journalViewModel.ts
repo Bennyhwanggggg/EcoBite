@@ -6,20 +6,17 @@ import {
 import type { MealRecord } from '../meals/types';
 import { dayKey, weekDays, type DayKey } from './calendar';
 import {
-  availableMilestones,
   ESTABLISHED_DAYS,
   GOALS,
-  MAX_PLACES,
   MILESTONE_GROUP_LABELS,
   MILESTONE_GROUPS,
+  MILESTONES,
   placesFor,
   RANKS,
   SETTLED_DAYS,
   UNLOCKS,
   unlocksAtRank,
-  WORLD_LAYER_AVAILABLE,
   type MilestoneGroup,
-  type Unlock,
 } from './catalog';
 import {
   goalProgress,
@@ -192,7 +189,7 @@ export function buildJournalModel(
     };
   });
 
-  const milestoneDefs = availableMilestones();
+  const milestoneDefs = MILESTONES;
   const species = Object.values(state.worldRecord.species);
   const rankIdx = rank.index;
 
@@ -251,7 +248,7 @@ export function buildMilestoneSections(
   const sections: MilestoneSection[] = [];
   for (const group of MILESTONE_GROUPS) {
     const rows: MilestoneRow[] = [];
-    for (const def of availableMilestones()) {
+    for (const def of MILESTONES) {
       if (def.group !== group) continue;
       const earned = state.milestones[def.id];
       const progress = def.progress(state);
@@ -386,57 +383,4 @@ export function buildFieldGuideModel(state: ProgressionState): FieldGuideModel {
   }
 
   return { recorded: pages.length, settled, established, spotted, sections };
-}
-
-export type UnlockRow = {
-  id: string;
-  name: string;
-  blurb: string;
-  kindLabel: string;
-  /** "Seed Sower, 2 rings". */
-  rankLabel: string;
-  earned: boolean;
-  accessibilityLabel: string;
-};
-
-export type UnlocksModel = {
-  earned: UnlockRow[];
-  locked: UnlockRow[];
-  places: number;
-  maxPlaces: number;
-  /** Whether earned items can be placed in the world in this build. */
-  placementAvailable: boolean;
-};
-
-function unlockKindLabel(unlock: Unlock): string {
-  if (unlock.effect.type === 'species') return 'Species';
-  return unlock.effect.kind === 'planting' ? 'Planting' : 'Structure';
-}
-
-export function buildUnlocksModel(state: ProgressionState): UnlocksModel {
-  const index = rankIndex(state);
-  const rows = UNLOCKS.map((unlock): UnlockRow => {
-    const rank = RANKS[unlock.rank]!;
-    const earned = unlock.rank <= index;
-    const rankLabel = `${rank.name}, ${plural(rank.rings, 'ring')}`;
-    const kindLabel = unlockKindLabel(unlock);
-    return {
-      id: unlock.id,
-      name: unlock.name,
-      blurb: unlock.blurb,
-      kindLabel,
-      rankLabel,
-      earned,
-      accessibilityLabel: earned
-        ? `${unlock.name}, ${kindLabel}, earned. ${unlock.blurb}`
-        : `${unlock.name}, ${kindLabel}, locked until ${rankLabel}. ${unlock.blurb}`,
-    };
-  });
-  return {
-    earned: rows.filter((row) => row.earned),
-    locked: rows.filter((row) => !row.earned),
-    places: placesFor(totalRings(state)),
-    maxPlaces: MAX_PLACES,
-    placementAvailable: WORLD_LAYER_AVAILABLE,
-  };
 }

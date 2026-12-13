@@ -26,6 +26,8 @@ import {
   type CameraAction,
   type InsightCallout,
   type InsightsSnapshot,
+  type PlacedItemSnapshot,
+  type PlacingSpot,
   type WorldToShellMessage,
 } from '../bridge/messages';
 import {
@@ -80,13 +82,17 @@ import {
   type JournalEvent,
 } from '../progression/journalEvents';
 import { observeWorld } from '../progression/observe';
+import { describeSpot, findPlaceable, placeAllowance } from '../progression/places';
 import {
   advance,
   createProgression,
+  itemPlaced,
   markSeen,
   mealCorrected,
   mealLogged,
   mealRemoved,
+  placesObserved,
+  speciesSpotted,
   worldObserved,
   worldReset,
 } from '../progression/progressionModel';
@@ -100,7 +106,15 @@ export { isLegacyExtinctSave, shouldHydrateSavedInsights };
 export type GamePhase = 'loading' | 'title' | 'tour' | 'play';
 
 /** The Journal and the sheets that open from it. */
-const JOURNAL_SHEETS: readonly SheetId[] = ['journal', 'milestones', 'field-guide', 'unlocks'];
+const JOURNAL_SHEETS: readonly SheetId[] = ['journal', 'milestones', 'field-guide', 'places'];
+
+/** The item the player is choosing a spot for, and what the world last said about the spot. */
+type PlacingState = {
+  kind: string;
+  spot: PlacingSpot | null;
+  /** The world has been asked to place it and has not answered. */
+  busy: boolean;
+};
 
 /** The journal held until the stored one has been read. Nothing is earned or written from it. */
 function blankProgression(): ProgressionState {
@@ -179,6 +193,7 @@ export function useGameController({
   const progressionReadyRef = useRef(false);
   /** False when the journal could not be read from the device: it is not written over this session. */
   const progressionWritableRef = useRef(true);
+  const placingRef = useRef<PlacingState | null>(null);
 
   const [phase, setPhaseState] = useState<GamePhase>('loading');
   const [hasSavedWorld, setHasSavedWorld] = useState(false);
@@ -197,6 +212,8 @@ export function useGameController({
   const [progression, setProgressionState] = useState<ProgressionState>(blankProgression);
   const [journalNotice, setJournalNotice] = useState<JournalNotice | null>(null);
   const [journalNewIds, setJournalNewIds] = useState<string[]>([]);
+  const [placed, setPlaced] = useState<PlacedItemSnapshot[]>([]);
+  const [placingState, setPlacingState] = useState<PlacingState | null>(null);
 
   const clearTrackedTimers = useCallback(() => {
     if (whisperTimerRef.current) {
@@ -302,6 +319,18 @@ export function useGameController({
     [commitProgress, progressContext],
   );
 
+  const setPlacing = useCallback((next: PlacingState | null) => {
+    placingRef.current = next;
+    if (mountedRef.current) setPlacingState(next);
+  }, []);
+
+  /** Put the item down without placing it. The world takes its marker away. */
+  const cancelPlacing = useCallback(() => {
+    if (!placingRef.current) return;
+    setPlacing(null);
+    bridgeRef.current?.post({ type: 'shell:placing', kind: null });
+  }, [bridgeRef, setPlacing]);
+
   /**
    * Crash-proof persistence helper:
    * - Updates `saveRef` synchronously so gameplay stays 100% live in memory.
@@ -366,6 +395,8 @@ export function useGameController({
     (next: SheetId | null) => {
       const prev = sheetRef.current;
       sheetRef.current = next;
+      // A sheet covers the world, so opening one puts down whatever was being placed.
+      if (next !== null) cancelPlacing();
       if (next === 'events' && prev !== 'events') {
         const before = saveRef.current.eventLog;
         if (mountedRef.current) {
@@ -391,7 +422,41 @@ export function useGameController({
         setSheetState(next);
       }
     },
-    [commitEventLog, persist, storeProgression],
+    [cancelPlacing, commitEventLog, persist, storeProgression],
+  );
+
+  /** Close the sheets and let the player choose a spot in the world for an unlocked item. */
+  const startPlacing = useCallback(
+    (kind: string) => {
+      if (phaseRef.current !== 'play' || !findPlaceable(kind)) return;
+      setSheet(null);
+      setPlacing({ kind, spot: null, busy: false });
+      bridgeRef.current?.post({
+        type: 'shell:placing',
+        kind,
+        allowance: placeAllowance(progressionRef.current),
+      });
+    },
+    [bridgeRef, setPlacing, setSheet],
+  );
+
+  /** Ask the world to place the held item at the marker. The world checks the spot itself. */
+  const confirmPlace = useCallback(() => {
+    const holding = placingRef.current;
+    if (!holding || holding.busy || !holding.spot?.ok) return;
+    setPlacing({ ...holding, busy: true });
+    bridgeRef.current?.post({
+      type: 'shell:place',
+      kind: holding.kind,
+      allowance: placeAllowance(progressionRef.current),
+    });
+  }, [bridgeRef, setPlacing]);
+
+  const removePlaced = useCallback(
+    (id: string) => {
+      bridgeRef.current?.post({ type: 'shell:removePlaced', id });
+    },
+    [bridgeRef],
   );
 
   /**
@@ -833,6 +898,8 @@ export function useGameController({
 
       if (message.type === 'world:ready') {
         worldReadyRef.current = true;
+        // A world that has restarted has no marker and is not holding anything.
+        setPlacing(null);
         if (phaseRef.current === 'play' || phaseRef.current === 'tour') {
           syncPlaySession();
         } else {
@@ -927,6 +994,52 @@ export function useGameController({
         return;
       }
 
+      const inWorld = phaseRef.current === 'play' || phaseRef.current === 'tour';
+
+      if (message.type === 'world:placing') {
+        const holding = placingRef.current;
+        if (holding && !holding.busy && message.spot.kind === holding.kind) {
+          setPlacing({ ...holding, spot: message.spot });
+        }
+        return;
+      }
+
+      if (message.type === 'world:placed') {
+        const holding = placingRef.current;
+        if (!message.spot.ok) {
+          // The world refused. The bar stays up and says why.
+          if (holding) setPlacing({ ...holding, spot: message.spot, busy: false });
+          return;
+        }
+        if (holding) {
+          setPlacing(null);
+          bridgeRef.current?.post({ type: 'shell:placing', kind: null });
+        }
+        if (inWorld && progressionReadyRef.current) {
+          commitProgress(itemPlaced(progressionRef.current, progressContext()));
+        }
+        return;
+      }
+
+      if (message.type === 'world:playerLayer') {
+        // The title preview is not the player's world and holds nothing of theirs.
+        if (!inWorld) return;
+        if (mountedRef.current) setPlaced(message.items);
+        if (progressionReadyRef.current) {
+          commitProgress(placesObserved(progressionRef.current, message.items, progressContext()));
+        }
+        return;
+      }
+
+      if (message.type === 'world:spotted') {
+        if (inWorld && progressionReadyRef.current) {
+          commitProgress(
+            speciesSpotted(progressionRef.current, message.speciesId, progressContext()),
+          );
+        }
+        return;
+      }
+
       if (message.type === 'world:error') {
         raiseFatalError({
           kind: 'world',
@@ -935,11 +1048,13 @@ export function useGameController({
       }
     },
     [
+      bridgeRef,
       commitProgress,
       ingestWorldCallouts,
       persist,
       progressContext,
       raiseFatalError,
+      setPlacing,
       syncPlaySession,
       syncTitlePreview,
     ],
@@ -1212,7 +1327,10 @@ export function useGameController({
       setStorageWarning(false);
       setJournalNotice(null);
       setJournalNewIds([]);
+      // What was placed belonged to the old world.
+      setPlaced([]);
     }
+    setPlacing(null);
     setSheet(null);
     setPhase('play');
 
@@ -1241,9 +1359,13 @@ export function useGameController({
     persist,
     setFatalError,
     setPhase,
+    setPlacing,
     setSheet,
     storeProgression,
   ]);
+
+  const placingItem = placingState ? findPlaceable(placingState.kind) : null;
+  const placingLine = placingState ? describeSpot(placingState.spot) : null;
 
   return {
     phase,
@@ -1261,6 +1383,21 @@ export function useGameController({
     progression,
     journalNotice,
     journalNewIds,
+    placed,
+    /** Set while the player is choosing a spot: what the placing bar shows. */
+    placing:
+      placingState && placingLine
+        ? {
+            name: placingItem?.name ?? 'Item',
+            line: placingLine.text,
+            ok: placingLine.ok,
+            busy: placingState.busy,
+          }
+        : null,
+    startPlacing,
+    confirmPlace,
+    cancelPlacing,
+    removePlaced,
     fatalError,
     retryAfterFatalError,
     startNewAfterFailedLoad,

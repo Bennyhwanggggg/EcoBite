@@ -1,5 +1,6 @@
 import type { AttributeVector } from '../attributes/types';
 import type { AnimalActivity } from './behaviour';
+import type { PlayerLayer } from './playerLayer';
 import type {
   AnimalSpeciesId,
   FloraChannelId,
@@ -601,6 +602,8 @@ export type GameSession = {
   timeAccumulator: number;
   /** Recent samples for growth charts (capped). */
   samples: SimSample[];
+  /** What the player has placed. The step never reads it. See `playerLayer.ts`. */
+  playerLayer?: PlayerLayer;
   version: 1;
 };
 
@@ -619,6 +622,8 @@ export type SerializedEcosystemState = {
   nextFloraSeq?: number;
   rngState?: number;
   migrationTimers?: Partial<Record<AnimalSpeciesId, number>>;
+  /** The player's placements. Saved under `state` so older shells pass it through untouched. */
+  playerLayer?: unknown;
 };
 
 /** Wire / autosave blob — full serializable session without runtime-only fields. */

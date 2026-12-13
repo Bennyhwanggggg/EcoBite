@@ -6,9 +6,6 @@ import type { GoalId, ProgressionState } from './types';
  * journal forward are in `progressionModel.ts`.
  */
 
-/** Placing earned items and spotting animals need the world's player layer, which arrives after the Journal. */
-export const WORLD_LAYER_AVAILABLE = false;
-
 export type Rank = {
   name: string;
   /** Rings needed to hold this rank. */
@@ -116,7 +113,7 @@ export const UNLOCKS: readonly Unlock[] = [
     name: 'Berry bush',
     rank: 5,
     effect: { type: 'place', kind: 'planting' },
-    blurb: 'A bramble for turf, meadow, forest floor and young scrub. Fruits when it thrives.',
+    blurb: 'A bilberry for turf, meadow, forest floor and young scrub. Fruits when it thrives.',
   },
   {
     id: 'beehive',
@@ -151,7 +148,7 @@ export const UNLOCKS: readonly Unlock[] = [
     name: 'Lighthouse',
     rank: 7,
     effect: { type: 'place', kind: 'structure' },
-    blurb: 'For sand, shingle or bare rock at the edge of the sea.',
+    blurb: 'For a headland or shore at the edge of the sea.',
   },
 ];
 
@@ -317,8 +314,6 @@ export type MilestoneDef = {
   rings: number;
   /** Where the journal stands against it. Earned once `value` reaches `target`. */
   progress: (state: ProgressionState) => MilestoneProgress;
-  /** Can only be earned once the world has its player layer. */
-  needsWorldLayer?: true;
 };
 
 function count(target: number, value: (state: ProgressionState) => number) {
@@ -652,7 +647,6 @@ export const MILESTONES: readonly MilestoneDef[] = [
     detail: 'Find 5 species in your world and tap them.',
     rings: 1,
     progress: count(5, speciesSpotted),
-    needsWorldLayer: true,
   },
   {
     id: 'spotted-15',
@@ -661,7 +655,6 @@ export const MILESTONES: readonly MilestoneDef[] = [
     detail: 'Find 15 species in your world and tap them.',
     rings: 2,
     progress: count(15, speciesSpotted),
-    needsWorldLayer: true,
   },
   {
     id: 'spotted-all',
@@ -670,7 +663,31 @@ export const MILESTONES: readonly MilestoneDef[] = [
     detail: 'Find every species in your field guide and tap it.',
     rings: 3,
     progress: (s) => ({ value: speciesSpotted(s), target: Math.max(1, speciesRecorded(s)) }),
-    needsWorldLayer: true,
+  },
+  // Places
+  {
+    id: 'first-place',
+    group: 'places',
+    title: 'First place',
+    detail: 'Place something you have earned in your world.',
+    rings: 1,
+    progress: count(1, (s) => s.lifetime.placed),
+  },
+  {
+    id: 'full-grown',
+    group: 'places',
+    title: 'Full grown',
+    detail: 'See a planting of yours reach its full size.',
+    rings: 1,
+    progress: flag((s) => s.lifetime.fullGrown),
+  },
+  {
+    id: 'visitors',
+    group: 'places',
+    title: 'Visitors',
+    detail: 'See visitors arrive at one of your places.',
+    rings: 1,
+    progress: flag((s) => s.lifetime.visitorsSeen),
   },
 ];
 
@@ -678,11 +695,6 @@ const MILESTONE_BY_ID = new Map(MILESTONES.map((m) => [m.id, m]));
 
 export function findMilestone(id: string): MilestoneDef | null {
   return MILESTONE_BY_ID.get(id) ?? null;
-}
-
-/** Milestones the player can earn in this build. */
-export function availableMilestones(): MilestoneDef[] {
-  return MILESTONES.filter((m) => WORLD_LAYER_AVAILABLE || !m.needsWorldLayer);
 }
 
 /** The highest rank `rings` reaches, as an index into {@link RANKS}. */

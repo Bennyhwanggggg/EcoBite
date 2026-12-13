@@ -310,5 +310,42 @@ describe('sim host fallback', () => {
     expect(really).not.toBe('feeding');
     expect(doing).toBe(really);
   });
-});
 
+  it('places and removes through the worker, and this thread’s copy of the layer follows the picture', async () => {
+    const worker = new FakeWorker();
+    const { sim } = hostWith(worker);
+    await sim.dispatch({ op: 'create', seed: 20261128, stamp, includeSession: true });
+    expect(await sim.threadSettled()).toBe('worker');
+    const allowance = { places: 3, kinds: ['stone-cairn', 'log-pile'] };
+    const turf = sim.getSession().state.terrain.tiles.filter((t) => t.biome === 'grass');
+
+    let placed = 0;
+    for (const tile of turf) {
+      const reply = await sim.dispatch({
+        op: 'place',
+        kind: placed === 0 ? 'stone-cairn' : 'log-pile',
+        gridX: tile.gx,
+        gridY: tile.gy,
+        allowance,
+        // As a live frame: only the picture comes back.
+        includeSession: false,
+      });
+      expect(reply.session).toBeUndefined();
+      if (reply.placement?.ok) placed += 1;
+      if (placed === 2) break;
+    }
+    expect(sim.getSession().playerLayer?.items.map((item) => item.id)).toEqual(['pl-1', 'pl-2']);
+
+    // The reply to a remove finds its way back, though the command names an item by id too.
+    const removed = await sim.dispatch({ op: 'removePlaced', itemId: 'pl-1', includeSession: false });
+    expect(removed.thread).toBe('worker');
+    expect(sim.getSession().playerLayer?.items.map((item) => item.id)).toEqual(['pl-2']);
+    await sim.dispatch({ op: 'removePlaced', itemId: 'pl-2', includeSession: false });
+    expect(sim.getSession().playerLayer?.items).toEqual([]);
+
+    // A new world has no layer, and this thread's copy drops the old one with it.
+    await sim.dispatch({ op: 'create', seed: 9, stamp, includeSession: false });
+    expect(sim.getSession().playerLayer).toBeUndefined();
+    expect((await sim.dispatch({ op: 'pull', includeSession: true })).session?.playerLayer).toBeUndefined();
+  });
+});

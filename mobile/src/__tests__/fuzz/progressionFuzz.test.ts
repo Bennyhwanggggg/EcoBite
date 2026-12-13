@@ -6,25 +6,29 @@ import { appendMeal, createMealRecord, NEUTRAL_ATTRIBUTES } from '../../meals/me
 import type { MealDraft, MealRecord } from '../../meals/types';
 import { sanitizeProgression } from '../../persistence/progressionStore';
 import { dayKey, isDayKey, weekOfDay } from '../../progression/calendar';
-import { findMilestone, GOAL_IDS, MAX_PLACES, placesFor, RANKS } from '../../progression/catalog';
+import type { PlacedItemSnapshot } from '../../bridge/messages';
+import { findMilestone, GOAL_IDS, MAX_PLACES, placesFor, RANKS, UNLOCKS } from '../../progression/catalog';
 import { creditFromHistory } from '../../progression/credit';
 import { describeEarned, describeEarnedNotice } from '../../progression/journalEvents';
 import {
   buildFieldGuideModel,
   buildJournalModel,
   buildMilestoneSections,
-  buildUnlocksModel,
 } from '../../progression/journalViewModel';
+import { buildPlacesModel, describeSpot, placeAllowance } from '../../progression/places';
 import {
   advance,
   createProgression,
+  itemPlaced,
   markSeen,
   MAX_TRACKED_FOODS,
   MAX_TRACKED_SPECIES,
   mealCorrected,
   mealLogged,
   mealRemoved,
+  placesObserved,
   rankIndex,
+  speciesSpotted,
   totalRings,
   worldObserved,
   worldReset,
@@ -166,6 +170,7 @@ describe('journal fuzz: whatever a player does, nothing earned is lost', () => {
     let meals: MealRecord[] = [];
     const everEarned = new Set<string>();
     const goalsThisWeek = new Map<string, Set<string>>();
+    let placed: PlacedItemSnapshot[] = [];
 
     const step = (result: ProgressResult): void => {
       const problems = findProblems(state, result);
@@ -217,9 +222,30 @@ describe('journal fuzz: whatever a player does, nothing earned is lost', () => {
         const after: MealRecord = { ...before, ...randomDraft(rng), id: before.id, at: before.at, source: before.source };
         meals = meals.map((m, j) => (j === index ? after : m));
         step(mealCorrected(state, before, after, { ...ctx, meals }));
-      } else if (roll < 0.85) {
+      } else if (roll < 0.78) {
         const worldDay = Math.floor(Math.max(0, now - worldCreatedAt) / DAY);
         step(worldObserved(state, randomWorld(rng, worldDay), ctx));
+      } else if (roll < 0.81) {
+        // The player taps an animal: sometimes one the guide has, sometimes junk.
+        const tapped = rng() < 0.9 ? SPECIES[Math.floor(rng() * SPECIES.length)]! : ['', '__proto__', 'x'.repeat(70)][Math.floor(rng() * 3)]!;
+        step(speciesSpotted(state, tapped, ctx));
+      } else if (roll < 0.85) {
+        // The player places what the Journal allows, or the world reports how the places are doing.
+        const allowance = placeAllowance(state);
+        expect(allowance.places).toBe(placesFor(totalRings(state)));
+        if (placed.length < allowance.places && allowance.kinds.length > 0 && rng() < 0.6) {
+          const kind = allowance.kinds[Math.floor(rng() * allowance.kinds.length)]!;
+          placed = [
+            ...placed,
+            { id: `pl-${i}`, kind, gridX: 1, gridY: 1, growth: rng(), vitality: rng(), flowering: 0, fruiting: 0, visitors: 0 },
+          ];
+          step(itemPlaced(state, ctx));
+        } else {
+          placed = placed
+            .filter(() => rng() < 0.9)
+            .map((item) => ({ ...item, growth: Math.min(1, item.growth + rng() * 0.4), vitality: rng(), visitors: Math.floor(rng() * 4) }));
+          step(placesObserved(state, placed, ctx));
+        }
       } else if (roll < 0.95) {
         step(advance(state, ctx, { visit: rng() < 0.5 }));
       } else if (roll < 0.97) {
@@ -227,6 +253,7 @@ describe('journal fuzz: whatever a player does, nothing earned is lost', () => {
         const before = state;
         worldCreatedAt = now;
         meals = [];
+        placed = [];
         state = worldReset(state, { seed: seed + i, createdAt: now });
         expect(totalRings(state)).toBe(totalRings(before));
         expect(state.milestones).toEqual(before.milestones);
@@ -260,8 +287,11 @@ describe('journal fuzz: whatever a player does, nothing earned is lost', () => {
         expect(rows.filter((r) => r.earned)).toHaveLength(Object.keys(state.milestones).length);
         const guide = buildFieldGuideModel(state);
         expect(guide.recorded).toBe(Object.keys(state.worldRecord.species).length);
-        const unlocks = buildUnlocksModel(state);
-        expect(unlocks.earned.length + unlocks.locked.length).toBe(14);
+        const places = buildPlacesModel(state, placed);
+        expect(places.ready.length + places.locked.length).toBe(UNLOCKS.length);
+        expect(places.used).toBeLessThanOrEqual(places.places);
+        expect(places.inWorld.every((row) => row.status.length > 0 && !/undefined|NaN/.test(row.status))).toBe(true);
+        expect(describeSpot({ kind: places.ready[0]?.kind ?? 'oak-sapling', ok: true, ground: 'turf' }).ok).toBe(true);
       }
     }
     // A long, busy run earns something: the rules are reachable, not just safe.

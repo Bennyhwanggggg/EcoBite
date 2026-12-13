@@ -5,21 +5,12 @@ import { DIET_PRESETS } from '../attributes/types';
 import { WILDLIFE_ROSTER } from '../insights/insightsModel';
 import { NEUTRAL_ATTRIBUTES } from '../meals/mealModel';
 import type { MealRecord } from '../meals/types';
-import {
-  availableMilestones,
-  ESTABLISHED_DAYS,
-  MILESTONES,
-  RANKS,
-  SETTLED_DAYS,
-  UNLOCKS,
-  WORLD_LAYER_AVAILABLE,
-} from './catalog';
+import { ESTABLISHED_DAYS, MILESTONES, RANKS, SETTLED_DAYS, UNLOCKS } from './catalog';
 import {
   buildFieldGuideModel,
   buildJournalModel,
   buildMilestoneSections,
   buildRankModel,
-  buildUnlocksModel,
   formatEarnedDate,
 } from './journalViewModel';
 import { createProgression, mealLogged, worldObserved } from './progressionModel';
@@ -84,7 +75,7 @@ describe('the Journal sheet', () => {
     expect(model.goals).toHaveLength(3);
     expect(model.goals.every((g) => !g.done && g.value === 0 && g.percent === 0)).toBe(true);
     expect(model.milestonesEarned).toBe(0);
-    expect(model.milestonesTotal).toBe(availableMilestones().length);
+    expect(model.milestonesTotal).toBe(MILESTONES.length);
     expect(model.unlocksTotal).toBe(UNLOCKS.length);
   });
 
@@ -149,10 +140,10 @@ describe('the Journal sheet', () => {
 });
 
 describe('the Milestones sheet', () => {
-  it('lists every milestone a player can earn in this build, grouped, with what each takes', () => {
+  it('lists every milestone a player can earn, grouped, with what each takes', () => {
     const sections = buildMilestoneSections(createProgression(WORLD, MONDAY), MONDAY);
     const rows = sections.flatMap((s) => s.rows);
-    expect(rows.map((r) => r.id).sort()).toEqual(availableMilestones().map((m) => m.id).sort());
+    expect(rows.map((r) => r.id).sort()).toEqual(MILESTONES.map((m) => m.id).sort());
     expect(sections.map((s) => s.title)).toEqual([
       'Logging',
       'Variety',
@@ -160,7 +151,9 @@ describe('the Milestones sheet', () => {
       'Rhythm',
       'Your world',
       'Field guide',
+      'Places',
     ]);
+    expect(rows).toHaveLength(41);
     expect(rows.every((r) => !r.earned && r.earnedLabel === null && !r.isNew)).toBe(true);
     const fifty = rows.find((r) => r.id === 'meals-50')!;
     expect(fifty).toMatchObject({ progressLabel: '0 of 50', percent: 0, ringsLabel: '2 rings' });
@@ -169,9 +162,17 @@ describe('the Milestones sheet', () => {
     );
     // A milestone that is a single event has no count to show.
     expect(rows.find((r) => r.id === 'recovery')!.progressLabel).toBeNull();
-    // Milestones that need the world's player layer stay out until it exists.
-    expect(rows.some((r) => r.id === 'spotted-5')).toBe(WORLD_LAYER_AVAILABLE);
-    expect(MILESTONES.some((m) => m.id === 'spotted-5')).toBe(true);
+    // Tapping animals and placing items have milestones of their own.
+    expect(rows.filter((r) => r.id.startsWith('spotted-')).map((r) => r.id)).toEqual([
+      'spotted-5',
+      'spotted-15',
+      'spotted-all',
+    ]);
+    expect(sections[sections.length - 1]!.rows.map((r) => r.id)).toEqual([
+      'first-place',
+      'full-grown',
+      'visitors',
+    ]);
   });
 
   it('puts earned milestones first with their date, and flags the ones that are new', () => {
@@ -265,40 +266,5 @@ describe('the field guide', () => {
       ['alpine_ibex', 'Alpine ibex', 'Wildlife'],
       ['marmot', 'Marmot', 'Wildlife'],
     ]);
-  });
-});
-
-describe('what the ranks unlock', () => {
-  it('lists everything as still to earn for a Visitor', () => {
-    const model = buildUnlocksModel(createProgression(WORLD, MONDAY));
-    expect(model.earned).toEqual([]);
-    expect(model.locked).toHaveLength(UNLOCKS.length);
-    expect(model.places).toBe(0);
-    expect(model.placementAvailable).toBe(WORLD_LAYER_AVAILABLE);
-    expect(model.locked[0]).toMatchObject({
-      name: 'Wildflower patch',
-      kindLabel: 'Planting',
-      rankLabel: 'Seed Sower, 2 rings',
-      earned: false,
-    });
-    expect(model.locked[0]!.accessibilityLabel).toMatch(
-      /^Wildflower patch, Planting, locked until Seed Sower, 2 rings\./,
-    );
-  });
-
-  it('moves an item to earned at its rank and keeps it there', () => {
-    const state = { ...createProgression(WORLD, MONDAY), weeklyRings: 13 };
-    const model = buildUnlocksModel(state);
-    expect(model.earned.map((r) => r.id)).toEqual([
-      'wildflower-patch',
-      'stone-cairn',
-      'birch-sapling',
-      'log-pile',
-      'oak-sapling',
-      'nest-box',
-    ]);
-    expect(model.places).toBe(3);
-    expect(model.earned.every((r) => r.earned)).toBe(true);
-    expect(model.earned[1]).toMatchObject({ kindLabel: 'Structure' });
   });
 });

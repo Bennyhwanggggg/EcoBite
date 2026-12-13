@@ -1356,4 +1356,190 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, 90_000);
+
+  it.each([
+    ['on the sim worker', 'worker'],
+    ['on the main thread, where no worker can start', 'main'],
+  ] as const)('Journey 15: placing what was earned, from the marker to a cold restart, %s', async (_where, simThread) => {
+    type Tile = { gx: number; gy: number; x: number; z: number; biome: string };
+    type PlaceWindow = {
+      __ecobiteDebug: {
+        getSession: () => {
+          state: { terrain: { width: number; tiles: Tile[] }; floraStands: { id: string }[]; entities: unknown[] };
+          playerLayer?: { items: { id: string; kind: string; gridX: number; gridY: number }[] };
+        };
+        advanceSeconds: (s: number) => Promise<void>;
+      };
+      __ecobiteWorld: {
+        setPose: (pose: { panX: number; panZ: number }) => void;
+        tileAtScreenCentre: () => { gridX: number; gridY: number } | null;
+        placedStats: () => { structures: number; visitors: number; markerVisible: boolean };
+        floraDrawnParts: () => { id: string }[];
+      };
+      __ecobiteSimThread?: string;
+      __ecobiteSimThreadReason?: string;
+    };
+    type Spot = Extract<WorldToShellMessage, { type: 'world:placing' }>['spot'];
+    const SEED_SOWER = { places: 2, kinds: ['stone-cairn', 'wildflower-patch'] };
+
+    await bootWorldPage({ noWorker: simThread === 'main' });
+    await page.waitForFunction(
+      (reason) => (window as unknown as PlaceWindow).__ecobiteSimThreadReason === reason,
+      simThread === 'worker' ? 'started' : 'unavailable',
+      { timeout: 20_000 },
+    );
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({ type: 'shell:load', session: null, environment: { seed: 20261128 }, nowMs: Date.now() });
+
+    const stats = () => page.evaluate(() => (window as unknown as PlaceWindow).__ecobiteWorld.placedStats());
+    const layer = () =>
+      page.evaluate(() => (window as unknown as PlaceWindow).__ecobiteDebug.getSession().playerLayer?.items ?? []);
+    const lastOf = <T extends WorldToShellMessage['type']>(type: T) =>
+      [...worldMessages].reverse().find((m): m is Extract<WorldToShellMessage, { type: T }> => m.type === type);
+    const tilesOf = (biome: string) =>
+      page.evaluate(
+        (wanted) =>
+          (window as unknown as PlaceWindow).__ecobiteDebug
+            .getSession()
+            .state.terrain.tiles.filter((t) => t.biome === wanted)
+            .map((t) => ({ gx: t.gx, gy: t.gy, x: t.x, z: t.z, biome: t.biome })),
+        biome,
+      );
+    /** Pan so a tile sits under the marker, as a player's drag would leave it. */
+    const lookAt = async (tile: Tile) => {
+      const centre = await page.evaluate((t) => {
+        const w = (window as unknown as PlaceWindow).__ecobiteWorld;
+        w.setPose({ panX: t.x * 2.4, panZ: t.z * 2.4 });
+        return w.tileAtScreenCentre();
+      }, tile);
+      expect(centre).toEqual({ gridX: tile.gx, gridY: tile.gy });
+    };
+    /** Hold `kind` over a tile and read what the world says about it. */
+    const ask = async (kind: string, tile: Tile): Promise<Spot> => {
+      await lookAt(tile);
+      worldMessages.length = 0;
+      await postFromShell({ type: 'shell:placing', kind, allowance: SEED_SOWER });
+      await expect.poll(() => lastOf('world:placing')?.spot.kind, { timeout: 5_000 }).toBe(kind);
+      return lastOf('world:placing')!.spot;
+    };
+    const firstGoodSpot = async (kind: string, skip?: Tile): Promise<Tile> => {
+      for (const tile of (await tilesOf('grass')).filter((t, i) => i % 7 === 0)) {
+        if (skip && tile.gx === skip.gx && tile.gy === skip.gy) continue;
+        if ((await ask(kind, tile)).ok) return tile;
+      }
+      throw new Error(`no spot found for ${kind}`);
+    };
+
+    // Nothing is placed in a new world, and no marker is drawn until the player holds something.
+    expect(await layer()).toEqual([]);
+    expect(await stats()).toMatchObject({ structures: 0, markerVisible: false });
+
+    // The sea refuses, with the reason, and the marker shows on the tile all the same.
+    const sea = (await tilesOf('open_ocean'))[0]!;
+    expect(await ask('stone-cairn', sea)).toMatchObject({ ok: false, reason: 'sea', region: 'marine' });
+    expect((await stats()).markerVisible).toBe(true);
+    // An item the Journal has not unlocked is refused whatever the ground.
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:placing', kind: 'lighthouse', allowance: SEED_SOWER });
+    expect(lastOf('world:placing')?.spot).toMatchObject({ ok: false, reason: 'not-unlocked' });
+
+    // A cairn on turf: asked for at the marker, placed by the world, drawn, and saved.
+    const cairnTile = await firstGoodSpot('stone-cairn');
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:place', kind: 'stone-cairn', allowance: SEED_SOWER });
+    await expect.poll(() => lastOf('world:placed')?.spot.ok, { timeout: 10_000 }).toBe(true);
+    expect(lastOf('world:placed')!.item).toMatchObject({ id: 'pl-1', kind: 'stone-cairn', gridX: cairnTile.gx, gridY: cairnTile.gy });
+    expect(lastOf('world:playerLayer')!.items.map((item) => item.kind)).toEqual(['stone-cairn']);
+    await expect.poll(async () => (await stats()).structures, { timeout: 5_000 }).toBe(1);
+    await expect.poll(() => lastOf('world:autosave') !== undefined, { timeout: 10_000 }).toBe(true);
+    // The tile is taken now, and the bar would say so.
+    expect(lastOf('world:placing')?.spot).toMatchObject({ ok: false, reason: 'occupied' });
+
+    // A wildflower patch is a planting: it is drawn by the flora renderer, as one more daisy.
+    const floraBefore = await page.evaluate(
+      () => (window as unknown as PlaceWindow).__ecobiteDebug.getSession().state.floraStands.length,
+    );
+    const animalsBefore = await page.evaluate(
+      () => (window as unknown as PlaceWindow).__ecobiteDebug.getSession().state.entities.length,
+    );
+    await firstGoodSpot('wildflower-patch', cairnTile);
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:place', kind: 'wildflower-patch', allowance: SEED_SOWER });
+    await expect.poll(() => lastOf('world:placed')?.spot.ok, { timeout: 10_000 }).toBe(true);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            (window as unknown as PlaceWindow).__ecobiteWorld.floraDrawnParts().some((p) => p.id === 'placed:pl-2'),
+          ),
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+    // It is not one of the world's own plants, and placing made no animal.
+    const session = await page.evaluate(() => {
+      const s = (window as unknown as PlaceWindow).__ecobiteDebug.getSession();
+      return {
+        flora: s.state.floraStands.length,
+        ownPlaced: s.state.floraStands.filter((f) => f.id.startsWith('placed:')).length,
+        animals: s.state.entities.length,
+      };
+    });
+    expect(session.ownPlaced).toBe(0);
+    expect(Math.abs(session.flora - floraBefore)).toBeLessThanOrEqual(6);
+    expect(Math.abs(session.animals - animalsBefore)).toBeLessThanOrEqual(6);
+
+    // Both places are in use: a third is refused by the world itself.
+    const elsewhere = (await tilesOf('grass')).find(
+      (t) => !(t.gx === cairnTile.gx && t.gy === cairnTile.gy) && t.gx % 5 === 2,
+    )!;
+    expect(await ask('stone-cairn', elsewhere)).toMatchObject({ ok: false, reason: 'no-places-left' });
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:place', kind: 'stone-cairn', allowance: SEED_SOWER });
+    await expect.poll(() => lastOf('world:placed')?.spot.reason, { timeout: 10_000 }).toBe('no-places-left');
+    expect(await layer()).toHaveLength(2);
+
+    // Putting the item down takes the marker away.
+    await postFromShell({ type: 'shell:placing', kind: null });
+    expect((await stats()).markerVisible).toBe(false);
+
+    // A cold restart: the save carries the places, and the world draws them again.
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:requestAutosave' });
+    await expect.poll(() => lastOf('world:autosave') !== undefined, { timeout: 10_000 }).toBe(true);
+    const saved = lastOf('world:autosave')!.session;
+    expect((saved.state as { playerLayer?: { items: unknown[] } }).playerLayer?.items).toHaveLength(2);
+
+    await bootWorldPage({ noWorker: simThread === 'main' });
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    const anchor = saved.lastSimulatedAtMs ?? Date.now();
+    await postFromShell({ type: 'shell:load', session: saved, environment: { seed: 20261128 }, savedAtMs: anchor, nowMs: anchor });
+    await expect.poll(() => lastOf('world:playerLayer')?.items.length, { timeout: 10_000 }).toBe(2);
+    expect((await layer()).map((item) => [item.id, item.kind, item.gridX, item.gridY])).toEqual([
+      ['pl-1', 'stone-cairn', cairnTile.gx, cairnTile.gy],
+      ['pl-2', 'wildflower-patch', expect.any(Number), expect.any(Number)],
+    ]);
+    await expect.poll(async () => (await stats()).structures, { timeout: 5_000 }).toBe(1);
+
+    // Removing frees the place, and the cairn is no longer drawn.
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:removePlaced', id: 'pl-1' });
+    await expect.poll(() => lastOf('world:playerLayer')?.items.map((i) => i.id), { timeout: 10_000 }).toEqual(['pl-2']);
+    await expect.poll(async () => (await stats()).structures, { timeout: 5_000 }).toBe(0);
+
+    // A world reset starts with nothing placed.
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:reset', seed: 9001 });
+    await expect.poll(() => lastOf('world:playerLayer')?.items.length, { timeout: 10_000 }).toBe(0);
+    expect(await layer()).toEqual([]);
+
+    const glError = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const gl = canvas?.getContext('webgl2') || canvas?.getContext('webgl');
+      return gl ? gl.getError() : -1;
+    });
+    expect(glError).toBe(0);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
 });

@@ -2,7 +2,7 @@
 
 How EcoBite rewards a player: weekly goals, one-off milestones, a rank, a field guide, and what each rank unlocks for their world. Why it is shaped this way is in the research summary at the end. The code is in [`mobile/src/progression/`](../mobile/src/progression/).
 
-This page describes what is built. Placing unlocked items in the world is designed and not built yet: see [What is not built yet](#what-is-not-built-yet).
+This page describes what is built, including [placing what was earned](#placing) in the world.
 
 ## Rules that hold everywhere
 
@@ -21,7 +21,7 @@ This page describes what is built. Placing unlocked items in the world is design
 | Weekly goal | Three a week, one ring each, all optional. |
 | Milestone | A one-off achievement, one to three rings. |
 | Steward rank | Set by total rings. Each rank unlocks two items and more places. |
-| Place | A slot for one placed item in the world. Not usable yet. |
+| Place | A slot for one placed item in the world. |
 | Field guide | A page per animal species recorded in the player's world. |
 
 ### Ranks
@@ -63,7 +63,7 @@ Turn the tide replaces Lively days or Green days when the week's first look at t
 
 ### Milestones
 
-Thirty-five can be earned today.
+Forty-one can be earned.
 
 | Group | Milestones (rings) |
 | --- | --- |
@@ -72,9 +72,8 @@ Thirty-five can be earned today.
 | Diet over time | 10, 50, 150 world-friendly meals (1, 2, 3). Lighter week, Lighter month: 7 and 30 days on which the meals that shape the world now, taken together, are lighter than the balanced plate, with at least 3 meals counting (2, 3) |
 | Rhythm | 1, 4, 12, 26 steady weeks, not necessarily in a row (1, 2, 3, 3). 30, 100 logging days (1, 2). Welcome back: a meal after 7 or more days without one (1) |
 | Your world | World 7, 30, 100 days old (1, 2, 3). Lively world: 115 animals (1). Teeming world: 136 animals (2). 7, 30 lively days (1, 3). 7 teeming days (2). Recovery: a lively world that fell to 110 animals or fewer is back at 115 (2). Clear pond: back to Oxygenated after a low-oxygen watch (1) |
-| Field guide | 10 settled (1). All settled (2). All established (3) |
-
-Three more, for spotting animals by tapping them, are defined and hidden until the world can report a tap.
+| Field guide | 10 settled (1). All settled (2). All established (3). 5, 15 spotted (1, 2). All spotted (3) |
+| Places | First place: something placed (1). Full grown: a planting seen at full size (1). Visitors: visitors seen at a place (1) |
 
 Until a meal has been logged in a world, that world's condition is not the player's doing and earns nothing. Visits and the field guide count from the start.
 
@@ -106,14 +105,15 @@ A page for each animal species recorded in the player's world, grouped by habita
 | Recorded | The species is present |
 | Settled | Present on 7 days the player visited |
 | Established | Present on 30 days the player visited |
-| Spotted | The player tapped one in the world. Not built yet |
+| Spotted | The player tapped one in the world |
 
 A species the world can no longer feed stops counting days until it returns.
 
 ## Where it lives
 
 - **Dock.** A fifth item, Journal. The five labels are one word each (Meals, Scan, Health, Insights, Journal), with the full names kept for screen readers, so five fit on a 360pt phone. A label never wraps: at a large system font it shrinks to fit, by at most a quarter.
-- **Sheets.** `JournalSheet` (rank, this week, record), and from it `MilestonesSheet`, `FieldGuideSheet` and `UnlocksSheet`. Each closes back to the Journal.
+- **Sheets.** `JournalSheet` (rank, this week, record), and from it `MilestonesSheet`, `FieldGuideSheet` and `PlacesSheet`. Each closes back to the Journal.
+- **Placing bar.** `PlacingBar` takes the dock's place while the player chooses a spot. Nothing else is added to the HUD.
 - **Bell.** Category `journal` in the event log.
 - **Meals sheet.** A note at the top, once, for what the meal just logged earned.
 - **Settings.** The reset notice says the Journal keeps what was earned.
@@ -122,13 +122,14 @@ A species the world can no longer feed stops counting days until it returns.
 
 Key `ecobite:progression`, apart from the game save (`persistence/progressionStore.ts`). JSON, version 1.
 
-- `lifetime`: meals, foods, logging days, steady weeks, lighter days, visits. Survives a world reset.
+- `lifetime`: meals, foods, logging days, steady weeks, lighter days, visits, how many items have been placed, and whether a full-grown planting and visitors have been seen. Survives a world reset.
 - `week`: the current week's key, its world goal, and the days counted toward world goals. Goals that depend on meals are worked out from the meal history each time, so a corrected or removed meal shows at once.
 - `worldRecord`: the world's age, lively and teeming days, the most animals seen, and the field guide. Belongs to one world.
 - `milestones`: id, when, and whether it was credited from history.
 - Rank, places and the unlock list are worked out from rings and are not stored.
+- What is placed is not in the journal. It is saved with the world, in the game save's session.
 
-**A world reset** keeps everything earned (rings, rank, unlocks, every milestone) and starts `worldRecord` again.
+**A world reset** keeps everything earned (rings, rank, unlocks, every milestone) and starts `worldRecord` again. What was placed goes with the old world, and the places are free to fill in the new one.
 
 **Credit for history.** A player with a save and no journal gets one built on first launch: their saved meals are replayed through the same rules, each at the time it was logged, and the world adds its age and what it shows now. They hold exactly what those meals would have earned. What the save cannot show (which days the world was lively) is not invented. Credited milestones are marked as such, nothing is flagged as new, and one row behind the bell says what was credited.
 
@@ -137,13 +138,42 @@ Key `ecobite:progression`, apart from the game save (`persistence/progressionSto
 ## Extending it
 
 - **A new milestone or goal:** add it to `catalog.ts`. Ids are saved, so never reuse or rename one. An id a build does not know is dropped on load, so its rings stop counting.
-- **A new unlock:** add it to `UNLOCKS` with a rank. An unlock's `effect` is `place` today. `species` is reserved for "this species may arrive once earned": the type and the Unlocks sheet accept it, and nothing in the world acts on it.
+- **A new unlock:** add it to `UNLOCKS` with a rank, and under the same id to `PLACED_SPECS` in the world's [`playerLayer.ts`](../mobile/world/src/sim/playerLayer.ts) with its ground, wetness and region. A planting names a species the world already grows. A structure also needs a shape in [`playerPlaces.ts`](../mobile/world/src/render/playerPlaces.ts). `placementContract.test.ts` fails if the two lists differ. An unlock's `effect` is `place` today. `species` is reserved for "this species may arrive once earned": the type and the Places sheet accept it, and nothing in the world acts on it.
 - **Thresholds:** `LIVELY_ANIMALS`, `TEEMING_ANIMALS` and `GREEN_FOREST_PCT` in `catalog.ts`, checked against the simulation by the calibration fuzz test.
+
+## Placing
+
+A rank gives the player places, and items to put in them: seven plantings and seven small structures. The Places sheet lists what is in the world, what is ready to place and what is still locked.
+
+**How it goes.** The player picks an unlocked item in the Places sheet. The sheet closes, a marker appears at the middle of the screen, and the placing bar says whether the tile under it will take the item and, if not, why. They pan the world under the marker and tap Place here. Removing is in the Places sheet, with a second tap to confirm.
+
+**Three rules it keeps.** These are the saved rules about the world, bent in letter and not in substance.
+
+1. **The generated world never changes because of a placement.** Placed items are a list on the session beside the world's state (`session.playerLayer`). The simulation step never reads it, and nothing in it draws a random number. A fuzz test steps the same world with and without placements and requires every other field to be equal.
+2. **Placements feed nothing back.** They are not land cover, forage, carrying capacity or anything the insights count. Nobody can plant their way to a healthy world. An animal does not eat a placed plant.
+3. **Placements obey the ecology rules.** The world refuses a spot, with a reason, when any of these fails. They are listed in [World ecology rules](world-ecology-rules.md#what-the-player-places).
+
+**How a planting lives.** Its vitality eases, over about two hours, toward where the diet's live drivers put it: land use, pollution and recovery (`dietVitality`). A plant-forward plate holds it near 0.9, a balanced one just over 0.6, and red meat every meal near 0.2. At 0.6 and above it thrives, flowers and fruits on its species' own calendar, and has visitors. At 0.3 and below it stops growing. It grows only while it is doing well, over one to six real days by kind, time away included, and it never shrinks or dies. If lava, sea, snow or bare rock takes the ground under it, it goes dormant and comes back when the ground does.
+
+**Visitors** are drawn at a place when a condition in the world holds: butterflies at flowers in bloom, dragonflies at reeds while the pond holds oxygen, a songbird at a nest box when the world has six or more, bees at a hive while enough of the world's plants are in flower. They are not animals in the simulation.
+
+**Where the code is.**
+
+| Part | File |
+| --- | --- |
+| What can go where, how it lives, save and restore | [`world/src/sim/playerLayer.ts`](../mobile/world/src/sim/playerLayer.ts) |
+| The worker's `place` and `removePlaced` commands, and the layer in the picture | [`world/src/sim/simThread.ts`](../mobile/world/src/sim/simThread.ts) |
+| The marker, the spot under it, and what the shell is told | [`world/src/placing.ts`](../mobile/world/src/placing.ts) |
+| Structures, visitors and the marker, drawn | [`world/src/render/playerPlaces.ts`](../mobile/world/src/render/playerPlaces.ts) |
+| What the Journal allows, the wording, the Places sheet's model | [`src/progression/places.ts`](../mobile/src/progression/places.ts) |
+
+The Journal decides how many places there are and which items are unlocked, and sends that allowance with every request. The world checks it again on its side, so the limit holds even if the shell is wrong.
+
+**Cost.** A planting is drawn as one more stand of a species the world already grows, in that species' existing batch, so it adds no draw call while the species is alive in the world. All structures are one merged mesh, all visitors one instanced mesh, and the marker is one more while placing: three draw calls at most.
 
 ## What is not built yet
 
-- **Placing.** The Unlocks sheet lists what each rank has earned and says placing arrives later. The design keeps placed items as the player's own layer: the generated world never changes because of them, they feed nothing back into the simulation, and a planting is checked by the same ground rules as generated plants.
-- **Spotted** stamps and milestones, which need the world to report a tapped animal.
+- **Species as rank rewards.** An unlock that lets a species arrive once earned. The catalogue type exists and nothing in the world acts on it.
 - **A celebration animation** and a tour step for the Journal.
 
 ## Tests
@@ -153,8 +183,12 @@ Key `ecobite:progression`, apart from the game save (`persistence/progressionSto
 | `src/progression/*.test.ts` | The rules: goals, week rollover, milestones, ranks, removal and correction, world readings, recovery, credit, wording, view models |
 | `src/persistence/progressionStore.test.ts` | Own key, single-flight writes, disk-full, sanitising, another world's journal |
 | `src/state/journalController.test.tsx` | The controller: first meal, credit once, rebuild, unreadable journal left alone, preview not counted, reset, week rollover, welcome back |
-| `src/ui/sheets/JournalSheets.test.tsx`, `src/ui/HudChrome.test.tsx` | Every sheet and the five-item dock, in light and dark, at 360, 390 and 430pt |
-| `src/__tests__/fuzz/progressionFuzz.test.ts` | 12,000 random steps: rings, ranks and milestones never fall, nothing is earned twice, stored journals come back as saved, damaged ones never throw |
+| `src/state/placingController.test.tsx` | Placing from the shell: what is sent, the spot shown, one request per tap, a refusal keeps the bar up, cancel, any sheet puts the item down, removing, Spotted, the title preview counts for nothing, reset |
+| `src/progression/places.test.ts`, `placementContract.test.ts` | The allowance per rank, a line for every refusal, how a placed item is described, the three Places milestones. The shell and the world name the same items, reasons and number of places |
+| `world/src/sim/playerLayer.test.ts`, `world/src/placing.test.ts`, `world/src/render/playerPlaces.test.ts` | Every refusal, growth and wilting, one long step equal to many short ones, dormancy, save and restore, the worker's commands. The marker and what the shell is told. One mesh for structures, visitors capped at 36 and still when motion is reduced, plantings adding no species to the flora batches |
+| `world/src/__tests__/fuzz/playerLayerFuzz.test.ts` | 12,500 random placements on five worlds: none where ground, water, region or lava forbid it. The world equal with and without placements through steps, diet changes, time away and a save. The same growth on a fast phone and a slow one |
+| `src/ui/sheets/JournalSheets.test.tsx`, `src/ui/HudChrome.test.tsx` | Every sheet, the five-item dock and the placing bar, in light and dark, at 360, 390 and 430pt |
+| `src/__tests__/fuzz/progressionFuzz.test.ts` | 12,000 random steps, placing and tapping animals among them: rings, ranks and milestones never fall, nothing is earned twice, stored journals come back as saved, damaged ones never throw |
 | `src/__tests__/fuzz/worldCalibrationFuzz.test.ts` | The world thresholds against a fortnight of real simulation on three diets, two seeds, a fast phone and a slow one |
 | `src/__tests__/journeys/mobileUserJourneys.test.tsx`, Journey 14 | New player to first rank, the note in Meals, the bell row, every sheet, dark theme, relaunch, world reset |
 | `src/__tests__/journeys/dockFitJourney.test.ts` | Dock label widths measured in a browser with the bundled font, at the largest HUD text size |

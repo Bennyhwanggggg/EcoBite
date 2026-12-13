@@ -20,7 +20,7 @@ import { MealEntrySheet } from '../ui/sheets/MealEntrySheet';
 import { MealHistorySheet } from '../ui/sheets/MealHistorySheet';
 import { MilestonesSheet } from '../ui/sheets/MilestonesSheet';
 import { SettingsSheet } from '../ui/sheets/SettingsSheet';
-import { UnlocksSheet } from '../ui/sheets/UnlocksSheet';
+import { PlacesSheet } from '../ui/sheets/PlacesSheet';
 
 export default function HomeScreen() {
   const { colors, scheme } = useTheme();
@@ -38,6 +38,12 @@ export default function HomeScreen() {
     eventLog,
     eventsNewSinceSeq,
     progression,
+    placed,
+    placing,
+    startPlacing,
+    confirmPlace,
+    cancelPlacing,
+    removePlaced,
     journalNotice,
     journalNewIds,
     fatalError,
@@ -91,6 +97,11 @@ export default function HomeScreen() {
             eventLog={eventLog}
             onControlCamera={controlCamera}
             onOpen={setSheet}
+            placing={
+              placing
+                ? { ...placing, onCancel: cancelPlacing, onConfirm: confirmPlace }
+                : null
+            }
           />
         ) : null}
 
@@ -208,7 +219,8 @@ export default function HomeScreen() {
             onClose={() => setSheet(null)}
             onOpenMilestones={() => setSheet('milestones')}
             onOpenFieldGuide={() => setSheet('field-guide')}
-            onOpenUnlocks={() => setSheet('unlocks')}
+            onOpenPlaces={() => setSheet('places')}
+            placedCount={placed.length}
           />
         ) : null}
 
@@ -230,8 +242,15 @@ export default function HomeScreen() {
           />
         ) : null}
 
-        {sheet === 'unlocks' ? (
-          <UnlocksSheet visible progression={progression} onClose={() => setSheet('journal')} />
+        {sheet === 'places' ? (
+          <PlacesSheet
+            visible
+            progression={progression}
+            placed={placed}
+            onClose={() => setSheet('journal')}
+            onPlace={startPlacing}
+            onRemove={removePlaced}
+          />
         ) : null}
 
         {sheet === 'events' ? (

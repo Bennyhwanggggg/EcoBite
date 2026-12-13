@@ -40,6 +40,7 @@ import {
 import {
   MARINE_SPECIES_IDS,
 } from './marineSpecies';
+import { copyPlayerLayer, sanitizePlayerLayer } from './playerLayer';
 import {
   ANIMAL_SPECIES,
   isAnimalSpecies,
@@ -618,6 +619,7 @@ export function serializeSession(
       nextFloraSeq: session.state.nextFloraSeq ?? floraStands.length + 1,
       rngState: session.state.rngState,
       migrationTimers: { ...session.state.migrationTimers },
+      ...(session.playerLayer ? { playerLayer: copyPlayerLayer(session.playerLayer) } : {}),
     },
     samples: session.samples.map((s) => ({
       simTime: s.simTime,
@@ -770,6 +772,8 @@ export function deserializeSession(raw: unknown): GameSession {
     migrationTimers: sanitizeMigrationTimers(blob.state?.migrationTimers),
   };
 
+  const playerLayer = sanitizePlayerLayer(blob.state?.playerLayer, terrain, simTime);
+
   return {
     worldSeed: seed,
     simTime,
@@ -780,6 +784,7 @@ export function deserializeSession(raw: unknown): GameSession {
     state,
     timeAccumulator: 0,
     samples: sanitizeSamples(blob.samples),
+    ...(playerLayer ? { playerLayer } : {}),
     version: 1,
   };
 }

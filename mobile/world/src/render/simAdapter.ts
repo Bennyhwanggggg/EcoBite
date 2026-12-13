@@ -13,6 +13,7 @@ import {
 } from '../sim/flora';
 import { DEFAULT_LAND_COVER } from '../sim/landCover';
 import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
+import type { PlayerLayer } from '../sim/playerLayer';
 import { createTerrainGrid } from '../sim/terrain';
 import type {
   AnimalEntity,
@@ -74,6 +75,8 @@ export type WorldVisualSnapshot = {
   marineState?: MarineWaterState;
   effectiveAttributes?: AttributeVector;
   season?: SeasonName;
+  /** What the player has placed. Present in every picture of a session that has a layer. */
+  playerLayer?: PlayerLayer;
   /** When true (initial boot / load / reset), snap visual buffers instead of lerping from prior state. */
   immediate?: boolean;
 };

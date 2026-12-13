@@ -53,6 +53,7 @@ import {
   TopBarSegment,
   type IconComponent,
 } from './kit';
+import { PlacingBar, type PlacingBarModel } from './PlacingBar';
 import { balanceTone } from './statusTone';
 
 export type SheetId =
@@ -66,13 +67,15 @@ export type SheetId =
   | 'journal'
   | 'milestones'
   | 'field-guide'
-  | 'unlocks';
+  | 'places';
 
 type Props = {
   insights: InsightsSnapshot | null;
   eventLog: EventLog;
   onControlCamera: (action: CameraAction, biome?: BiomeFocusId) => void;
   onOpen: (sheet: SheetId) => void;
+  /** Set while the player is choosing a spot for an item. The bar takes the dock's place. */
+  placing?: (PlacingBarModel & { onCancel: () => void; onConfirm: () => void }) | null;
 };
 
 const DOCK_ART: Record<HudDockItemId, { icon: IconComponent; tone: ToneName }> = {
@@ -94,6 +97,7 @@ export function HudChrome({
   eventLog,
   onControlCamera,
   onOpen,
+  placing,
 }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
@@ -232,7 +236,7 @@ export function HudChrome({
         </View>
       </View>
 
-      {/* Bottom dock: the five places a player can go */}
+      {/* Bottom dock: the five places a player can go. While placing, the placing bar. */}
       <View
         pointerEvents="box-none"
         style={[
@@ -240,6 +244,9 @@ export function HudChrome({
           { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.xs },
         ]}
       >
+        {placing ? (
+          <PlacingBar {...placing} />
+        ) : (
         <View style={styles.dock}>
           {HUD_DOCK_ITEMS.map((item) => {
             const { icon: Icon, tone } = DOCK_ART[item.id];
@@ -269,6 +276,7 @@ export function HudChrome({
             );
           })}
         </View>
+        )}
       </View>
     </View>
   );

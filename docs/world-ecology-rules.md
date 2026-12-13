@@ -346,6 +346,44 @@ A heavy diet takes about four minutes to push oxygen under the low-oxygen notice
 
 **Not modelled.** There is one pond state for all fresh water on the home patch. Phytoplankton, the day and night swing in oxygen, stratification and sediment nutrient release are left out. The detritus pool decays within seconds, so a die-off sags oxygen briefly and does not feed a lasting one.
 
+## What the player places
+
+A player's rank lets them place plantings and small structures on the home patch ([Rewards and the Journal](rewards-and-journal.md#placing)). These are the player's own layer on top of the generated world. They do not change it, and they obey the same ecology. The check is `canPlace` in [`playerLayer.ts`](../mobile/world/src/sim/playerLayer.ts), run by the sim worker on every request. The first rule that fails is the reason the player is shown.
+
+| Rule | Why |
+| --- | --- |
+| On the home patch, one item a tile | The home patch is the simulated area, so its ground and conditions are known |
+| Two or more rings from open lava | Nothing stands on lava or on basalt still touching it |
+| Not in the sea | The ground rule alone allows any sea floor, so this is stated separately |
+| A planting's layer can root in the ground | `groundSupportsFlora`, the rule generated plants follow: no tree in young scrub, nothing in bare rock or snow |
+| Wetness fits | Reeds need shallow fresh water or saturated soil. Willow needs saturated soil or a damp bank. Dry-ground plants and structures stay out of water |
+| The ground is one the item is for | Each item lists its grounds, as in the table below |
+| The region grows that species | Oak, birch, pine and bilberry are temperate. A temperate tree beside a saguaro is an impossible neighbour. Oxeye daisy also grows in the Japanese temperate region. Reeds and willow go by wetness, as they do when generated |
+| A jetty borders water. A lighthouse borders the sea | |
+
+| Item | Species or kind | Ground |
+| --- | --- | --- |
+| Wildflower patch | Oxeye daisy | Turf, meadow soil, young scrub |
+| Birch, oak sapling | Silver birch, English oak | Turf, meadow soil, forest floor |
+| Pine sapling | Scots pine | Turf, forest floor |
+| Berry bush | Bilberry | Turf, meadow soil, forest floor, young scrub, scree |
+| Reed bed | Common reed | Mud, lake bed, turf or shingle, where it is wet enough |
+| Willow | White willow | Mud, turf, meadow soil, forest floor or shingle, where it is wet enough |
+| Stone cairn | Structure | Any land but lava, basalt and snow |
+| Log pile, nest box | Structure | Turf, meadow soil, forest floor, young scrub |
+| Beehive | Structure | Turf, meadow soil |
+| Jetty | Structure | Sand, mud or shingle beside water |
+| Lookout hide | Structure | Turf, forest floor, young scrub, dry earth, alpine turf |
+| Lighthouse | Structure | Sand, shingle, bare rock, turf, dry earth, scree or alpine turf beside the sea |
+
+The home patch has no beach: its sea meets turf, forest floor and dry earth. That is why a lighthouse may stand on a turf headland.
+
+**Where the scene is sculpted.** The renderer raises a mountain flank over a few dozen tiles the grid holds as turf or forest floor, and draws them as scree or snow. There the ground the player can see decides: the placing bar asks the same ground rule of the drawn ground (`drawnGroundAtTile`), so an oak is refused on a rock face and a cairn is not. The worker's own check still runs on every request.
+
+**After placing.** The ground under an item can change with the diet. If lava, sea, snow or ground the item is not for arrives under it, the item goes dormant: a planting is drawn bare and stops growing, a structure is not drawn. It is never removed, and it wakes when the ground returns.
+
+**What it does not do.** A placed plant is not one of the world's stands. It shades nothing, feeds no animal, and is not counted in land cover, flora stocks or the pond. The step never reads the layer.
+
 ## Saved worlds
 
 **Generated once.** An environment is its seed, its generator version and the landforms those produce. It is created when a game instance starts and never again. The shell keeps the seed in its autosave (`environment.seed`) and names it on every load, so backgrounding, a cold restart, an app update or a lost session all come back on the same planet. Diet, meals and Health Sync only ease the world toward a target. The evolving cover is saved tile by tile and restored as saved, not recomputed.
@@ -370,6 +408,7 @@ Version 1 was not kept as a selectable generator. Its output is what this work s
 | `world/src/__tests__/fuzz/worldEcologyFuzz.test.ts` (CI fuzz step) | 60 seeds by 13 diets: no impossible cover or ground border, no orphan patch. Five named borders stated directly (vegetation or shore or snow or water against lava, lowland or water against snow, forest or meadow against bare ground). Legal on every pulse through four diet swings, at most two tiles a pulse, and exact arrival at the target. The globe for 8 seeds by 12 driver states. Every plant rooted in ground that carries its layer, every creature homed on habitable ground |
 | `world/src/__tests__/fuzz/worldEcologyDrawnFuzz.test.ts` (CI fuzz step) | What is drawn: every pair of terrain facets sharing an edge, on 6 seeds by 3 diets, including the home and globe seam. Facets sampled at their true centre. A scene rebuilt from a save matches, facet for facet, the one kept up to date through play. Globe flora, grass tufts, boulders, snags and creature homes against ground |
 | `world/src/__tests__/fuzz/reopenedWorldFuzz.test.ts` (CI fuzz step) | Benny's simulator save, reopened after 2.26 days: every species at its sustainable head-count on a fast and a slow device, or one under it where the capacity is less than the margin past a rounding edge, then four minutes of play with no species lost, the total within 15% of the loaded count, and no starvation. The same save opened with no time away refills from 29 animals to over 70 in three minutes, every species the habitat feeds back, one migrant at a time. Two new worlds keep all 23 species through play. A heavy diet still thins wildlife over minutes by starvation, down to what the poorer habitat feeds, and a plant-forward one brings it back. Health never falls without an attack, lava or starvation |
+| `world/src/__tests__/fuzz/playerLayerFuzz.test.ts` (CI fuzz step) | 12,500 random placements on five worlds, each checked against these rules written out a second time: none in the sea, within a ring of lava, on ground or in a region or wetness the item is not for. After a run on red meat, whatever the world's changes left on ground that cannot hold it is dormant and nothing placed is lost. The world is equal with and without placements through steps, diet changes, three days away and a save |
 | `world/src/sim/populationBalance.test.ts` | The head-count and refuge tables, and the head-count a species can be added to. With the capacity held on a rounding edge five rabbits ready to mate stay five and a lone wolf stays alone; past the margin a sixth is born and the mate arrives; back on the edge all of them stay fed. The catch-up loses exactly the excess, gains exactly where play would add an animal, and stays where it settles. A predator with nothing to hunt stays alive within capacity. Exactly the excess starves, in waves, and the rest keep full health. Prey at their refuge are left alone in contact with a predator. An emptied world is recolonised to a pair of each species it can carry, one migrant a step, and a single-sex group gets the other sex |
 | `world/src/__tests__/fuzz/huntForageFuzz.test.ts` (CI fuzz step) | Three seeds by three diets, every step for a minute each: no animal faster than its species' top speed, no hunt longer than its limit or chosen while fed or resting, health lost only to a bite, lava or starvation, every animal that vanished was touched by a predator or starved, fruit and plant sizes in range. Every pair of hunter and prey, under the same checks, in four meetings each: the prey down to a pair, the prey plentiful with both of any age, health and hunger at any distance, the hunter just hungry enough and already touching its prey, and both in their prime and close. Each pair's draws come from its own names, so a new species adds meetings and changes none. Most species come within a tenth of their top speed. A save and load at six random moments plays on the same way. Two new worlds hunted for eight minutes keep every species at two or more, between a tenth and six tenths of hunts end in a kill, and six hours away brings every species back within one of what its habitat feeds |
 | `world/src/sim/locomotion.test.ts` | Each species' top speed is never passed and is reached, over every state, ground and water, hour, individual and point of a stride. A whole stride averages within the tier figures, and only the hoppers and the moon jellyfish surge above them |

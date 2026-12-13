@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NEUTRAL_ATTRIBUTES } from '../../meals/mealModel';
 import type { MealRecord } from '../../meals/types';
-import { WORLD_LAYER_AVAILABLE } from '../../progression/catalog';
+import type { PlacedItemSnapshot } from '../../bridge/messages';
 import { createProgression, mealLogged, worldObserved } from '../../progression/progressionModel';
 import type { ProgressionState } from '../../progression/types';
 import {
@@ -28,7 +28,7 @@ const { ThemeContext } = await import('../../theme/ThemeContext');
 const { JournalSheet } = await import('./JournalSheet');
 const { MilestonesSheet } = await import('./MilestonesSheet');
 const { FieldGuideSheet } = await import('./FieldGuideSheet');
-const { UnlocksSheet } = await import('./UnlocksSheet');
+const { PlacesSheet } = await import('./PlacesSheet');
 const { MealHistorySheet } = await import('./MealHistorySheet');
 
 const HOUR = 3_600_000;
@@ -102,7 +102,8 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
         onClose: () => opened.push('close'),
         onOpenMilestones: () => opened.push('milestones'),
         onOpenFieldGuide: () => opened.push('field-guide'),
-        onOpenUnlocks: () => opened.push('unlocks'),
+        onOpenPlaces: () => opened.push('places'),
+        placedCount: 1,
       }),
     );
 
@@ -130,9 +131,9 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
 
     expect(await sheet.pressByLabel(/^Milestones, \d+ of \d+ earned$/)).toBe(true);
     expect(await sheet.pressByLabel(/^Field guide, 4 species recorded, 0 settled$/)).toBe(true);
-    expect(await sheet.pressByLabel(/^Earned for your world, 2 of 14 unlocked$/)).toBe(true);
+    expect(await sheet.pressByLabel('Places, 1 of 1 in use, 2 of 14 unlocked')).toBe(true);
     expect(await sheet.pressByLabel('Close')).toBe(true);
-    expect(opened).toEqual(['milestones', 'field-guide', 'unlocks', 'close']);
+    expect(opened).toEqual(['milestones', 'field-guide', 'places', 'close']);
 
     // The one place diet is mentioned says what it is and is not about.
     expect(text).toContain('It is about your world, not about calories or good and bad food.');
@@ -149,7 +150,7 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
         onClose: () => undefined,
         onOpenMilestones: () => undefined,
         onOpenFieldGuide: () => undefined,
-        onOpenUnlocks: () => undefined,
+        onOpenPlaces: () => undefined,
       }),
     );
     expect(sheet.findByLabel('Journal is empty. Log your first meal to start it.')).not.toBeNull();
@@ -178,7 +179,8 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
     expect(text.match(/New/g)).toHaveLength(1);
     expect(sheet.container.querySelector(`[data-bg="${colors.tone.bad.bg}"]`)).not.toBeNull();
     expect(text).toContain('Logging · 1 of 6');
-    expect(sheet.findByLabel(/spotted/i)).toBeNull();
+    expect(sheet.findByLabel(/^5 spotted, not yet earned, 0 of 5\. Find 5 species in your world and tap them\./)).not.toBeNull();
+    expect(sheet.findByLabel(/^First place, not yet earned\. Place something you have earned in your world\./)).not.toBeNull();
   });
 
   it('shows the field guide by habitat, and an empty one before the world is entered', async () => {
@@ -194,7 +196,8 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
     expect(sheet.findByLabel('Rabbit, Herbivore: Recorded. 1 of 7 days to settle')).not.toBeNull();
     expect(sheet.findByLabel(/^Dolphin, Marine predator: Recorded/)).not.toBeNull();
     expect(text).toContain('recorded');
-    expect(text.includes('spotted')).toBe(WORLD_LAYER_AVAILABLE);
+    expect(text).toContain('spotted');
+    expect(text).toContain('Spotted: you found one in your world and tapped it.');
     await sheet.unmount();
 
     const empty = await mount(
@@ -207,29 +210,84 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
     expect(empty.findByLabel('Field guide is empty. Enter your world to record its species.')).not.toBeNull();
   });
 
-  it('shows what the ranks have unlocked, with nothing to place until the world can take it', async () => {
+  it('lists what is ready to place and what is still locked, and starts placing from a row', async () => {
+    const asked: string[] = [];
     const sheet = await mount(
-      React.createElement(UnlocksSheet, {
+      React.createElement(PlacesSheet, {
         visible: true,
         progression: playedJournal(),
+        placed: [],
         onClose: () => undefined,
+        onPlace: (kind: string) => asked.push(kind),
+        onRemove: () => undefined,
       }),
     );
     const text = sheet.getTextContent();
     expect(text).toContain('Seed Sower · 2 of 14 unlocked');
-    expect(text).toContain('Your rank gives you 1 place in your world to fill.');
-    expect(text).toContain('UNLOCKED');
+    expect(text).toContain('0 of 1 place in use.');
+    expect(text).toContain('IN YOUR WORLD');
+    expect(text).toContain('Nothing placed yet');
+    expect(text).toContain('READY TO PLACE');
     expect(text).toContain('STILL TO EARN');
-    expect(sheet.findByLabel(/^Wildflower patch, Planting, earned\./)).not.toBeNull();
+    expect(sheet.findByLabel(/^Wildflower patch, Planting, unlocked\./)).not.toBeNull();
     expect(sheet.findByLabel(/^Birch sapling, Planting, locked until Path Finder, 6 rings\./)).not.toBeNull();
-    if (!WORLD_LAYER_AVAILABLE) {
-      expect(text).toContain('Placing them arrives in a coming update.');
-      // The only button is the one that closes the sheet.
-      const buttons = Array.from(sheet.container.querySelectorAll('button')).map((b) =>
-        b.getAttribute('aria-label'),
-      );
-      expect(buttons).toEqual(['Dismiss sheet', 'Close']);
-    }
+    // Only what is unlocked can be placed.
+    expect(sheet.findAllByLabel(/^Place .+ in your world$/)).toHaveLength(2);
+    expect(await sheet.pressByLabel('Place Stone cairn in your world')).toBe(true);
+    expect(asked).toEqual(['stone-cairn']);
+  });
+
+  it('shows how each placed item is doing, and removes one on a second tap', async () => {
+    const removed: string[] = [];
+    const asked: string[] = [];
+    const placed: PlacedItemSnapshot[] = [
+      { id: 'pl-1', kind: 'wildflower-patch', gridX: 4, gridY: 9, growth: 1, vitality: 0.2, flowering: 0, fruiting: 0, visitors: 0 },
+    ];
+    const sheet = await mount(
+      React.createElement(PlacesSheet, {
+        visible: true,
+        progression: playedJournal(),
+        placed,
+        onClose: () => undefined,
+        onPlace: (kind: string) => asked.push(kind),
+        onRemove: (id: string) => removed.push(id),
+      }),
+    );
+    const text = sheet.getTextContent();
+    expect(text).toContain('1 of 1 place in use. Remove something to place something else.');
+    expect(sheet.findByLabel('Wildflower patch: Full grown, Wilting, No butterflies yet')).not.toBeNull();
+    // A wilting plant says what would help, without blaming a meal.
+    expect(text).toContain('Plantings pick up as your recent meals get lighter on your world.');
+    expect(text).not.toContain('Nothing placed yet');
+
+    // With every place in use the buttons are there and do nothing.
+    await sheet.pressByLabel('Place Stone cairn in your world');
+    expect(asked).toEqual([]);
+
+    expect(await sheet.pressByLabel('Remove Wildflower patch')).toBe(true);
+    expect(removed).toEqual([]);
+    expect(sheet.getTextContent()).toContain('Tap again to remove');
+    expect(await sheet.pressByLabel('Confirm remove Wildflower patch')).toBe(true);
+    expect(removed).toEqual(['pl-1']);
+  });
+
+  it('tells a player with no rank yet how the first place is earned', async () => {
+    const sheet = await mount(
+      React.createElement(PlacesSheet, {
+        visible: true,
+        progression: createProgression(WORLD, MONDAY),
+        placed: [],
+        onClose: () => undefined,
+        onPlace: () => undefined,
+        onRemove: () => undefined,
+      }),
+    );
+    const text = sheet.getTextContent();
+    expect(text).toContain('Visitor · 0 of 14 unlocked');
+    expect(text).toContain('Your first rank gives you a place in your world to fill.');
+    expect(text).toContain('Log a meal to earn your first rank.');
+    expect(text).not.toContain('READY TO PLACE');
+    expect(sheet.findAllByLabel(/^Place .+ in your world$/)).toHaveLength(0);
   });
 
   it('shows what a meal earned at the top of the Meals sheet, as a note and not a popup', async () => {

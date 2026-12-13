@@ -29,7 +29,9 @@ type Props = {
   onClose: () => void;
   onOpenMilestones: () => void;
   onOpenFieldGuide: () => void;
-  onOpenUnlocks: () => void;
+  onOpenPlaces: () => void;
+  /** How many items the world holds for the player now. */
+  placedCount?: number;
 };
 
 const DAY_MARK = 26;
@@ -74,7 +76,8 @@ export function JournalSheet({
   onClose,
   onOpenMilestones,
   onOpenFieldGuide,
-  onOpenUnlocks,
+  onOpenPlaces,
+  placedCount = 0,
 }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
@@ -206,10 +209,14 @@ export function JournalSheet({
         />
         <ListRow
           divider
-          title="Earned for your world"
-          subtitle={`${model.unlocksEarned} of ${model.unlocksTotal} unlocked`}
-          onPress={onOpenUnlocks}
-          accessibilityLabel={`Earned for your world, ${model.unlocksEarned} of ${model.unlocksTotal} unlocked`}
+          title="Places"
+          subtitle={
+            model.rank.places === 0
+              ? `${model.unlocksEarned} of ${model.unlocksTotal} unlocked`
+              : `${placedCount} of ${model.rank.places} in use, ${model.unlocksEarned} of ${model.unlocksTotal} unlocked`
+          }
+          onPress={onOpenPlaces}
+          accessibilityLabel={`Places, ${placedCount} of ${model.rank.places} in use, ${model.unlocksEarned} of ${model.unlocksTotal} unlocked`}
           leading={
             <Gem tone="info" size={36}>
               {(color) => <SproutCrestIcon size={17} color={color} />}

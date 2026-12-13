@@ -109,7 +109,7 @@ Sheets:
 | Health | Player taps Apply to Today → `applyHealthBoost` |
 | Insights | Reads the latest `world:insights` snapshot |
 | Settings | `audioEnabled`, `reduceMotion` (forwarded as `shell:reduceMotion`), tour replay, world reset |
-| Journal (`JournalSheet`), with `MilestonesSheet`, `FieldGuideSheet` and `UnlocksSheet` opening from it | Read-only. Steward rank and rings, this week's three goals, milestones, a page per species recorded in the world, and what each rank has unlocked. Nothing here sets an attribute |
+| Journal (`JournalSheet`), with `MilestonesSheet`, `FieldGuideSheet` and `PlacesSheet` opening from it | Steward rank and rings, this week's three goals, milestones, a page per species recorded in the world, and what each rank has unlocked. From Places the player puts an unlocked item in the world or removes one (`startPlacing`, `confirmPlace`, `removePlaced`). Nothing here sets an attribute, and nothing placed changes the simulation |
 
 Every meal change (`logMeal`, `correctMeal`, `removeMeal`) goes through `applyEnvironment` in `useGameController`, which re-derives the attributes from the history, posts them with source `diet`, and writes the save. Nothing else in the shell sets the world's target.
 
@@ -208,7 +208,7 @@ Rendering uses Three.js `^0.182.0`. [`createWorld.ts`](../mobile/world/src/rende
 
 The sphere constants in [`terrain.ts`](../mobile/world/src/sim/terrain.ts) are `SPHERE_RADIUS = 264`, `PATCH_SIZE = 48`, and `TERRAIN_GRID_SIZE = 32`. [`mobile/README.md`](../mobile/README.md) still mentions an earlier radius of 320. `BIOME_TYPES` lists 14 biomes, including marine tiles (`water_deep`, `water_shallow`, `coastal_shelf`, `coral_reef`, `kelp_forest`, `open_ocean`, `shore`) and land tiles (`grass`, `flower_meadow`, `forest`, `dirt`, `mountain`, `snow_peak`, `lava`).
 
-Shell messages the world handles include `shell:ready`, `shell:mode` (`preview` or `play`), `shell:load`, `shell:pause`, `shell:resume`, `shell:setAttributes`, `shell:requestAutosave`, `shell:reduceMotion`, `shell:camera`, and `shell:reset`. The title phase uses `preview` and does not persist preview ticks. Play and tour use `play`, load the saved session when it still has wildlife, and accept autosave messages.
+Shell messages the world handles include `shell:ready`, `shell:mode` (`preview` or `play`), `shell:load`, `shell:pause`, `shell:resume`, `shell:setAttributes`, `shell:requestAutosave`, `shell:reduceMotion`, `shell:camera`, `shell:reset`, and for placing `shell:placing`, `shell:place` and `shell:removePlaced`. The world answers placing with `world:placing`, `world:placed` and `world:playerLayer`, and posts `world:spotted` when the player taps an animal. The title phase uses `preview` and does not persist preview ticks. Play and tour use `play`, load the saved session when it still has wildlife, and accept autosave messages.
 
 ## Persistence
 

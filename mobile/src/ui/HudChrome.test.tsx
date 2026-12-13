@@ -226,6 +226,66 @@ describe('HudChrome top bar and notification bell', () => {
     },
   );
 
+  it.each(['light', 'dark'] as const)(
+    'gives the dock to the placing bar while an item is held, in the %s theme',
+    async (scheme) => {
+      const colors = themes[scheme];
+      const pressed: string[] = [];
+      const mountPlacing = async (ok: boolean, busy: boolean, line: string) =>
+        mountMobileElement(
+          React.createElement(
+            ThemeContext.Provider,
+            { value: { scheme, colors, preference: scheme, setPreference: () => undefined } },
+            React.createElement(HudChrome, {
+              insights: snapshot,
+              eventLog: createEmptyEventLog(),
+              onControlCamera: () => undefined,
+              onOpen: () => undefined,
+              placing: {
+                name: 'Oak sapling',
+                line,
+                ok,
+                busy,
+                onCancel: () => pressed.push('cancel'),
+                onConfirm: () => pressed.push('place'),
+              },
+            }),
+          ),
+        );
+
+      windowWidth = 360;
+      hud = await mountPlacing(false, false, 'An oak sapling does not grow in the desert part of your world.');
+      const bar = hud.findByLabel('Placing Oak sapling')!;
+      expect(bar.getAttribute('data-bg')).toBe(colors.surface.hud);
+      expect(bar.textContent).toContain('Placing: Oak sapling');
+      expect(bar.textContent).toContain('An oak sapling does not grow in the desert part of your world.');
+      expect(bar.textContent).toContain('Pan your world to move the marker.');
+      // The dock is gone while placing. The top bar and zoom stay.
+      for (const label of ['Meals', 'Food Scan', 'Health Sync', 'Insights', 'Journal']) {
+        expect(hud.findByLabel(label)).toBeNull();
+      }
+      expect(hud.findByLabel('Settings')).not.toBeNull();
+      expect(hud.findByLabel('Zoom in')).not.toBeNull();
+      // A spot that will not take the item cannot be confirmed, only left.
+      await hud.pressByLabel('Place Oak sapling here');
+      expect(pressed).toEqual([]);
+      expect(await hud.pressByLabel('Cancel')).toBe(true);
+      expect(pressed).toEqual(['cancel']);
+      await hud.unmount();
+
+      hud = await mountPlacing(true, false, 'Good spot: meadow soil.');
+      expect(hud.findByLabel('Placing Oak sapling')!.textContent).toContain('Good spot: meadow soil.');
+      expect(await hud.pressByLabel('Place Oak sapling here')).toBe(true);
+      expect(pressed).toEqual(['cancel', 'place']);
+      await hud.unmount();
+
+      // Asked and not yet answered: a second tap does nothing.
+      hud = await mountPlacing(true, true, 'Good spot: meadow soil.');
+      await hud.pressByLabel('Place Oak sapling here');
+      expect(pressed).toEqual(['cancel', 'place']);
+    },
+  );
+
   it('gives each of the five dock items 63pt on a 360pt phone and lets a label shrink, never wrap', () => {
     expect(HUD_DOCK_ITEMS).toHaveLength(5);
     // The screen, less the dock's margin, padding and border on both sides, in five.

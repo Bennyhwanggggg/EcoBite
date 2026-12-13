@@ -25,6 +25,7 @@ import {
   nextStandingNotice,
   type StandingConditions,
 } from './insights/standingNotices';
+import { createPlacing, type Placing } from './placing';
 import type { CameraMode } from './render/cameraControls';
 import { createWorld } from './render/createWorld';
 import { RENDER_HORIZONTAL_SCALE } from './render/palette';
@@ -41,6 +42,8 @@ import {
   type DayCycleState,
   type EnvironmentIdentity,
   type GameSession,
+  type PlaceVerdict,
+  type PlacedItem,
   type SerializedGameSession,
 } from './sim';
 import { createSimHost } from './sim/simHost';
@@ -110,6 +113,10 @@ declare global {
       stageForaging: (
         options?: Parameters<typeof stageForaging>[1],
       ) => Promise<Omit<StagedForaging, 'session'> | null>;
+      /** Place an item on a home-patch tile as if everything were unlocked. The worker checks the spot. */
+      placeItem: (kind: string, gridX: number, gridY: number) => Promise<PlaceVerdict>;
+      /** Place each kind on the first tile that takes it. Resolves with everything placed. */
+      furnish: (kinds: readonly string[]) => Promise<PlacedItem[]>;
     };
   }
 }
@@ -236,6 +243,8 @@ function start(): void {
     return { nowMs, localHour: cycle.localHour };
   };
 
+  let placing: Placing | null = null;
+
   // The worker keeps the session. A frame sends dt and gets a picture back only when the
   // 10 Hz visual bucket changes, not a copy of the session.
   const host = createSimHost({
@@ -243,6 +252,7 @@ function start(): void {
       const snapStart = performance.now();
       world.applySnapshot(snapshot);
       window.__ecobiteSnapMs = performance.now() - snapStart;
+      placing?.onLayer(snapshot.playerLayer);
     },
     onStep: (tickMs) => {
       window.__ecobiteSimMs = tickMs;
@@ -286,6 +296,14 @@ function start(): void {
       session: blob,
     });
   };
+
+  placing = createPlacing({
+    world: () => world,
+    session: sessionNow,
+    dispatch: (command) => host.dispatch(command),
+    post: postToShell,
+    autosave: () => emitAutosave(),
+  });
 
   const maybePushCallout = (id: string, text: string, simTime: number): boolean => {
     const last = callouts[callouts.length - 1];
@@ -423,8 +441,12 @@ function start(): void {
         preset?: unknown;
         target?: unknown;
         biome?: BiomeFocusTarget;
+        kind?: unknown;
+        allowance?: unknown;
+        id?: unknown;
       };
       if (typeof message.type !== 'string') return;
+      if (await placing?.onShellMessage({ ...message, type: message.type })) return;
 
       if (message.type === 'shell:load') {
         const nowMs =
@@ -472,6 +494,7 @@ function start(): void {
         simClock.syncAnchor(nowMs);
         prevAttrs = { ...loaded.attributes };
         noteTimeAway(caughtUpSec);
+        placing?.announce(loaded.playerLayer);
         await emitInsights(loaded);
         if (world.getMode() === 'play' && caughtUpSec >= 10) {
           await emitAutosave(nowMs);
@@ -557,6 +580,7 @@ function start(): void {
         simClock.syncAnchor(nowMs);
         callouts.length = 0;
         prevAttrs = { ...created.attributes };
+        placing?.announce(created.playerLayer);
         await emitInsights(created);
         await emitAutosave(nowMs);
       }
@@ -671,6 +695,8 @@ function start(): void {
         })
         .catch(() => {});
     }
+
+    placing?.onFrame(performance.now());
 
     const view = host.getView();
     const cycle = world.getDayCycleState();
@@ -815,6 +841,9 @@ function start(): void {
         replaceSession,
         stageHunt: (options) => stageScene((session) => stageHunt(session, options)),
         stageForaging: (options) => stageScene((session) => stageForaging(session, options)),
+        placeItem: (kind, gridX, gridY) =>
+          host.holdDuring(() => placing!.debugPlace(kind, gridX, gridY)),
+        furnish: (kinds) => host.holdDuring(() => placing!.debugFurnish(kinds)),
       };
       postToShell({
         type: 'world:ready',
