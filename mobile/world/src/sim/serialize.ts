@@ -500,6 +500,15 @@ function withFirstArrivals(
   return out;
 }
 
+/** Sheltered animals per species: never more than a herd can hold. */
+function sanitizeSheltered(raw: unknown): Partial<Record<AnimalSpeciesId, number>> {
+  const out = sanitizeMigrationTimers(raw);
+  for (const id of ANIMAL_SPECIES) {
+    if (out[id] !== undefined) out[id] = Math.min(40, out[id]!);
+  }
+  return out;
+}
+
 function sanitizeFloraStands(
   raw: unknown,
   terrain: TerrainGrid,
@@ -658,6 +667,8 @@ export function serializeSession(
       migrationTimers: { ...session.state.migrationTimers },
       ...(session.playerLayer ? { playerLayer: copyPlayerLayer(session.playerLayer) } : {}),
       recruitTimers: { ...session.state.recruitTimers },
+      sheltered: { ...session.state.sheltered },
+      sinceKill: { ...session.state.sinceKill },
       ...(session.state.foodPlantTopUp
         ? { foodPlantTopUp: { ...session.state.foodPlantTopUp } }
         : {}),
@@ -816,6 +827,8 @@ export function deserializeSession(raw: unknown): GameSession {
       entities,
     ),
     recruitTimers: sanitizeMigrationTimers(blob.state?.recruitTimers),
+    sheltered: sanitizeSheltered(blob.state?.sheltered),
+    sinceKill: sanitizeMigrationTimers(blob.state?.sinceKill),
     ...(blob.state?.foodPlantTopUp && typeof blob.state.foodPlantTopUp === 'object'
       ? {
           foodPlantTopUp: {

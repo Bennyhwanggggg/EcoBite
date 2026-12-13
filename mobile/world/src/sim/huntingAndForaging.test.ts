@@ -38,6 +38,9 @@ import {
   isSafeForSpecies,
   mealDurationSec,
   metersToSimUnits,
+  OPENING_LOOK_MIN_SEC,
+  OPENING_LOOK_SPREAD_SEC,
+  PAUSE_MAX_SEC,
   MIN_CONDITION_SPEED_FACTOR,
   PERCEPTION_STRIDE,
   resetBehaviourTelemetry,
@@ -885,7 +888,7 @@ describe('saves', () => {
     expect(safe.state.carcasses![0]!.ttl).toBeLessThanOrEqual(20);
   });
 
-  it('ends any chase or meal when the world is caught up after time away', () => {
+  it('waits through a pause, and ends any chase or meal after time away', () => {
     let session = foxAndRabbit(1.2, undefined, { age: SPECIES_DEFS.rabbit.maturityAge * 0.2 });
     for (let i = 0; i < 20 * STEPS_PER_SEC && !session.state.carcasses?.length; i += 1) session = step(session);
     expect(session.state.carcasses).toHaveLength(1);
@@ -901,16 +904,103 @@ describe('saves', () => {
     const fedFox = find(brief, 'fox')!;
     expect(fedFox.mealRemaining ?? 0).toBe(0);
     expect(fedFox.hunger).toBeLessThan(feeding.hunger - 0.5);
-    // It is four seconds further through digesting it, no more and no less.
+    // A pause waits for it: it is as far through digesting the kill as it was.
     expect(feeding.digestTimer).toBeGreaterThan(100);
-    expect(fedFox.digestTimer).toBeCloseTo(feeding.digestTimer! - 4, 6);
-    // And a short pause does not hand a hungry hunter a meal.
+    expect(fedFox.digestTimer).toBe(feeding.digestTimer);
+    // And a pause does not hand a hungry hunter a meal.
     const hungry = foxAndRabbit(6);
     const stillHungry = advanceSessionToWallClock(
       { ...hungry, lastSimulatedAtMs: 1_000_000 },
       { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + 4000 },
     ).session;
     expect(find(stillHungry, 'fox')!.digestTimer ?? 0).toBe(0);
+
+    // A hunter keeps its own hunger and its rest through a pause. The catch-up used to ease
+    // every animal's hunger toward one figure and end every rest, so after a pause no
+    // hunter was hungry, and half a minute later they all were and all hunted.
+    const lean = foxAndRabbit(6, { hunger: 0.55 });
+    const resting = {
+      ...lean,
+      state: {
+        ...lean.state,
+        entities: lean.state.entities.map((e) => (e.id === 'fox' ? { ...e, huntRestTimer: 9 } : e)),
+      },
+    };
+    for (const pauseSec of [4, 30, 590]) {
+      const paused = advanceSessionToWallClock(
+        { ...resting, lastSimulatedAtMs: 1_000_000 },
+        { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + pauseSec * 1000 },
+      ).session;
+      const leanFox = find(paused, 'fox')!;
+      expect(leanFox.hunger, `${pauseSec}s`).toBe(0.55);
+      expect(leanFox.huntRestTimer, `${pauseSec}s`).toBe(9);
+      expect(leanFox.digestTimer ?? 0, `${pauseSec}s`).toBe(0);
+    }
+    // A fed one that is digesting stays as fed as it was.
+    expect(fedFox.hunger).toBeCloseTo(Math.max(0, feeding.hunger - feeding.mealRemaining!), 9);
+
+    // A chase goes on through a pause: the fox is still after the rabbit it was after, and
+    // the rabbit is still running from it.
+    let chase = foxAndRabbit(4);
+    // The fox walks in for about six seconds before the rabbit sees it and runs.
+    for (let i = 0; i < 15 * STEPS_PER_SEC && find(chase, 'rabbit')?.state !== 'flee'; i += 1) chase = step(chase);
+    expect(find(chase, 'fox')!.state).toBe('hunt');
+    expect(find(chase, 'rabbit')!.state).toBe('flee');
+    const resumed = advanceSessionToWallClock(
+      { ...chase, lastSimulatedAtMs: 1_000_000 },
+      { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + 45_000 },
+    ).session;
+    for (const id of ['fox', 'rabbit']) {
+      const was = find(chase, id)!;
+      const is = find(resumed, id)!;
+      expect(is.state, id).toBe(was.state);
+      expect(is.activity, id).toBe(was.activity);
+      expect(is.targetEntityId, id).toBe(was.targetEntityId);
+      expect(is.threatId, id).toBe(was.threatId);
+      expect(is.energy, id).toBe(was.energy);
+    }
+
+    // After a pause, a gap under ten minutes, every animal stands exactly where it stood.
+    // Each used to be moved to the middle of its tile and on in a straight line, which was
+    // a jump on every resume and put hunters on prey.
+    const { tileSize } = hungry.state.terrain;
+    const corner = { x: 0.42 * tileSize, z: -0.42 * tileSize };
+    const offCentre = {
+      ...hungry,
+      state: {
+        ...hungry.state,
+        entities: hungry.state.entities.map((e) =>
+          e.id === 'fox' || e.id === 'rabbit'
+            ? { ...e, position: { ...e.position, x: e.position.x + corner.x, z: e.position.z + corner.z } }
+            : e,
+        ),
+      },
+    };
+    expect(PAUSE_MAX_SEC).toBe(600);
+    for (const pauseSec of [2, 60, 590]) {
+      const afterPause = advanceSessionToWallClock(
+        { ...offCentre, lastSimulatedAtMs: 1_000_000 },
+        { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + pauseSec * 1000 },
+      ).session;
+      for (const was of offCentre.state.entities) {
+        const is = find(afterPause, was.id);
+        if (!is) continue;
+        expect(gap(afterPause, was, is), `${was.id} after ${pauseSec}s`).toBe(0);
+        expect(is.heading, `${was.id} after ${pauseSec}s`).toBe(was.heading);
+      }
+    }
+    // After time away, ten minutes or more, they have wandered, and each hunter looks about
+    // for a moment of its own, 6 to 30 seconds, before it hunts.
+    const wandered = advanceSessionToWallClock(
+      { ...offCentre, lastSimulatedAtMs: 1_000_000 },
+      { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + 700_000 },
+    ).session;
+    const wanderedFox = find(wandered, 'fox')!;
+    expect(gap(wandered, find(offCentre, 'fox')!, wanderedFox)).toBeGreaterThan(0.3);
+    expect(wanderedFox.state).not.toBe('hunt');
+    expect(wanderedFox.huntRestTimer).toBeGreaterThanOrEqual(OPENING_LOOK_MIN_SEC);
+    expect(wanderedFox.huntRestTimer).toBeLessThanOrEqual(OPENING_LOOK_MIN_SEC + OPENING_LOOK_SPREAD_SEC);
+    expect([OPENING_LOOK_MIN_SEC, OPENING_LOOK_SPREAD_SEC]).toEqual([6, 24]);
 
     const away = advanceSessionToWallClock(
       { ...session, lastSimulatedAtMs: 1_000_000 },

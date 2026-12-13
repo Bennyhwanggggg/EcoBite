@@ -11,13 +11,14 @@ import {
   clampAttributeVector,
   type AttributeVector,
 } from '../attributes/types';
-import { digestSec } from './behaviour';
+import { breedingIntervalSec, digestSec } from './behaviour';
 import {
   buildPopulationStocks,
   computeEntityScale,
   createAnimalEntity,
   deriveAnimState,
   populationCounts,
+  preyRefugeCount,
   sanitizeEcologicalImpulse,
   spawnSpeciesCohortOnTerrain,
   speciesCarryingCapacity,
@@ -344,13 +345,23 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
-/** A fixed share from 0 to 1 for an animal, from its id, so a reopened world is the same on every device. */
-function awayDigestShare(id: string): number {
+/**
+ * A fixed share from 0 to 1 for an animal, from its id, so a reopened world is the same on
+ * every device. The last step mixes every bit into the high ones. Without it ids that
+ * differ in their last digits, the animals of one species, drew shares within a few
+ * hundredths of each other, so a species' hunters all came back hungry together.
+ */
+export function awayDigestShare(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i += 1) {
     h ^= id.charCodeAt(i);
     h = Math.imul(h, 16777619) >>> 0;
   }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
 
@@ -358,32 +369,145 @@ function clamp01(v: number): number {
   return clamp(v, 0, 1);
 }
 
+/** Shortest and longest a hunter looks about before it hunts when a world is opened, in seconds. */
+export const OPENING_LOOK_MIN_SEC = 6;
+export const OPENING_LOOK_SPREAD_SEC = 24;
+
 /**
- * Where each hunter is in digesting a meal after time away. Away for less than its own
- * digestion time, it is that much further through the meal it had. Away for longer, it has
- * eaten since, at a time of its own, so it comes back part way through a meal by a fixed
- * share. Hunters therefore do not all return hungry at once, and a short pause does not
- * hand a hungry hunter a meal.
+ * A gap shorter than this is a pause, not time away: animals are found where they were
+ * left. It is the same ten minutes from which a gap is reported to the player as time away
+ * (`AWAY_NOTICE_MIN_SEC`). Beyond it they have wandered.
  */
-function settleDigestionAfterAway(
-  before: GameSession,
-  after: GameSession,
-  elapsedSec: number,
-): GameSession {
-  const had = new Map(before.state.entities.map((e) => [e.id, e.digestTimer ?? 0]));
-  let changed = false;
-  const entities = after.state.entities.map((e) => {
-    const whole = digestSec(e.speciesId);
-    if (whole <= 0) return e;
-    const digestTimer =
-      elapsedSec < whole
-        ? Math.max(0, (had.get(e.id) ?? 0) - elapsedSec)
-        : whole * awayDigestShare(e.id);
-    if (digestTimer === (e.digestTimer ?? 0)) return e;
-    changed = true;
-    return { ...e, digestTimer };
+export const PAUSE_MAX_SEC = 600;
+
+/**
+ * What time away leaves that the step-by-step catch-up does not work out.
+ *
+ * A pause, a gap under `PAUSE_MAX_SEC`: the world waited. Every animal is where it was,
+ * doing what it was doing, as hungry and as far through its meal as it was. Nothing falls
+ * into step and no hunter is handed a meal.
+ *
+ * Time away, a longer gap. Animals have wandered and whatever they were doing is over. A
+ * hunter has eaten since, at a time of its own, so it comes back part way through a meal by
+ * a fixed share, and each looks about for a moment of its own before it hunts. Hunters
+ * therefore do not all return hungry at once.
+ *
+ * Herds. Time away refills a herd without the wait a birth has in play. The animals it
+ * added are sheltered above the refuge and released one per breeding interval, as they
+ * would have been bred, so hunters open onto no more prey than play ever offers.
+ */
+function settleAfterAway(before: GameSession, after: GameSession, elapsedSec: number): GameSession {
+  const had = new Map(before.state.entities.map((e) => [e.id, e]));
+  const { terrain } = after.state;
+  const entities = after.state.entities.map((caughtUp) => {
+    const prior = had.get(caughtUp.id);
+    const whole = digestSec(caughtUp.speciesId);
+
+    if (elapsedSec < PAUSE_MAX_SEC && prior) {
+      // A pause: the world waited. The animal stands where it stood and goes on with what
+      // it was doing, as hungry, as rested and as far through its meal as it was, a little
+      // older. A chase is still a chase and its prey is still running. Ending every chase,
+      // moving every animal and running every hunter's clocks down on each resume was a
+      // visible jump, let a hunter that had lost its prey start again from beside it, and
+      // had every resting hunter ready at the same moment.
+      const onGround = isSafeForSpecies(
+        prior.speciesId,
+        prior.domain,
+        getTileAt(terrain, prior.position.x, prior.position.z),
+        terrain,
+      );
+      if (!onGround) return caughtUp;
+      const older = {
+        age: caughtUp.age,
+        ageDays: caughtUp.ageDays,
+        lifeExpectancyDays: caughtUp.lifeExpectancyDays,
+        juvenile: caughtUp.juvenile,
+        scale: caughtUp.scale,
+      };
+      // Only one eating a kill is different: the carcass is gone, so the catch-up has
+      // finished that meal for it, and it keeps what the meal was worth.
+      if ((prior.mealRemaining ?? 0) > 0) {
+        const fedTo = clamp01(prior.hunger - (prior.mealRemaining ?? 0));
+        return {
+          ...caughtUp,
+          position: prior.position,
+          heading: prior.heading,
+          velocity: prior.velocity,
+          hunger: fedTo,
+          satiety: clamp01(1 - fedTo),
+          digestTimer: prior.digestTimer ?? 0,
+        };
+      }
+      return { ...prior, ...older };
+    }
+
+    // Time away. Whatever it was doing is over, so it is not shown hunting, fleeing, eating
+    // or courting with nothing to hunt, flee, eat or court.
+    const midAct =
+      caughtUp.state === 'hunt' ||
+      caughtUp.state === 'flee' ||
+      caughtUp.state === 'eat' ||
+      caughtUp.state === 'mate';
+    const wandering: AnimalEntity = midAct
+      ? {
+          ...caughtUp,
+          state: 'wander',
+          animState: deriveAnimState(
+            caughtUp.domain,
+            'wander',
+            Math.hypot(caughtUp.velocity.vx, caughtUp.velocity.vz),
+            isWaterBiome(getTileAt(terrain, caughtUp.position.x, caughtUp.position.z).biome),
+          ),
+        }
+      : caughtUp;
+    if (whole <= 0) return wandering;
+    // Animals have wandered with none of them watching the others, so a hunter can open
+    // its eyes beside prey that never saw it come. Each hunter takes a moment of its own
+    // to look about before it hunts, in which prey that is too close moves off.
+    const lookAbout =
+      OPENING_LOOK_MIN_SEC + OPENING_LOOK_SPREAD_SEC * awayDigestShare(`${caughtUp.id}:look`);
+    // It has eaten since, at a time of its own: no meal lasts as long as time away.
+    return { ...wandering, digestTimer: whole * awayDigestShare(caughtUp.id), huntRestTimer: lookAbout };
   });
-  return changed ? { ...after, state: { ...after.state, entities } } : after;
+
+  const countsBefore = new Map<AnimalSpeciesId, number>();
+  for (const e of before.state.entities) countsBefore.set(e.speciesId, (countsBefore.get(e.speciesId) ?? 0) + 1);
+  const countsAfter = new Map<AnimalSpeciesId, number>();
+  for (const e of entities) countsAfter.set(e.speciesId, (countsAfter.get(e.speciesId) ?? 0) + 1);
+  const sheltered: Partial<Record<AnimalSpeciesId, number>> = {};
+  const sinceKill: Partial<Record<AnimalSpeciesId, number>> = {};
+  for (const speciesId of ANIMAL_SPECIES) {
+    const interval = breedingIntervalSec(speciesId);
+    const now = countsAfter.get(speciesId) ?? 0;
+    const added = Math.max(0, now - (countsBefore.get(speciesId) ?? 0));
+    // Those sheltered before go on being released through time away, and wait through a pause.
+    const passed = elapsedSec < PAUSE_MAX_SEC ? 0 : elapsedSec;
+    const carried = Math.max(
+      0,
+      (before.state.sheltered?.[speciesId] ?? 0) - (interval > 0 ? passed / interval : Infinity),
+    );
+    const { state } = after;
+    const refuge = preyRefugeCount(
+      speciesCarryingCapacity(
+        speciesId,
+        state.landCover,
+        after.effectiveAttributes,
+        state.pondState,
+        state.marineState,
+        state.floraStands,
+        state.terrain,
+      ),
+    );
+    // Never more than the herd has above its refuge. A herd newly sheltered makes its first
+    // release part way through an interval, by a share of the species' own, so the herds
+    // are not all released in the same few seconds.
+    const whole = Math.min(carried + added, now - refuge);
+    const held = added > 0 && carried <= 0 ? whole - awayDigestShare(speciesId) : whole;
+    if (held > 1e-9) sheltered[speciesId] = held;
+    const since = before.state.sinceKill?.[speciesId];
+    if (since !== undefined && since + passed < interval) sinceKill[speciesId] = since + passed;
+  }
+  return { ...after, state: { ...after.state, entities, sheltered, sinceKill } };
 }
 
 function smoothstep01(t: number): number {
@@ -992,20 +1116,20 @@ function stepCoarseEcologicalSubstep(
       // Gently drift position within safe habitat so creatures have moved naturally while away.
       const driftHeading = prev.heading + (nextRng(rng) - 0.5) * 1.4;
       const driftStep = Math.min(terrain.tileSize * 1.4, substepDt * 0.18);
-      const candX = wrapSimCoord(
-        safeTile.x + Math.sin(driftHeading) * driftStep,
-        terrain.patchSize,
-      );
-      const candZ = wrapSimCoord(
-        safeTile.z + Math.cos(driftHeading) * driftStep,
-        terrain.patchSize,
-      );
+      // From where it stood, if that ground still suits it. Starting every animal of a tile
+      // from the tile's centre put hunter and prey on the same spot after any pause.
+      const stayed =
+        getTileAt(terrain, prev.position.x, prev.position.z) === safeTile;
+      const fromX = stayed ? prev.position.x : safeTile.x;
+      const fromZ = stayed ? prev.position.z : safeTile.z;
+      const candX = wrapSimCoord(fromX + Math.sin(driftHeading) * driftStep, terrain.patchSize);
+      const candZ = wrapSimCoord(fromZ + Math.cos(driftHeading) * driftStep, terrain.patchSize);
       const candTile = getTileAt(terrain, candX, candZ);
       const finalTile = isSafeForSpecies(prev.speciesId, prev.domain, candTile, terrain)
         ? candTile
         : safeTile;
-      const finalX = finalTile === candTile ? candX : safeTile.x;
-      const finalZ = finalTile === candTile ? candZ : safeTile.z;
+      const finalX = finalTile === candTile ? candX : fromX;
+      const finalZ = finalTile === candTile ? candZ : fromZ;
       const finalY =
         prev.domain === 'aerial'
           ? Math.max(0, finalTile.elevation) + 1.8
@@ -1063,7 +1187,7 @@ function stepCoarseEcologicalSubstep(
         chaseTimer: 0,
         chaseLastDist: undefined,
         huntRestTimer: 0,
-        // Settled once the whole time away is known: see `settleDigestionAfterAway`.
+        // Settled once the whole time away is known: see `settleAfterAway`.
         digestTimer: prev.digestTimer ?? 0,
         mealRemaining: 0,
         forageStandId: null,
@@ -1303,7 +1427,7 @@ export function advanceSessionToWallClock(
   }
 
   // A gap worked through step by step has already run each hunter's digestion down.
-  if (plan.mode === 'coarse') current = settleDigestionAfterAway(session, current, elapsedWallSec);
+  if (plan.mode === 'coarse') current = settleAfterAway(session, current, elapsedWallSec);
 
   return {
     session: current,

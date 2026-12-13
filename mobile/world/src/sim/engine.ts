@@ -179,6 +179,18 @@ export function preyRefugeCount(capacity: number): number {
 }
 
 /**
+ * Animals of a species that cannot be hunted beyond its refuge, because time away added
+ * them and they have not yet been released: the sheltered figure, rounded up.
+ */
+export function shelteredCount(
+  sheltered: Partial<Record<AnimalSpeciesId, number>> | undefined,
+  speciesId: AnimalSpeciesId,
+): number {
+  const held = sheltered?.[speciesId] ?? 0;
+  return held > 1e-9 ? Math.ceil(held - 1e-9) : 0;
+}
+
+/**
  * Spare capacity a species needs before an animal is added to it, in animals. A capacity
  * that sits on a rounding edge moves across it and back as plants and water change. Without
  * the margin an animal is added when it ticks up and starved when it ticks back down.
@@ -1472,6 +1484,8 @@ export function step(session: GameSession): GameSession {
   // A birth fills a place only once the place has stood open for the species' breeding
   // interval, so a kill is not made good seconds later and a thinned herd regrows gradually.
   const prevRecruitTimers = session.state.recruitTimers ?? {};
+  const prevSheltered = session.state.sheltered;
+  const prevSinceKill = session.state.sinceKill ?? {};
   const entityById = ENTITY_LOOKUP;
   entityById.clear();
   for (const e of session.state.entities) entityById.set(e.id, e);
@@ -1759,9 +1773,11 @@ export function step(session: GameSession): GameSession {
         const hunt = behaviour.hunt;
         if (hunt && def.preySpecies.length > 0) {
           const senseRange = metersToSimUnits(hunt.sensingRangeM) * senseScale;
+          // The refuge, and above it any animals time away added that are not yet released.
           const aboveRefuge = (other: AnimalEntity): boolean =>
             (liveCounts.get(other.speciesId) ?? 0) >
-            preyRefugeCount(capBySpecies.get(other.speciesId) ?? 0);
+            preyRefugeCount(capBySpecies.get(other.speciesId) ?? 0) +
+              shelteredCount(prevSheltered, other.speciesId);
           const alive = (other: AnimalEntity): boolean =>
             !killedIds.has(other.id) &&
             other.health - (pendingDamageById.get(other.id) ?? 0) > 0;
@@ -2526,6 +2542,9 @@ export function step(session: GameSession): GameSession {
 
   const entities = [...reconciledSurvivors, ...newborns];
 
+  const huntedThisStep = new Set<AnimalSpeciesId>();
+  for (const c of newCarcasses) huntedThisStep.add(c.speciesId);
+
   // Recolonisation from beyond the patch, only where the habitat feeds more of a species
   // than it holds and the animals present cannot breed back on their own: fewer than two,
   // or all one sex. One migrant per step across all species, then a cooldown for that species.
@@ -2558,8 +2577,14 @@ export function step(session: GameSession): GameSession {
       // One that is already here is sent a mate like any other.
       const mayCome = count > 0 || speciesMayArrive(speciesId, session.state.allowedSpecies);
 
+      // A place a hunter opened stands open as long as a birth would wait for it, unless
+      // the species is gone. The countdown runs on meanwhile, so the migrant comes as soon
+      // as the wait is over.
+      const killedAgo = huntedThisStep.has(speciesId) ? 0 : prevSinceKill[speciesId];
+      const heldByKill =
+        count > 0 && killedAgo !== undefined && killedAgo < breedingIntervalSec(speciesId);
       if (cannotBreed && mayCome && count < growthHeadCount(cap)) {
-        if (prevTimer <= 0 && !migratedThisStep) {
+        if (prevTimer <= 0 && !migratedThisStep && !heldByKill) {
           const edgeTiles = collectCandidateTiles(terrain, speciesId, true);
           const pool =
             edgeTiles.length > 0
@@ -2598,12 +2623,29 @@ export function step(session: GameSession): GameSession {
 
   // How long each species has had room for one more since a birth last added to it.
   const recruitTimers: Partial<Record<AnimalSpeciesId, number>> = {};
+  const sheltered: Partial<Record<AnimalSpeciesId, number>> = {};
+  const sinceKill: Partial<Record<AnimalSpeciesId, number>> = {};
   {
     const after = new Map<AnimalSpeciesId, number>();
     for (const e of entities) after.set(e.speciesId, (after.get(e.speciesId) ?? 0) + 1);
-    const huntedThisStep = new Set<AnimalSpeciesId>();
-    for (const c of newCarcasses) huntedThisStep.add(c.speciesId);
     for (const speciesId of ANIMAL_SPECIES) {
+      const interval = breedingIntervalSec(speciesId);
+      // One sheltered animal is released per breeding interval, and none is counted that
+      // the herd no longer has above its refuge.
+      const held = prevSheltered?.[speciesId] ?? 0;
+      if (held > 0) {
+        const aboveRefuge =
+          (after.get(speciesId) ?? 0) - preyRefugeCount(capBySpecies.get(speciesId) ?? 0);
+        const left = Math.min(held - (interval > 0 ? dt / interval : held), aboveRefuge);
+        if (left > 1e-9) sheltered[speciesId] = left;
+      }
+      const since = huntedThisStep.has(speciesId)
+        ? 0
+        : prevSinceKill[speciesId] !== undefined
+          ? prevSinceKill[speciesId]! + dt
+          : undefined;
+      if (since !== undefined && since < interval) sinceKill[speciesId] = since;
+
       const room =
         (after.get(speciesId) ?? 0) < growthHeadCount(capBySpecies.get(speciesId) ?? 0);
       // The wait starts again at a birth, and at a kill, so no birth follows a kill closely.
@@ -2671,6 +2713,8 @@ export function step(session: GameSession): GameSession {
       migrationTimers,
       recruitTimers,
       ...(session.state.allowedSpecies ? { allowedSpecies: session.state.allowedSpecies } : {}),
+      sheltered,
+      sinceKill,
     },
     samples,
   };

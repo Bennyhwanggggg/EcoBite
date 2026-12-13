@@ -114,6 +114,8 @@ export type SimCarry = {
   pendingImpulse?: EcologicalImpulse;
   migrationTimers: GameSession['state']['migrationTimers'];
   recruitTimers: GameSession['state']['recruitTimers'];
+  sheltered: GameSession['state']['sheltered'];
+  sinceKill: GameSession['state']['sinceKill'];
   landCover: LandCover;
 };
 
@@ -287,6 +289,8 @@ export function carryOf(session: GameSession): SimCarry {
     pendingImpulse: session.state.pendingImpulse,
     migrationTimers: session.state.migrationTimers,
     recruitTimers: session.state.recruitTimers,
+    sheltered: session.state.sheltered,
+    sinceKill: session.state.sinceKill,
     landCover: session.state.landCover,
   };
 }
