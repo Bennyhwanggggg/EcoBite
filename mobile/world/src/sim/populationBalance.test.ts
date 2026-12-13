@@ -65,25 +65,25 @@ describe('what a habitat feeds', () => {
 
   it('keeps a predator with nothing to hunt lean but alive while its species is within what the habitat feeds', () => {
     const base = createSession(20261128);
-    expect(fed(base, 'fox')).toBeGreaterThanOrEqual(2);
+    expect(fed(base, 'wolf')).toBeGreaterThanOrEqual(2);
     const tile = landTile(base);
     let session = withAnimals(base, [
-      createAnimalEntity({ id: 'fox-alone', speciesId: 'fox', x: tile.x, z: tile.z, terrain: base.state.terrain, hunger: 0.3 }),
+      createAnimalEntity({ id: 'wolf-alone', speciesId: 'wolf', x: tile.x, z: tile.z, terrain: base.state.terrain, hunger: 0.3 }),
     ]);
 
     let highest = 0;
-    // Three minutes. On the old rules a fox that caught nothing was dead in about two.
+    // Three minutes. On the old rules a wolf that caught nothing was dead in about two.
     for (let i = 0; i < 180 / FIXED_DT; i += 1) {
       session = step(session);
       highest = Math.max(highest, session.state.entities[0]?.hunger ?? 1);
     }
-    const fox = session.state.entities.find((e) => e.id === 'fox-alone')!;
-    expect(fox).toBeDefined();
-    expect(fox.health).toBe(1);
-    expect(fox.hunger).toBeCloseTo(SUBSISTENCE_HUNGER, 6);
+    const wolf = session.state.entities.find((e) => e.id === 'wolf-alone')!;
+    expect(wolf).toBeDefined();
+    expect(wolf.health).toBe(1);
+    expect(wolf.hunger).toBeCloseTo(SUBSISTENCE_HUNGER, 6);
     expect(highest).toBeLessThan(STARVATION_HUNGER_THRESHOLD);
     // Still hungry enough to hunt the moment prey is there.
-    expect(classifySatietyBand(fox.hunger)).toBe('Hungry');
+    expect(classifySatietyBand(wolf.hunger)).toBe('Hungry');
   });
 
   it('starves exactly the animals a habitat cannot feed, and never touches the health of the rest', () => {
@@ -145,7 +145,13 @@ describe('what a habitat feeds', () => {
     // One more rabbit in the patch and the same wolf takes the one beside it.
     const common = step(withAnimals(base, [wolf, rabbit, ...herd]));
     expect(common.state.entities.find((e) => e.id === 'rabbit')).toBeUndefined();
-    expect(common.state.entities.find((e) => e.id === 'wolf')!.hunger).toBeLessThan(0.2);
+    // It eats the kill where it fell, and is fed as it eats.
+    const feeding = common.state.entities.find((e) => e.id === 'wolf')!;
+    expect(feeding.state).toBe('eat');
+    expect(feeding.mealRemaining).toBeGreaterThan(0.7);
+    let fedSession = common;
+    for (let i = 0; i < 13 / FIXED_DT; i += 1) fedSession = step(fedSession);
+    expect(fedSession.state.entities.find((e) => e.id === 'wolf')!.hunger).toBeLessThan(0.2);
   });
 });
 

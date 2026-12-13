@@ -192,7 +192,7 @@ Cover says what can live where. This section says how many.
 **How EcoBite encodes it** (`sim/engine.ts`, `sim/realTimeClock.ts`):
 
 - **Sustainable head-count.** `speciesCarryingCapacity` turns land cover, water chemistry and the diet attributes into a capacity per species. Rounded, that is the number of animals the habitat feeds. A diet that degrades habitat lowers it, and a recovering one raises it.
-- **Starvation is being over that number.** An animal whose species is within its head-count finds enough outside the tracked food web to stay lean (hunger stops at 0.6: hungry, still hunting or grazing, not starving). Above the head-count the excess is outcompeted, the hungriest first and half of the excess at a time, and those animals starve as before. So starvation is the visible consequence of a habitat that has shrunk, and exactly the excess is lost.
+- **Starvation is being over that number.** An animal whose species is within its head-count finds enough outside the tracked food web to stay lean (hunger stops at 0.6: hungry, still hunting or grazing, not starving). Above the head-count the excess is outcompeted, the hungriest first and half of the excess at a time, and those animals starve as before. They are crowded off the plants too, so a plant eater beyond the head-count starves like a hunter does. So starvation is the visible consequence of a habitat that has shrunk, and exactly the excess is lost.
 - **Prey refuge.** A prey species at or below four fifths of its head-count, and never fewer than two animals, cannot be hunted. Predators take the surplus above that. Predation is still by physical contact only.
 - **Recolonisation.** A species below its head-count that cannot breed back, because fewer than two are left or all are one sex, gets one migrant of the missing sex every 18 seconds. At most one migrant arrives per step across all species.
 - **Breeding needs real food.** Mating still requires an animal to be well fed (hunger under 0.48), which only prey or grazing provides. Subsistence keeps an animal alive. It does not grow a population.
@@ -201,6 +201,115 @@ Cover says what can live where. This section says how many.
 Because live play and the catch-up share one number, a world reopened after days away shows what its habitat feeds and keeps it. In the first minute predators take the prey above each refuge, about a tenth of the animals in Benny's world, and it holds from there.
 
 **What this replaced.** Hunger used to rise for every animal all the time, a predator had to make a kill about every 90 seconds, and nothing protected scarce prey. A new world lost 14 of its 23 species within 12 minutes of play. The recolonisation countdown was floored at 0.25 seconds and could never reach zero, so no migrant ever arrived. The catch-up restocked every species to capacity on each reopen, and play starved or ate them again within minutes.
+
+## Hunting and foraging
+
+Populations say how many. This section says what the animals do about food: who chases whom, who gets away, and which plants are eaten.
+
+**What the real world does.** Predators hunt when they are hungry and leave prey alone when they are fed. Most hunts fail: wolves kill in roughly one hunt in ten to one in two depending on the prey, and they take the young, the old and the injured because those are the ones they can catch [39]. A wolf's own ability to catch prey peaks at two to three years and falls with age [40], and across mammals running performance rises to a peak early in adult life and then declines [44]. Prey do not run from every predator they see. They run when one comes close or comes at them, sooner the faster and more directly it approaches, and they stop once the distance is safe again [41][42]. An animal with its head down feeding notices later than one that is watching [43]. Plant eaters are particular: a rabbit grazes grasses and herbs, a white-tailed deer browses leaves and twigs and takes acorns and fruit, a brown bear lives mostly on berries, nuts, roots and green plants and hunts when it can, a red fox eats small animals and a good deal of fruit in late summer, and a song thrush eats invertebrates and berries [45]–[49].
+
+**How EcoBite encodes it.** Each species has one behaviour record (`sim/behaviour.ts`) beside its speeds (`sim/locomotion.ts`) and its prey list (`sim/species.ts`). The engine (`sim/engine.ts`) reads them.
+
+### Hunting
+
+- **Hunger first.** A hunter looks for prey only once its satiety is at or below its species' threshold. Above it, it ignores prey, even prey it is touching.
+- **Notice.** It notices the nearest prey it can reach within its sensing range, and only a species that is above its refuge count (see Populations). It then keeps after that one animal.
+- **Stalk, then charge.** It walks in at its walk speed. It breaks into a sprint when it is about to be noticed (just outside 0.7 of the prey's alert range), or as soon as the prey runs from it.
+- **Flight.** Prey notice a charging predator at their alert range, one still walking in at 0.7 of it, and a predator that is not hunting at 0.55 of it. All three are 0.85 of that while the animal is eating, and 1.6 times that for a few seconds after it has been bitten. It runs directly away at its sprint, and keeps running until the predator is beyond its safe range or has stopped hunting, and for at least 1.5 seconds after it loses sight of it.
+- **How a hunt ends.** By a catch. By escape: the prey gets beyond 1.25 sensing ranges, or goes where the hunter cannot follow (a frog into water, a bird into the air). By tiring: the hunter has spent its sprint and is no longer gaining. By time: no hunt lasts longer than the species' limit. Or because the prey species fell to its refuge count meanwhile. After any of these but a catch, the hunter rests before it hunts again.
+- **The catch.** Damage is done only when the hunter's reach touches the prey's body, exactly as before. A kill is eaten where it fell: the hunter stays on it for 5 to 12 seconds, longer for a carcass that is large beside it, and takes the meal (0.74 of a full stomach) evenly over that time. What is left of the kill lies there until it is eaten. A bite that wounds without killing (a wolf on a deer) is worth 0.18 and the chase goes on against a slower animal.
+
+| Hunter | Hunts at satiety | Sensing range | Longest hunt | Rest after a miss | Strike |
+| --- | --- | --- | --- | --- | --- |
+| Red fox | 0.65 and below | 88 m | 25 s | 10 s | Pounce |
+| Grey wolf | 0.55 | 101 m | 45 s | 20 s | Bite |
+| Brown bear | 0.60 | 92 m | 20 s | 20 s | Charge |
+| Crocodile | 0.45 | 84 m | 14 s | 30 s | Lunge |
+| Peregrine falcon | 0.60 | 118 m | 25 s | 12 s | Stoop |
+
+Sea hunters keep the ranges they had, with limits of 12 to 30 seconds. Sensing ranges are scaled to the home patch, which is about 400 m across: a wolf's nose works over kilometres, and that would be the whole map.
+
+| Prey | Alert range | Safe range |
+| --- | --- | --- |
+| Rabbit | 30 m | 60 m |
+| Deer | 45 m | 85 m |
+| Fox (from wolves) | 40 m | 75 m |
+| Songbird | 38 m | 70 m |
+| Frog, turtle | 25 m, 23 m | 45 m, 40 m |
+
+### Speed
+
+An animal's speed is its species' figure for what it is doing, times its own condition. The figures are the researched walk (`cruise`) and sprint (`burst`) speeds in `SPECIES_LOCOMOTION_PROFILES`, with a slow amble (`forage`) for feeding. Condition is the product of three factors, never above 1 and never below 0.35:
+
+| Factor | Rule |
+| --- | --- |
+| Age | A newborn mammal moves at 0.62 of adult speed and reaches full speed at maturity. Past 0.7 of its life expectancy it slows, to 0.75 at the end. Birds, reptiles and fish age more gently (0.85 to 0.92 at the end) |
+| Health | 0.5 + 0.5 × health, so a badly wounded animal is at little more than half speed |
+| Satiety | Full speed while lean (satiety 0.4 to 0.9). Down to 0.72 as it starves. 0.94 when it has just gorged |
+
+Individual variation of up to a fifth either way still applies. A sprint drains stamina in the species' sprint time (2 to 10 seconds) and takes longer to recover, as before, and now also uses up food 1.9 times as fast as walking. Turning stays inside the species' turn rate, turn acceleration and turning circle in a chase as anywhere else.
+
+What this does to hunts is the realistic part. A fox is a little faster than a rabbit and catches a young, old, hungry or unwary one. A wolf is no faster than a healthy deer, outlasts it by two and a half seconds of sprint, and mostly fails. A deer it has wounded once is slower the second time.
+
+### Foraging
+
+Land animals and birds that eat plants walk to a particular plant, or patch of turf, and eat from it.
+
+- **When.** Once satiety is at or below the species' threshold (0.7 for the grazers and browsers, 0.65 for the bear, 0.5 for the fox). Once it has started it eats until satiety reaches 0.9. An omnivore tries first whichever of hunting and foraging has the higher threshold: a fox hunts and falls back on fruit, a bear forages and hunts when hungrier.
+- **What.** Each species lists the plant parts it eats and how much it prefers each, and the plant layers it can reach. The value of a plant is preference times how much of that part is on it now. The animal goes to the best value for the walk within its sensing range.
+- **Where.** Only ground it can stand on. A land animal keeps more than two tiles from water and lava, so plants closer to them than that are left to the animals of the bank.
+- **Eating.** It stands within about 4.6 m of the plant and gains satiety at 0.04 a second for food of ordinary quality, so a meal lasts several seconds to a quarter of a minute. If it cannot reach the plant in 18 seconds it gives that one up and waits 5 before choosing again.
+- **What it costs the plant.** Fruit and seeds come off the crop: one unit of satiety takes 1.2 of a full crop for an animal the size of a fox, more for a bear and less for a bird. Leaves, roots and tussocks cost the plant 0.23 of its size per unit of satiety (0.064 for a tree) and never take it below 0.08. Grazing turf costs the tile 0.36 of its cover. Eating flowers costs the bloom. A plant visited for its invertebrates is not eaten.
+- **Crowded out.** An animal beyond what its habitat feeds (see Populations) finds no plant food. That is what being outcompeted means, and it is why exactly the excess starves.
+
+| Animal | Eats, in order of preference | Reaches |
+| --- | --- | --- |
+| Rabbit | Grass 1.0, leaves of herbs 0.8, flowers 0.4, roots 0.1 | Turf, herbs, grasses, ground plants, low shrubs |
+| Deer | Leaves and shoots 1.0, acorns and seeds 0.65, fruit 0.6, grass 0.35, flowers 0.3 | The same, and trees and climbers |
+| Brown bear | Fruit 1.0, nuts and seeds 0.8, roots 0.65, leaves 0.35, grass 0.3 | All of those, and reeds and cattails |
+| Red fox | Fruit 0.8, invertebrates 0.4 | Shrubs, trees, herbs, ground plants |
+| Songbird | Fruit 1.0, invertebrates 0.9, seeds 0.5, grass seed 0.1 | The same |
+
+Invertebrates (insects, worms, snails) are not simulated as animals. Flowering plants and wet ground cover stand in for where they are found.
+
+The pond's fish, turtles and frogs and the sea animals graze as they did: they go to the richest tile in range and eat what it carries. Their effect on the pond's plants was set with the pond (below) and is left alone.
+
+### Food plants
+
+Fruit is a real thing on a plant: `fruiting` is the share of a full crop on it. It is drawn on the plant, shrinks as it is eaten and is gone below 0.08. A crop grows back toward what the season allows over about 45 seconds, and falls away over about 25 once its season ends. Seasons turn every two minutes of play, so fruit comes in summer and peaks in autumn.
+
+The fruit plants are rowan, hawthorn, bilberry and Japanese mountain cherry, which were already there, and two new ones [50]:
+
+| Plant | Where | For |
+| --- | --- | --- |
+| European crab apple (*Malus sylvestris*) | Temperate forest and grassland, as a small tree | Deer, bear, fox, songbird |
+| Bramble (*Rubus fruticosus*) | Temperate forest, grassland and meadow, as a low thicket | Fox, bear, songbird; deer and rabbit browse the leaves |
+
+English oak carries the acorns. Grass is the turf of each tile and the fescue tussocks, and the herbs are clover and daisy, as before.
+
+They are placed by the same rules as every other plant: offered only on ground that roots their layer, never on lava, basalt, ash or snow, and they grow, flower, fruit and die back with the tile's climate like the rest. A world saved before they existed, where every place for a plant is already taken, gains them one at a time: every six seconds, while it has fewer than twelve, one sprout takes an open spot or the place of a plant of a kind the patch has more than forty of. They are not drawn on the globe beyond the home patch, to keep the number of draw calls down.
+
+### Cost
+
+A step no longer asks every animal to look around. Each animal looks for a predator, prey, a plant or a mate on one step in four (a fifth of a second), on its own turn, and follows what it chose in between. An animal that has just arrived or been loaded looks at once. Steering away from water and lava reads, for the animal's tile, a list of the tiles to avoid that is worked out once and kept until a tile changes cover; before, every animal checked the 49 tiles around it on every step. `mobile/scripts/sim-step-bench.ts` measures the step.
+
+### What that gives
+
+Two new worlds played for twenty minutes on the default diet (`mobile/scripts/sim-long-run.ts`), before and after:
+
+| | Seed 20261128 before | after | Seed 4242 before | after |
+| --- | --- | --- | --- | --- |
+| Animals at 0, 5, 10, 20 min | 101, 122, 127, 127 | 101, 129, 128, 135 | 101, 127, 134, 134 | 101, 134, 137, 143 |
+| Species that reached zero | none | none | none | none |
+| Kills a minute | 7.5 | 8.6 | 12.5 | 10.1 |
+| Starved | 0 | 1 | 1 | 2 |
+| Hunts that ended in a kill | not counted | 28% | not counted | 31% |
+
+Of the hunts that failed, about half ended because the hunter tired, a quarter because the prey species was at its refuge count, and the rest because the prey got away or time ran out. The kill rate did not need rebalancing: it is set by how fast prey breed above their refuge count, which did not change.
+
+**What this replaced.** A hunter chased whenever its hunger passed 0.26, re-chose the nearest prey on every step and never gave up. Prey ran from any predator within a fixed distance, hunting or not. A kill fed the predator in an instant and the prey vanished. Every animal moved at its species' speed whatever its age or health. Plant eaters walked to the middle of the richest tile and were full in about a second, and fruit counted as food whether or not there was any on the plant.
+
+**Not modelled.** Packs and herds: every animal hunts and flees alone. Ambush from cover, scent and wind. Scavenging: only the killer eats a kill. Caching and seed dispersal. Wildlife beyond the home patch is drawn but does not hunt.
 
 ## The pond
 
@@ -255,11 +364,15 @@ Version 1 was not kept as a selectable generator. Its output is what this work s
 | `world/src/__tests__/fuzz/worldEcologyDrawnFuzz.test.ts` (CI fuzz step) | What is drawn: every pair of terrain facets sharing an edge, on 6 seeds by 3 diets, including the home and globe seam. Facets sampled at their true centre. A scene rebuilt from a save matches, facet for facet, the one kept up to date through play. Globe flora, grass tufts, boulders, snags and creature homes against ground |
 | `world/src/__tests__/fuzz/reopenedWorldFuzz.test.ts` (CI fuzz step) | Benny's simulator save, reopened after 2.26 days: every species at its sustainable head-count on a fast and a slow device, then four minutes of play with no species lost, the total within 15% of the loaded count, and no starvation. The same save opened with no time away refills from 29 animals to over 70 in three minutes, every species the habitat feeds back, one migrant at a time. Two new worlds keep all 23 species through play. A heavy diet still thins wildlife over minutes by starvation, down to what the poorer habitat feeds, and a plant-forward one brings it back. Health never falls without an attack, lava or starvation |
 | `world/src/sim/populationBalance.test.ts` | The head-count and refuge tables. A predator with nothing to hunt stays alive within capacity. Exactly the excess starves, in waves, and the rest keep full health. Prey at their refuge are left alone in contact with a predator. An emptied world is recolonised to a pair of each species it can carry, one migrant a step, and a single-sex group gets the other sex |
-| `world/src/__tests__/fuzz/pondBalanceFuzz.test.ts` (CI fuzz step) | Two new worlds played for ten and four minutes: oxygen stays above 0.6, floating cover under 0.6, the weed beds and the fish hold, and no low-oxygen notice is due. A heavy diet closes the surface and takes oxygen under 0.3 and fish with it over seven minutes, by starvation, with no ten seconds moving oxygen by more than 0.1; a plant-forward diet then restores cover, oxygen, weed beds and fish. Benny's choked pond (cover 1, oxygen 0) recovers in play and lands on the same pond after a day away, on a fast and a slow device. Its nineteen duckweed patches clear to six or fewer in six minutes, never more than two in ten seconds. Health never falls without a predator in contact, lava or starvation |
+| `world/src/__tests__/fuzz/huntForageFuzz.test.ts` (CI fuzz step) | Three seeds by three diets, every step for a minute each: no animal faster than its species' sprint, no hunt longer than its limit or started while fed or resting, health lost only to a bite, lava or starvation, every animal that vanished was touched by a predator or starved, fruit and plant sizes in range. Sixty random pairs of hunter and prey of any age, health and hunger at any distance, under the same checks. A save and load at six random moments plays on the same way. Two new worlds hunted for eight minutes keep every species at two or more, between a tenth and six tenths of hunts end in a kill, and six hours away brings every species back within one of what its habitat feeds |
+| `world/src/sim/huntingAndForaging.test.ts` | Every species has a complete behaviour record. The age, health and satiety factors and their bounds; a prime fox outruns a young, old, wounded or starving one and none passes the species' sprint. A hungry fox stalks, then charges, and the rabbit runs from it. A kill only on contact, eaten where it fell over 5 to 12 seconds. A fed fox ignores a rabbit it is touching. An old wolf gives up on a healthy deer, rests, then tries again. A bird that takes off is lost. Turning stays inside the species' rate. Looking around is under 0.6 searches per animal per step. Each diet takes the right parts of the right plants. A deer walks to a fruiting bush, eats for seconds and strips fruit from it. A crop regrows over about 45 seconds, the same in one long step as in many short ones. A new world has crab apple and bramble; Benny's full older world gains them one at a time. A chase and a kill survive a save and load; an older save loads without the new fields; hostile values are bounded; time away ends any chase or meal |
+| `world/src/__tests__/fuzz/pondBalanceFuzz.test.ts` (CI fuzz step) | Two new worlds played for ten and four minutes: oxygen stays above 0.6, floating cover under 0.6, the weed beds and the fish hold, and no low-oxygen notice is due. A heavy diet closes the surface and takes oxygen under 0.3 and fish with it over seven minutes, by starvation, with no ten seconds moving oxygen by more than 0.1; a plant-forward diet then restores cover, oxygen, weed beds and fish. Benny's choked pond (cover 1, oxygen 0) recovers in play and lands on the same pond after a day away, on a fast and a slow device. Its nineteen duckweed patches clear to eight or fewer in six minutes, never more than two in ten seconds. Health never falls without a predator in contact, lava or starvation |
 | `world/src/sim/pondBalance.test.ts` | The cover table and the rooted and free-floating shares. A generated pond left to itself stays open and oxygenated. A weed bed roots under surface plants on a full tile, one stand per layer. One step of six hours ends on the same pond as ten minutes of twentieth-of-a-second steps, and repeated three-hour steps do not swing the cover. Sixteen spent patches break up one at a time while the cover holds within 0.03; small patches grow instead where the water feeds more; fourteen patches on water that feeds none clear one after another and none comes back; a bite does not add to a plant |
 | `world/src/environment/environment.test.ts` | The rule pass on a hand-made bad map. Version 2 pinned. Identical environment after a cold restart, through diet and health changes, and for older saves. A different one only for a different seed |
 | `src/state/useGameController.environment.test.tsx` | The shell names one seed per instance, across a cold restart, background and foreground, the ten-minute refresh, meals and health. Reset draws exactly one new seed and persists it at once. Older save shapes keep their world's seed |
 | `src/__tests__/journeys/worldWebViewWebglJourneys.test.ts`, Journey 9 | The real bundle in a browser: one world generated per instance, restored after a cold restart with the same landforms, replaced only by reset |
+| `src/__tests__/journeys/worldWebViewWebglJourneys.test.ts`, Journey 12 | The real bundle in a browser: a staged fox hunts and the inspect card says Hunting while the rabbit's says Fleeing and its health stays full; the fox catches a frog, the card says Eating, its satiety climbs through the meal, and the carcass is there and then gone; a bear walks to a bush in fruit, the card goes from Looking for food to Eating, and the fruit comes off the bush |
+| `world/src/render/huntingPoses.test.ts` | Walk and run are different gaits; stalking is lower than walking; fleeing, the leap and feeding each have their own pose; a fox leaps higher than a wolf; grazing is head down and browsing head up. A kill is drawn where it fell, full size and lying down, with the hunter beside it in the feeding pose, and is removed once eaten |
 
 To look at a spot yourself, from `mobile/`:
 
@@ -307,3 +420,15 @@ CHROME_PATH=/path/to/chrome node scripts/world-ecology-shot.mjs out.png
 36. Scheffer, M., Szabó, S., Gragnani, A., van Nes, E. H., Rinaldi, S., Kautsky, N., Norberg, J., Roijackers, R. M. M. and Franken, R. J. M. (2003). Floating plant dominance as a stable state. *Proceedings of the National Academy of Sciences* 100 (7), 4040–4045. <https://doi.org/10.1073/pnas.0737918100>
 37. Hypoxia (environmental). <https://en.wikipedia.org/wiki/Hypoxia_(environmental)>
 38. Streeter, H. W. and Phelps, E. B. (1925). A study of the pollution and natural purification of the Ohio River, III. *Public Health Bulletin* 146. Summary: <https://en.wikipedia.org/wiki/Streeter%E2%80%93Phelps_equation>
+39. Mech, L. D., Smith, D. W. and MacNulty, D. R. (2015). *Wolves on the Hunt: The Behavior of Wolves Hunting Wild Prey*. University of Chicago Press. Summary of success rates across predators: <https://en.wikipedia.org/wiki/Hunting_success>
+40. MacNulty, D. R., Smith, D. W., Vucetich, J. A., Mech, L. D., Stahler, D. R. and Packer, C. (2009). Predatory senescence in ageing wolves. *Ecology Letters* 12, 1347–1356.
+41. Stankowich, T. and Blumstein, D. T. (2005). Fear in animals: a meta-analysis and review of risk assessment. *Proceedings of the Royal Society B* 272, 2627–2634.
+42. Ydenberg, R. C. and Dill, L. M. (1986). The economics of fleeing from predators. *Advances in the Study of Behavior* 16, 229–249. Summary: <https://en.wikipedia.org/wiki/Flight_zone>
+43. Lima, S. L. and Dill, L. M. (1990). Behavioral decisions made under the risk of predation: a review and prospectus. *Canadian Journal of Zoology* 68, 619–640.
+44. Marck, A. and others (2017). Age-related changes in locomotor performance reveal a similar pattern for *Caenorhabditis elegans*, *Mus domesticus*, *Canis familiaris*, *Equus caballus*, and *Homo sapiens*. *Journals of Gerontology: Series A* 72, 455–463.
+45. European rabbit, diet. <https://en.wikipedia.org/wiki/European_rabbit>
+46. White-tailed deer, diet. <https://en.wikipedia.org/wiki/White-tailed_deer>
+47. Brown bear, diet. <https://en.wikipedia.org/wiki/Brown_bear>
+48. Red fox, diet. <https://en.wikipedia.org/wiki/Red_fox>
+49. Song thrush, diet. <https://en.wikipedia.org/wiki/Song_thrush>
+50. Malus sylvestris; blackberry. <https://en.wikipedia.org/wiki/Malus_sylvestris>, <https://en.wikipedia.org/wiki/Blackberry>

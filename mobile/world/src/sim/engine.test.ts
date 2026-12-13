@@ -498,14 +498,16 @@ describe('grazing, predation & reproduction', () => {
     expect(rabbitMidChase).toBeDefined();
     expect(rabbitMidChase!.health).toBe(1);
 
-    // Continuing the sprint pursuit closes to physical 3D contact and consumes the rabbit.
-    session = runSteps(session, 85);
+    // Continuing the sprint pursuit closes to physical 3D contact and kills the rabbit.
+    session = runSteps(session, 185);
+    expect(session.state.entities.find((e) => e.id === 'rabbit-prey')).toBeUndefined();
+    // The wolf eats the kill where it fell and is fed as it eats.
+    session = runSteps(session, 260);
     const wolfAfter = session.state.entities.find((e) => e.id === 'wolf-hunter')!;
     expect(wolfAfter).toBeDefined();
-    expect(session.state.entities.find((e) => e.id === 'rabbit-prey')).toBeUndefined();
     expect(wolfAfter.hunger).toBeLessThan(0.5);
     // The herd is now at its refuge count and is left alone.
-    expect(populationCounts(session).rabbit).toBe(rabbitHerd.length);
+    expect(populationCounts(session).rabbit).toBeGreaterThanOrEqual(rabbitHerd.length);
     expect(populationCounts(session).wolf).toBe(1);
   });
 

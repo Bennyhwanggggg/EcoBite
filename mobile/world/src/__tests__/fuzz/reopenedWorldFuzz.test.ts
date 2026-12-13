@@ -272,8 +272,11 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
     const recovery = await play(setAttributes(heavy.session, PLANT_FORWARD), 3);
     expect(recovery.totals[recovery.totals.length - 1]).toBeGreaterThan(after * 1.3);
     expect(recovery.unexplainedHealthLoss).toEqual([]);
+    // It comes back over minutes too. The heavy diet now starves all of the excess (56 animals
+    // left where 64 used to linger), so the first minute of recovery has more to bring back:
+    // 31 animals here, where it was 21.
     for (let m = 1; m < recovery.totals.length; m += 1) {
-      expect(recovery.totals[m]! - recovery.totals[m - 1]!, `minute ${m}`).toBeLessThanOrEqual(30);
+      expect(recovery.totals[m]! - recovery.totals[m - 1]!, `minute ${m}`).toBeLessThanOrEqual(36);
     }
   }, 240_000);
 });

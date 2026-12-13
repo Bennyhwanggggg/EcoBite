@@ -11,8 +11,9 @@ import {
   stepHeadingAndBank,
   stepStrideAnimationPhase,
 } from '../sim/locomotion';
+import { SPECIES_BEHAVIOUR, type AnimalActivity } from '../sim/behaviour';
 import { ANIMAL_SPECIES, SPECIES_DEFS, type AnimalSpeciesId } from '../sim/species';
-import type { AnimalEntity } from '../sim/types';
+import type { AnimalEntity, Carcass } from '../sim/types';
 import {
   RENDER_ELEVATION_SCALE,
   RENDER_HORIZONTAL_SCALE,
@@ -40,6 +41,7 @@ import {
   type AnimalActionState,
   type AnimalRig,
   type RenderAnimalSpeciesId,
+  type RigPosture,
 } from './speciesModels';
 import { createTerrainField, type TerrainField } from './terrain';
 
@@ -89,6 +91,8 @@ export type AgentBiologicalTelemetry = {
   ageDays: number;
   lifeExpectancyDays: number;
   simState: string;
+  /** What the simulation says it is doing. Absent for wildlife beyond the home patch. */
+  activity?: AnimalActivity;
 };
 
 export type RenderEntityInput = AnimalEntity | SimpleEntityInput;
@@ -149,7 +153,32 @@ export type AnimalAgent = {
   /** Height the last pose lifted the body by (a hop, a breach), kept while the rig is out of view. */
   poseLift: number;
   bio: AgentBiologicalTelemetry;
+  /** Pose on top of the gait: creeping, leaping, fleeing, browsing, or pulling at a kill. */
+  posture: RigPosture | undefined;
+  /** Progress of a leap onto prey, 0 to 1. */
+  pounceT: number;
 };
+
+/** The pose that goes with what the simulation says an animal is doing. */
+export function postureForActivity(activity: AnimalActivity | undefined): RigPosture | undefined {
+  switch (activity) {
+    case 'stalking':
+      return 'stalk';
+    case 'pouncing':
+      return 'pounce';
+    case 'fleeing':
+      return 'flee';
+    case 'browsing':
+      return 'browse';
+    case 'feeding':
+      return 'tear';
+    default:
+      return undefined;
+  }
+}
+
+/** Seconds a leap onto prey takes from take-off to the catch. */
+const POUNCE_SEC = 0.45;
 
 type GlobalFaunaRecord = {
   id: string;
@@ -181,7 +210,7 @@ export type AnimalSystem = {
   /** Sync 1:1 with `session.state.entities` (`AnimalEntity[]`) + horizon-streamed 360° global fauna when enabled. */
   syncEntities: (
     entities: readonly RenderEntityInput[],
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; carcasses?: readonly Carcass[] },
   ) => void;
   /** Update camera look-anchor unit direction in `localRoot` space for 360° horizon streaming. */
   setViewAnchorNormal: (ux: number, uy: number, uz: number) => void;
@@ -222,6 +251,7 @@ function resolveActionState(
   inWater: boolean,
   airborne: boolean,
   alive: boolean,
+  activity?: AnimalActivity,
 ): AnimalActionState {
   if (!alive || rawState === 'dying' || rawAnimState === 'dying') return 'dying';
   const habitat = SPECIES_RENDER_SPECS[species].habitat;
@@ -245,6 +275,9 @@ function resolveActionState(
     return 'swim';
   }
 
+  // A hunter walks in on its prey, runs once it charges, and leaps at the end.
+  if (activity === 'stalking') return speedMag > 0.008 ? 'walk' : 'idle';
+  if (activity === 'chasing') return speedMag > 0.02 ? 'run' : 'idle';
   if (rawState === 'hunt') return 'hunt';
   if (rawState === 'eat' || rawAnimState === 'eat') return 'eat';
   if ((rawState === 'flee' || rawAnimState === 'run') && speedMag > 0.02) return 'run';
@@ -416,7 +449,16 @@ export function createAnimalSystem(options?: {
     airborne: false,
     tier: 'cruise' as 'rest' | 'forage' | 'cruise' | 'burst',
   };
-  const poseOpts = { strideLocked: true, idlePhase: 0, bankRad: 0 };
+  const poseOpts: {
+    strideLocked: boolean;
+    idlePhase: number;
+    bankRad: number;
+    posture: RigPosture | undefined;
+    pounceT: number;
+    highPounce: boolean;
+  } = { strideLocked: true, idlePhase: 0, bankRad: 0, posture: undefined, pounceT: 0, highPounce: false };
+  const carcassInputs: SimpleEntityInput[] = [];
+  const mergedInputs: RenderEntityInput[] = [];
   const coordsScratch = { x: 0, z: 0 };
 
   function defaultLocomotion(species: AnimalType, relHeight: number): AnimalActionState {
@@ -763,6 +805,9 @@ export function createAnimalSystem(options?: {
       reused.root.visible = true;
       reused.dyingProgress = 0;
       reused.useIntrinsicSphereMotion = false;
+      reused.posture = undefined;
+      reused.pounceT = 0;
+      reused.bio.activity = undefined;
       return reused;
     }
 
@@ -832,6 +877,8 @@ export function createAnimalSystem(options?: {
         lifeExpectancyDays: defaultLifeDays,
         simState: defaultAction,
       },
+      posture: undefined,
+      pounceT: 0,
     };
 
     const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.5, 0, 0, {
@@ -995,7 +1042,31 @@ export function createAnimalSystem(options?: {
 
   let hasSyncedEntitiesOnce = false;
 
-  const syncEntities: AnimalSystem['syncEntities'] = (entities, syncOpts) => {
+  const syncEntities: AnimalSystem['syncEntities'] = (liveEntities, syncOpts) => {
+    // What is left of a kill is drawn as the animal lying where it fell, shrinking as it is eaten.
+    let entities: readonly RenderEntityInput[] = liveEntities;
+    const carcasses = syncOpts?.carcasses;
+    if (carcasses && carcasses.length > 0 && liveEntities.length > 0) {
+      carcassInputs.length = 0;
+      for (const c of carcasses) {
+        carcassInputs.push({
+          id: c.id,
+          speciesId: c.speciesId,
+          x: c.x * RENDER_HORIZONTAL_SCALE,
+          z: c.z * RENDER_HORIZONTAL_SCALE,
+          heading: c.heading,
+          state: 'dying',
+          alive: false,
+          health: 0,
+          scale: c.scale * (0.5 + 0.5 * Math.min(1, c.ttl / Math.max(0.1, c.duration))),
+        });
+      }
+      mergedInputs.length = 0;
+      for (const e of liveEntities) mergedInputs.push(e);
+      for (const c of carcassInputs) mergedInputs.push(c);
+      entities = mergedInputs;
+    }
+
     for (const a of agents) {
       if (a.root.visible && !activeByEntityId.has(a.id) && !activeGlobalById.has(a.id)) {
         releaseAgent(a);
@@ -1065,8 +1136,10 @@ export function createAnimalSystem(options?: {
       let bioSatiety = 0.8;
       let bioLifeDays = computeIndividualLifeExpectancyDays(species, uniqueId);
       let bioAgeDays: number | undefined;
+      let activity: AnimalActivity | undefined;
 
       if (isFullSimEntity(entity)) {
+        activity = entity.activity;
         rx = entity.position.x * RENDER_HORIZONTAL_SCALE;
         rz = entity.position.z * RENDER_HORIZONTAL_SCALE;
         rvx = entity.velocity.vx * RENDER_HORIZONTAL_SCALE;
@@ -1182,7 +1255,8 @@ export function createAnimalSystem(options?: {
         agent.z = finalPos.z;
         agent.currentAltitude = targetAlt;
         agent.displayScaleFactor = scaleMul;
-        agent.spawnScaleBlend = immediate ? 1 : 0.16;
+        // A kill lies where the animal was: it does not grow in like a newborn.
+        agent.spawnScaleBlend = immediate || !alive ? 1 : 0.16;
         activeByEntityId.set(uniqueId, agent);
       } else if (immediate) {
         agent.x = finalPos.x;
@@ -1212,7 +1286,10 @@ export function createAnimalSystem(options?: {
         ageDays: bioAgeDays ?? agent.bio.ageDays,
         lifeExpectancyDays: bioLifeDays,
         simState: rawState ?? agent.actionState,
+        activity,
       };
+      agent.posture = postureForActivity(activity);
+      if (agent.posture !== 'pounce') agent.pounceT = 0;
 
       if (isNewlySpawned || immediate) {
         agent.displayScaleFactor = scaleMul;
@@ -1251,6 +1328,7 @@ export function createAnimalSystem(options?: {
         inWater,
         airborne,
         alive,
+        activity,
       );
       if (agent.actionState === 'dying') {
         if (prevAction !== 'dying') {
@@ -1268,6 +1346,9 @@ export function createAnimalSystem(options?: {
       if (isNewlySpawned || immediate || agentIsDrawn(agent)) {
         poseOpts.idlePhase = agent.idlePhase;
         poseOpts.bankRad = agent.bankRad;
+        poseOpts.posture = agent.posture;
+        poseOpts.pounceT = agent.pounceT;
+        poseOpts.highPounce = SPECIES_BEHAVIOUR[species].hunt?.strike === 'pounce';
         agent.poseLift = poseAnimalRig(
           agent.rig,
           agent.actionState,
@@ -1630,6 +1711,9 @@ export function createAnimalSystem(options?: {
         if (facesCamera) {
           poseOpts.idlePhase = agent.idlePhase;
           poseOpts.bankRad = agent.bankRad;
+          poseOpts.posture = undefined;
+          poseOpts.pounceT = 0;
+          poseOpts.highPounce = false;
           poseAndPlace(
             agent,
             agent.actionState,
@@ -1798,9 +1882,16 @@ export function createAnimalSystem(options?: {
       agent.walkAction.setEffectiveWeight(phaseOut.walkBlendWeight);
       agent.idleAction.setEffectiveWeight(1 - phaseOut.walkBlendWeight * 0.65);
 
+      if (agent.posture === 'pounce') {
+        agent.pounceT = Math.min(1, agent.pounceT + dt / POUNCE_SEC);
+      }
+
       if (facesCamera) {
         poseOpts.idlePhase = agent.idlePhase;
         poseOpts.bankRad = agent.bankRad;
+        poseOpts.posture = agent.posture;
+        poseOpts.pounceT = agent.pounceT;
+        poseOpts.highPounce = SPECIES_BEHAVIOUR[agent.speciesId].hunt?.strike === 'pounce';
         poseAndPlace(
           agent,
           agent.actionState,

@@ -16,6 +16,7 @@ import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
 import { createTerrainGrid } from '../sim/terrain';
 import type {
   AnimalEntity,
+  Carcass,
   FloraStand,
   GameSession,
   LandCover,
@@ -49,6 +50,8 @@ export type WorldVisualSnapshot = {
   populations: PopulationVisual[];
   landCover: LandCoverFractions;
   entities?: AnimalEntity[];
+  /** Kills being eaten, drawn where they fell. */
+  carcasses?: Carcass[];
   terrain?: TerrainGrid;
   floraStands?: FloraStand[];
   pondState?: PondWaterState;
@@ -209,6 +212,7 @@ export function gameSessionToVisualSnapshot(
     })),
     landCover: landCoverToFractions(session.state.landCover),
     entities: session.state.entities,
+    carcasses: session.state.carcasses,
     terrain: session.state.terrain,
     floraStands: session.state.floraStands,
     pondState: session.state.pondState,

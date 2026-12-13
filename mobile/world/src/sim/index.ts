@@ -170,6 +170,63 @@ export {
 export { SpatialEntityIndex } from './spatialIndex';
 
 export {
+  ANIMAL_ACTIVITIES,
+  FORAGE_PARTS,
+  SPECIES_BEHAVIOUR,
+  getSpeciesBehaviour,
+  huntHungerThreshold,
+  forageHungerThreshold,
+  ageSpeedFactor,
+  healthSpeedFactor,
+  satietySpeedFactor,
+  conditionSpeedFactor,
+  mealDurationSec,
+  metersToSimUnits,
+  perceptionSlot,
+  describeActivity,
+  isAnimalActivity,
+  validateBehaviourProfiles,
+  behaviourTelemetry,
+  resetBehaviourTelemetry,
+  PERCEPTION_STRIDE,
+  SATED_HUNGER,
+  KILL_MEAL_SATIETY,
+  MIN_CONDITION_SPEED_FACTOR,
+  FORAGE_REACH_SIM,
+  POUNCE_LEAD_SIM,
+  CARCASS_LINGER_SEC,
+  type AnimalActivity,
+  type ForagePart,
+  type StrikeStyle,
+  type HuntProfile,
+  type FleeProfile,
+  type ForageProfile,
+  type AgeSpeedCurve,
+  type SpeciesBehaviourProfile,
+  type BehaviourTelemetry,
+} from './behaviour';
+
+export {
+  bestStandForage,
+  swardForage,
+  standPartAvailability,
+  findForageTarget,
+  eatFromStand,
+  grazeSward,
+  MIN_FORAGE_VALUE,
+  FORAGE_INTAKE_PER_SEC,
+  type ForageBite,
+  type ForageTarget,
+} from './forage';
+
+export {
+  stageHunt,
+  stageForaging,
+  type StagedHunt,
+  type StagedForaging,
+} from './encounters';
+
+export {
   ENVIRONMENT_GENERATOR_VERSION,
   LEGACY_GENERATOR_VERSION,
   type EnvironmentIdentity,
@@ -328,6 +385,7 @@ export {
   type CauseOfDeath,
   type SphericalPatchPosition,
   type AnimalEntity,
+  type Carcass,
   type PopulationStock,
   type LandCover,
   type EcosystemState,

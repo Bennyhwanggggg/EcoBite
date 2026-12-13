@@ -28,6 +28,7 @@ import {
 } from './insights/standingNotices';
 import type { CameraMode } from './render/cameraControls';
 import { createWorld } from './render/createWorld';
+import { RENDER_HORIZONTAL_SCALE } from './render/palette';
 import { gameSessionToVisualSnapshot } from './render/simAdapter';
 import type { BiomeFocusTarget } from './render/terrain';
 import {
@@ -42,8 +43,12 @@ import {
   RealTimeSimClock,
   serializeSession,
   setAttributes,
+  stageForaging,
+  stageHunt,
   terrainEnvironmentIdentity,
   tick,
+  type StagedForaging,
+  type StagedHunt,
   type DayCycleState,
   type EnvironmentIdentity,
   type GameSession,
@@ -96,6 +101,12 @@ declare global {
       applyFood: (attrs: Partial<AttributeVector>) => void;
       applyHealth: (attrs: Partial<AttributeVector>) => void;
       advanceSeconds: (seconds: number) => void;
+      /** Sets up a hunt from animals already in the world and points the camera at it. */
+      stageHunt: (options?: Parameters<typeof stageHunt>[1]) => Omit<StagedHunt, 'session'> | null;
+      /** Sets up a plant eater beside a plant in fruit and points the camera at it. */
+      stageForaging: (
+        options?: Parameters<typeof stageForaging>[1],
+      ) => Omit<StagedForaging, 'session'> | null;
     };
   }
 }
@@ -629,6 +640,11 @@ function start(): void {
   };
   loop();
 
+  /** Centres the camera on a point of the home patch, given in simulation units. */
+  const lookAtPatchPoint = (x: number, z: number) => {
+    world.controls.setPose({ panX: x * RENDER_HORIZONTAL_SCALE, panZ: z * RENDER_HORIZONTAL_SCALE });
+  };
+
   window.__ecobiteDebug = {
     getSession: () => session,
     getEnvironment: () => ({
@@ -677,6 +693,26 @@ function start(): void {
       session = applyHealth(session, attrs);
       syncVisual();
       emitInsights();
+    },
+    stageHunt: (options) => {
+      const staged = stageHunt(session, options);
+      if (!staged) return null;
+      session = staged.session;
+      lookAtPatchPoint(staged.x, staged.z);
+      syncVisual({ immediate: true });
+      const { session: _unused, ...where } = staged;
+      void _unused;
+      return where;
+    },
+    stageForaging: (options) => {
+      const staged = stageForaging(session, options);
+      if (!staged) return null;
+      session = staged.session;
+      lookAtPatchPoint(staged.x, staged.z);
+      syncVisual({ immediate: true });
+      const { session: _unused, ...where } = staged;
+      void _unused;
+      return where;
     },
     advanceSeconds: (seconds: number) => {
       const safeSec = Number.isFinite(seconds) ? Math.min(3600, Math.max(0, seconds)) : 0;

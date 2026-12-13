@@ -24,6 +24,7 @@ export const TEMPERATE_TREE_SPECIES = [
   'common_alder',
   'white_willow',
   'rowan',
+  'crab_apple',
 ] as const;
 
 export const ASIAN_TREE_SPECIES = [
@@ -40,6 +41,7 @@ export const SHRUB_SPECIES = [
   'japanese_camellia',
   'satsuki_azalea',
   'bigleaf_hydrangea',
+  'bramble',
 ] as const;
 
 export const FLOWER_SPECIES = [

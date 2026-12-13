@@ -267,9 +267,9 @@ export const SPECIES_DEFS: Record<SpeciesId, SpeciesDef> = {
     maturityAge: 22,
     maxAge: SPECIES_LIFE_HISTORY.fox.typicalLifespanDays * SECONDS_PER_SIM_DAY,
     mateCooldown: 26,
-    eatFlora: false,
+    eatFlora: true,
     preySpecies: ['rabbit', 'frog', 'bird'],
-    diet: ['rabbit', 'frog', 'bird'],
+    diet: ['rabbit', 'frog', 'bird', 'shrubs'],
     habitat: { forest: 0.45, water: 0.05, flower: 0.25, dirt: 0.25, mountain: 0.15 },
   },
   wolf: {

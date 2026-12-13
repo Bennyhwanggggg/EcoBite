@@ -424,6 +424,7 @@ export function buildInspectorViewModel(options: {
       agent.bio.simState || agent.actionState,
       hunger,
       speedMag,
+      agent.bio.activity,
     ),
     healthPercent: Math.round(health * 100),
     satietyPercent: Math.round(satiety * 100),

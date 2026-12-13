@@ -1597,6 +1597,11 @@ export function computeTargetSpeedMps(
     nearHazard?: boolean;
     individualSpeedScale?: number;
     juvenileScale?: number;
+    /**
+     * What the animal's age, health and satiety make of its species' speed, 0 to 1
+     * (`conditionSpeedFactor` in `behaviour.ts`). It can only slow an animal.
+     */
+    conditionFactor?: number;
     dielActivityMultiplier?: number;
     horizontalScale?: number;
     metersPerRenderUnit?: number;
@@ -1682,9 +1687,11 @@ export function computeTargetSpeedMps(
       ? 1.0
       : clamp(0.82 + 0.18 * (options.dielActivityMultiplier ?? 1), 0.78, 1.08);
 
+  const condition = clamp(options.conditionFactor ?? 1, 0, 1);
+
   const speedMps = Math.max(
     0,
-    baseMps * mediumMult * bout.pulseEnvelope * indivScale * juvFactor * dielSpeedMod,
+    baseMps * mediumMult * bout.pulseEnvelope * indivScale * juvFactor * dielSpeedMod * condition,
   );
 
   return {
