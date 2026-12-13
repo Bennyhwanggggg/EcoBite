@@ -1812,40 +1812,38 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.findAllByLabel(/^New, Meal effect, /)).toHaveLength(1);
     expect(await app.pressByLabel('Close')).toBe(true);
 
-    // 4. The world reports in. With a meal logged, what it shows counts: its forest
-    // covers 34% of the patch, which is Deep forest. Its 103 animals are recorded in
-    // the field guide and are short of the 110 a lively world has.
+    // 4. The world reports in. Its 103 animals are recorded in the field guide and are
+    // short of the 115 a lively world has, so the Journal adds nothing behind the bell.
     await act(async () => {
       webViewCtrl.emitMessageToShell({
         type: 'world:insights',
         snapshot: buildMatureInsightsSnapshot(2 * 86_400 + 600),
       });
     });
-    // Two rows: the world's own callout, and one from the Journal.
-    expect(app.findByLabel('Notifications, 2 unread events')).not.toBeNull();
+    // One row: the world's own callout.
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
     expect(await app.pressByLabel(/^Notifications/)).toBe(true);
-    expect(app.findByLabel(/^New, Journal, .*Milestone: Deep forest\. \+2 rings\.$/)).not.toBeNull();
-    expect(app.findAllByLabel(/^New, /)).toHaveLength(2);
+    expect(app.findAllByLabel(/^New, /)).toHaveLength(1);
+    expect(app.findAllByLabel(/^New, Journal, /)).toHaveLength(0);
     expect(await app.pressByLabel('Close')).toBe(true);
 
     // 5. The Journal now: rank, rings, today ticked, the week's goals moving.
     expect(await app.pressByLabel('Journal')).toBe(true);
     text = app.getTextContent();
     expect(text).not.toContain('Your journal starts with your first meal');
-    expect(app.findByLabel(/^Steward rank Seed Sower, 4 rings\. 2 more rings to Path Finder/)).not.toBeNull();
+    expect(app.findByLabel(/^Steward rank Seed Sower, 2 rings\. 4 more rings to Path Finder/)).not.toBeNull();
     expect(app.findByLabel('Wednesday, today: meal logged')).not.toBeNull();
     expect(app.findByLabel('Monday: no meal logged')).not.toBeNull();
     expect(app.findByLabel('Sunday: still to come')).not.toBeNull();
     expect(app.findByLabel(/^Steady week: 1 of 4 days\./)).not.toBeNull();
     expect(app.findByLabel('Field guide, 16 species recorded, 0 settled')).not.toBeNull();
 
-    // 6. Milestones: both are earned, dated and flagged as new.
-    expect(await app.pressByLabel(/^Milestones, 2 of \d+ earned$/)).toBe(true);
+    // 6. Milestones: the first meal is earned, dated and flagged as new.
+    expect(await app.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
     expect(app.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
-    expect(app.findByLabel('Deep forest, Earned 9 Dec, 2 rings')).not.toBeNull();
     expect(app.findByLabel(/^10 meals, not yet earned, 1 of 10\./)).not.toBeNull();
-    expect(app.findByLabel(/^Lively world, not yet earned, 103 of 110\./)).not.toBeNull();
-    expect(app.getTextContent().match(/New/g)).toHaveLength(2);
+    expect(app.findByLabel(/^Lively world, not yet earned, 103 of 115\./)).not.toBeNull();
+    expect(app.getTextContent().match(/New/g)).toHaveLength(1);
     // Done goes back to the Journal, not to the world.
     expect(await app.pressByLabel('Close')).toBe(true);
     expect(app.getTextContent()).toContain('THIS WEEK');
@@ -1868,7 +1866,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Close')).toBe(true);
     expect(await app.pressByLabel('Journal')).toBe(true);
     expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
-    expect(app.findByLabel(/^Steward rank Seed Sower, 4 rings\./)).not.toBeNull();
+    expect(app.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
     // Opened a second time, nothing is new any more.
     expect(await app.pressByLabel(/^Milestones, /)).toBe(true);
     expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
@@ -1897,7 +1895,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await reopened.pressByLabel('Continue World')).toBe(true);
     expect(reopened.findByLabel('Notifications, no unread events')).not.toBeNull();
     expect(await reopened.pressByLabel('Journal')).toBe(true);
-    expect(reopened.findByLabel(/^Steward rank Seed Sower, 4 rings\./)).not.toBeNull();
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
     expect(reopened.findByLabel('Wednesday: meal logged')).not.toBeNull();
     expect(reopened.findByLabel('Thursday, today: no meal logged')).not.toBeNull();
     expect(await reopened.pressByLabel('Close')).toBe(true);
@@ -1911,15 +1909,14 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       await flushAutosaveQueue();
     });
     expect(await reopened.pressByLabel('Journal')).toBe(true);
-    expect(reopened.findByLabel(/^Steward rank Seed Sower, 4 rings\./)).not.toBeNull();
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
     expect(reopened.findByLabel('Field guide, 0 species recorded, 0 settled')).not.toBeNull();
     // The meal went with the old world, so this week's dot is open again. Its milestone is kept.
     expect(reopened.findByLabel('Wednesday: no meal logged')).not.toBeNull();
-    expect(await reopened.pressByLabel(/^Milestones, 2 of \d+ earned$/)).toBe(true);
+    expect(await reopened.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
     expect(reopened.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
-    expect(reopened.findByLabel('Deep forest, Earned 9 Dec, 2 rings')).not.toBeNull();
     // What the old world showed is not carried into the new one: its count starts again.
-    expect(reopened.findByLabel(/^Lively world, not yet earned, 0 of 110\./)).not.toBeNull();
+    expect(reopened.findByLabel(/^Lively world, not yet earned, 0 of 115\./)).not.toBeNull();
 
     await reopened.unmount();
     expect(appState.listenerCount).toBe(0);

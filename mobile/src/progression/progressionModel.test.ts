@@ -6,7 +6,6 @@ import { NEUTRAL_ATTRIBUTES } from '../meals/mealModel';
 import type { MealRecord } from '../meals/types';
 import { addDays, dayKey, weekIndex, weekKey } from './calendar';
 import {
-  DEEP_FOREST_PCT,
   GREEN_FOREST_PCT,
   LIVELY_ANIMALS,
   MAX_PLACES,
@@ -339,12 +338,11 @@ describe('what the world earns', () => {
       world({ wildlife: 140, forestPct: 30 }),
       ctxAt(MONDAY + 2 * HOUR, fed.history),
     );
-    expect(ids(after.earned, 'milestone').sort()).toEqual(['deep-forest', 'lively', 'teeming']);
+    expect(ids(after.earned, 'milestone').sort()).toEqual(['lively', 'teeming']);
     expect(after.state.worldRecord).toMatchObject({
       livelyDays: 1,
-      deepForestDays: 1,
+      teemingDays: 1,
       peakWildlife: 140,
-      peakForestPct: 30,
     });
   });
 
@@ -405,7 +403,8 @@ describe('what the world earns', () => {
     }
     expect(state.week.greenDays).toHaveLength(4);
     expect(ids(greenEarned, 'goal')).toEqual(['green-days']);
-    expect(state.worldRecord.peakForestPct).toBeLessThan(DEEP_FOREST_PCT);
+    // Forest earns the weekly goal and nothing else: 80 animals is not a lively day.
+    expect(state.worldRecord.livelyDays).toBe(0);
   });
 
   it('counts field visits as a goal without asking anything of the world', () => {
@@ -727,9 +726,9 @@ describe('ranks, places and what they unlock', () => {
     expect(UNLOCKS.every((u) => u.rank >= 1 && u.rank < RANKS.length)).toBe(true);
   });
 
-  it('holds the teeming line above the lively one, and the deep forest above the green', () => {
+  it('holds the teeming line above the lively one, and the thinned-out line below it', () => {
     expect(TEEMING_ANIMALS).toBeGreaterThan(LIVELY_ANIMALS);
-    expect(DEEP_FOREST_PCT).toBeGreaterThan(GREEN_FOREST_PCT);
+    expect(GREEN_FOREST_PCT).toBeGreaterThan(0);
     expect(THIN_MARGIN).toBeGreaterThan(0);
   });
 

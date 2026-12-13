@@ -157,30 +157,33 @@ export const UNLOCKS: readonly Unlock[] = [
 
 /**
  * What the world has to show to count. Balance stays "Thriving" for every diet a
- * player can log (80% to 95% after a week of anything from all plants to all red
- * meat), so the status word cannot carry a goal. Animals alive and forest cover do
- * move with the diet. A week in, opened once a day, on the first world's seed and
- * one other:
+ * player can log (74% to 95% after two weeks of anything from all plants to red
+ * meat at every meal), so the status word cannot carry a goal.
  *
- * | Diet                | Animals | Forest |
- * | ------------------- | ------- | ------ |
- * | Plant-forward       | 142-143 | 28-30% |
- * | Balanced reference  | 126-130 | 20%    |
- * | Red meat every meal | 99-100  | 13-16% |
+ * Animals alive do move with the diet, within a day, and to the same number on a
+ * fast phone and a slow one:
  *
- * A world opened less often settles a few animals lower (balanced 122, plant-forward
- * 134 to 137), so the lines sit clear of both. `worldCalibrationFuzz.test.ts` plays
- * those diets and fails if the lines stop separating them, which they will when the
- * world gains species.
+ * | Diet                | Animals    |
+ * | ------------------- | ---------- |
+ * | Plant-forward       | 141 to 145 |
+ * | Mediterranean       | 133 to 140 |
+ * | Balanced reference  | 127 to 132 |
+ * | Red meat every meal | 98 to 105  |
+ *
+ * Forest moves too, slowly. Every world starts near 24% and a balanced plate
+ * settles it at about 20%. Red meat at every meal takes it under 18% within a
+ * fortnight on a fast phone. A slow phone works through less of the time the app
+ * was closed and takes longer. So forest carries one weekly goal and no milestone.
+ *
+ * `worldCalibrationFuzz.test.ts` plays those diets and fails if the lines below
+ * stop separating them, which they will when the world gains species.
  */
 /** A world on a balanced plate feeds more than this. One on red meat does not. */
-export const LIVELY_ANIMALS = 110;
+export const LIVELY_ANIMALS = 115;
 /** Seen only when meals lean lighter than the balanced plate. */
-export const TEEMING_ANIMALS = 135;
-/** Forest holds this share of the home patch on a balanced plate, and loses it on a heavy one. */
+export const TEEMING_ANIMALS = 136;
+/** Forest holds this share of the home patch on a balanced plate, and falls under it after weeks on a heavy one. */
 export const GREEN_FOREST_PCT = 18;
-/** Forest spreads this far only when meals lean lighter than the balanced plate. */
-export const DEEP_FOREST_PCT = 25;
 export const TURN_THE_TIDE_POINTS = 3;
 
 export type GoalSlot = 'rhythm' | 'plate' | 'world';
@@ -594,20 +597,12 @@ export const MILESTONES: readonly MilestoneDef[] = [
     progress: count(30, (s) => s.worldRecord.livelyDays),
   },
   {
-    id: 'deep-forest',
+    id: 'teeming-7',
     group: 'world',
-    title: 'Deep forest',
-    detail: `See forest covering ${DEEP_FOREST_PCT}% of your patch, once you have logged a meal.`,
+    title: '7 teeming days',
+    detail: `See ${TEEMING_ANIMALS} or more animals alive on 7 days.`,
     rings: 2,
-    progress: count(DEEP_FOREST_PCT, (s) => s.worldRecord.peakForestPct),
-  },
-  {
-    id: 'deep-forest-7',
-    group: 'world',
-    title: '7 deep forest days',
-    detail: `See forest covering ${DEEP_FOREST_PCT}% or more of your patch on 7 days.`,
-    rings: 2,
-    progress: count(7, (s) => s.worldRecord.deepForestDays),
+    progress: count(7, (s) => s.worldRecord.teemingDays),
   },
   {
     id: 'recovery',

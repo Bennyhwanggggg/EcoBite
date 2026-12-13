@@ -4,7 +4,6 @@ import { dayKey, daysBetween, weekIndex, weekKey, type DayKey } from './calendar
 import {
   availableMilestones,
   findMilestone,
-  DEEP_FOREST_PCT,
   GOAL_RINGS,
   GOALS,
   GOALS_PER_WEEK,
@@ -78,14 +77,13 @@ function newWorldRecord(): ProgressionState['worldRecord'] {
     worldDay: 0,
     livelyDays: 0,
     lastLivelyDay: null,
-    deepForestDays: 0,
-    lastDeepForestDay: null,
+    teemingDays: 0,
+    lastTeemingDay: null,
     wasThin: false,
     recovered: false,
     pondWasLow: false,
     pondCleared: false,
     peakWildlife: 0,
-    peakForestPct: 0,
     species: {},
   };
 }
@@ -605,6 +603,11 @@ export function worldObserved(
       worldRecord.wasThin = true;
       draft.changed = true;
     }
+    if (wildlife >= TEEMING_ANIMALS && worldRecord.lastTeemingDay !== today) {
+      worldRecord.lastTeemingDay = today;
+      worldRecord.teemingDays += 1;
+      draft.changed = true;
+    }
     if (
       wildlife > worldRecord.peakWildlife &&
       (Math.floor(wildlife / WILDLIFE_STEP) > Math.floor(worldRecord.peakWildlife / WILDLIFE_STEP) ||
@@ -617,18 +620,6 @@ export function worldObserved(
 
     if (forestPct >= GREEN_FOREST_PCT && inThisWeek && !week.greenDays.includes(today)) {
       week.greenDays.push(today);
-      draft.changed = true;
-    }
-    if (forestPct >= DEEP_FOREST_PCT && worldRecord.lastDeepForestDay !== today) {
-      worldRecord.lastDeepForestDay = today;
-      worldRecord.deepForestDays += 1;
-      draft.changed = true;
-    }
-    if (
-      forestPct > worldRecord.peakForestPct &&
-      (forestPct >= DEEP_FOREST_PCT || forestPct - worldRecord.peakForestPct >= 2)
-    ) {
-      worldRecord.peakForestPct = forestPct;
       draft.changed = true;
     }
 

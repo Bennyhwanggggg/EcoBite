@@ -50,12 +50,12 @@ The week is Monday to Sunday in the phone's local time. The goal in each slot is
 | Plate, rotating | World-friendly plates | 5 world-friendly meals logged |
 | | Wide menu | 6 different foods logged |
 | | Full days | 2 or more meals logged on 3 days |
-| World, rotating | Lively days | 110 or more animals seen alive on 3 days |
+| World, rotating | Lively days | 115 or more animals seen alive on 3 days |
 | | Green days | Forest seen covering 18% or more of the home patch on 3 days |
 | | Field visits | The world opened on 4 days |
 | World, swapped in | Turn the tide | Balance seen 3 points above where the week began |
 
-Turn the tide replaces Lively days or Green days when the week's first look at the world shows that goal is out of reach (fewer than 110 animals, or under 18% forest). A player whose world is strained gets a goal they can reach from there.
+Turn the tide replaces Lively days or Green days when the week's first look at the world shows that goal is out of reach (fewer than 115 animals, or under 18% forest). A player whose world is strained gets a goal they can reach from there.
 
 "Seen" means while the app is open in Play. A day counts once.
 
@@ -63,7 +63,7 @@ Turn the tide replaces Lively days or Green days when the week's first look at t
 
 ### Milestones
 
-Thirty-six can be earned today.
+Thirty-five can be earned today.
 
 | Group | Milestones (rings) |
 | --- | --- |
@@ -71,7 +71,7 @@ Thirty-six can be earned today.
 | Variety | 10, 25 foods (1 each). 50 foods (2). Both ways: one meal by photo and one by hand (1) |
 | Diet over time | 10, 50, 150 world-friendly meals (1, 2, 3). Lighter week, Lighter month: 7 and 30 days on which the meals that shape the world now, taken together, are lighter than the balanced plate, with at least 3 meals counting (2, 3) |
 | Rhythm | 1, 4, 12, 26 steady weeks, not necessarily in a row (1, 2, 3, 3). 30, 100 logging days (1, 2). Welcome back: a meal after 7 or more days without one (1) |
-| Your world | World 7, 30, 100 days old (1, 2, 3). Lively world: 110 animals (1). Teeming world: 135 animals (2). 7, 30 lively days (1, 3). Deep forest: 25% forest (2). 7 deep forest days (2). Recovery: a lively world that fell to 105 animals or fewer is back at 110 (2). Clear pond: back to Oxygenated after a low-oxygen watch (1) |
+| Your world | World 7, 30, 100 days old (1, 2, 3). Lively world: 115 animals (1). Teeming world: 136 animals (2). 7, 30 lively days (1, 3). 7 teeming days (2). Recovery: a lively world that fell to 110 animals or fewer is back at 115 (2). Clear pond: back to Oxygenated after a low-oxygen watch (1) |
 | Field guide | 10 settled (1). All settled (2). All established (3) |
 
 Three more, for spotting animals by tapping them, are defined and hidden until the world can report a tap.
@@ -80,17 +80,22 @@ Until a meal has been logged in a world, that world's condition is not the playe
 
 ### Why animals and forest, and not the balance word
 
-The HUD's balance word stays "Thriving" (68% and up) for every diet a player can log. A week of red meat at every meal reads 80% to 88%, and a week of plants 91% to 95%. So the word cannot carry a goal. Animals alive and forest cover do move with the diet. A week in, with the world opened once a day, on the first world's seed and one other:
+The HUD's balance word stays "Thriving" (68% and up) for every diet a player can log. Two weeks of red meat at every meal reads 74% to 88%, and two weeks of plants 91% to 95%. So the word cannot carry a goal.
 
-| Diet | Animals | Forest |
-| --- | --- | --- |
-| Plant-forward | 142 to 143 | 28% to 30% |
-| Balanced reference | 126 to 130 | 20% |
-| Red meat every meal | 99 to 100 | 13% to 16% |
+Animals alive do move with the diet, within a day, and to the same number on a fast phone and a slow one:
 
-A world opened less often settles a few animals lower (balanced about 122, plant-forward 134 to 137), which is why the lines sit clear of both: lively at 110, teeming at 135, green at 18% forest, deep forest at 25%.
+| Diet | Animals |
+| --- | --- |
+| Plant-forward | 141 to 145 |
+| Mediterranean | 133 to 140 |
+| Balanced reference | 127 to 132 |
+| Red meat every meal | 98 to 105 |
 
-`src/__tests__/fuzz/worldCalibrationFuzz.test.ts` plays those three diets for a week on two seeds, in the real simulation, and fails if the lines stop separating them. They will need moving when the world gains species: change the constants in `catalog.ts`, do not loosen the test.
+So a world is lively at 115 and teeming at 136. A balanced plate is lively and not teeming. Teeming takes meals that lean lighter.
+
+Forest moves too, slowly. Every world starts near 24%, and a balanced plate settles it at about 20%. Red meat at every meal takes it under 18% within a fortnight on a fast phone. A slow phone works through less of the time the app was closed, and after a fortnight its forest is still above 20% and falling. That is why forest is only used for one weekly goal (Green days, 18%) and not for a milestone: most players will meet it, and it is lost only after weeks of heavy meals.
+
+`src/__tests__/fuzz/worldCalibrationFuzz.test.ts` plays three diets for a fortnight in the real simulation, on two seeds, on a fast phone and a slow one, and fails if the animal lines stop separating them, or if forest stops behaving as described. They will need moving when the world gains species: change the constants in `catalog.ts`, do not loosen the test.
 
 ### Field guide
 
@@ -119,7 +124,7 @@ Key `ecobite:progression`, apart from the game save (`persistence/progressionSto
 
 - `lifetime`: meals, foods, logging days, steady weeks, lighter days, visits. Survives a world reset.
 - `week`: the current week's key, its world goal, and the days counted toward world goals. Goals that depend on meals are worked out from the meal history each time, so a corrected or removed meal shows at once.
-- `worldRecord`: the world's age, lively and deep forest days, peaks, and the field guide. Belongs to one world.
+- `worldRecord`: the world's age, lively and teeming days, the most animals seen, and the field guide. Belongs to one world.
 - `milestones`: id, when, and whether it was credited from history.
 - Rank, places and the unlock list are worked out from rings and are not stored.
 
@@ -133,7 +138,7 @@ Key `ecobite:progression`, apart from the game save (`persistence/progressionSto
 
 - **A new milestone or goal:** add it to `catalog.ts`. Ids are saved, so never reuse or rename one. An id a build does not know is dropped on load, so its rings stop counting.
 - **A new unlock:** add it to `UNLOCKS` with a rank. An unlock's `effect` is `place` today. `species` is reserved for "this species may arrive once earned": the type and the Unlocks sheet accept it, and nothing in the world acts on it.
-- **Thresholds:** `LIVELY_ANIMALS`, `TEEMING_ANIMALS`, `GREEN_FOREST_PCT`, `DEEP_FOREST_PCT` in `catalog.ts`, checked against the simulation by the calibration fuzz test.
+- **Thresholds:** `LIVELY_ANIMALS`, `TEEMING_ANIMALS` and `GREEN_FOREST_PCT` in `catalog.ts`, checked against the simulation by the calibration fuzz test.
 
 ## What is not built yet
 
@@ -150,7 +155,7 @@ Key `ecobite:progression`, apart from the game save (`persistence/progressionSto
 | `src/state/journalController.test.tsx` | The controller: first meal, credit once, rebuild, unreadable journal left alone, preview not counted, reset, week rollover, welcome back |
 | `src/ui/sheets/JournalSheets.test.tsx`, `src/ui/HudChrome.test.tsx` | Every sheet and the five-item dock, in light and dark, at 360, 390 and 430pt |
 | `src/__tests__/fuzz/progressionFuzz.test.ts` | 12,000 random steps: rings, ranks and milestones never fall, nothing is earned twice, stored journals come back as saved, damaged ones never throw |
-| `src/__tests__/fuzz/worldCalibrationFuzz.test.ts` | The world thresholds against a week of real simulation on three diets |
+| `src/__tests__/fuzz/worldCalibrationFuzz.test.ts` | The world thresholds against a fortnight of real simulation on three diets, two seeds, a fast phone and a slow one |
 | `src/__tests__/journeys/mobileUserJourneys.test.tsx`, Journey 14 | New player to first rank, the note in Meals, the bell row, every sheet, dark theme, relaunch, world reset |
 | `src/__tests__/journeys/dockFitJourney.test.ts` | Dock label widths measured in a browser with the bundled font, at the largest HUD text size |
 

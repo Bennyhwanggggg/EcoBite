@@ -188,14 +188,13 @@ export function sanitizeProgression(
         worldDay: count(record.worldDay, 100_000),
         livelyDays: count(record.livelyDays),
         lastLivelyDay: dayOrNull(record.lastLivelyDay, todayKey),
-        deepForestDays: count(record.deepForestDays),
-        lastDeepForestDay: dayOrNull(record.lastDeepForestDay, todayKey),
+        teemingDays: count(record.teemingDays),
+        lastTeemingDay: dayOrNull(record.lastTeemingDay, todayKey),
         wasThin: record.wasThin === true,
         recovered: record.recovered === true,
         pondWasLow: record.pondWasLow === true,
         pondCleared: record.pondCleared === true,
         peakWildlife: count(record.peakWildlife, 100_000),
-        peakForestPct: count(record.peakForestPct, 100),
         species: sanitizeSpecies(record.species, todayKey, now),
       }
     : fresh.worldRecord;

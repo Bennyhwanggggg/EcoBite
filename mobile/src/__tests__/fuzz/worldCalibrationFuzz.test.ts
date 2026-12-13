@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildWorldInsightsSnapshot } from '../../../world/src/insights/snapshot';
 import {
@@ -14,12 +14,7 @@ import { DIET_PRESETS, type AttributeVector } from '../../attributes/types';
 import type { InsightsSnapshot } from '../../bridge/messages';
 import { foodProfile } from '../../foodRecognition/classMap';
 import { DEFAULT_WORLD_SEED } from '../../persistence/types';
-import {
-  DEEP_FOREST_PCT,
-  GREEN_FOREST_PCT,
-  LIVELY_ANIMALS,
-  TEEMING_ANIMALS,
-} from '../../progression/catalog';
+import { GREEN_FOREST_PCT, LIVELY_ANIMALS, TEEMING_ANIMALS } from '../../progression/catalog';
 import { observeWorld } from '../../progression/observe';
 import { THIN_MARGIN } from '../../progression/progressionModel';
 import type { WorldObservation } from '../../progression/types';
@@ -28,7 +23,9 @@ import type { WorldObservation } from '../../progression/types';
  * The Journal's world goals and milestones turn on how many animals are alive
  * and how much of the home patch is forest. Those lines only mean something if
  * the real simulation puts a balanced plate on one side of them and a heavy one
- * on the other. This plays a week of three diets and checks that it does.
+ * on the other, on a fast phone and a slow one. This plays two weeks of three
+ * diets, a day at a time, and checks that it does for animals, and says how far
+ * it does for forest, which moves slowly.
  *
  * If this fails after a change to the world (more species, a different
  * head-count, different succession), the lines in `progression/catalog.ts` need
@@ -45,64 +42,106 @@ const DIETS: Record<'plantForward' | 'balanced' | 'redMeat', AttributeVector> = 
   redMeat: dietToAttributes(foodProfile('redMeat').shares),
 };
 
+/**
+ * The time away is worked through against a CPU budget, and a slow phone folds
+ * what is left into one step. Driving the clock by hand makes each kind of phone
+ * the same on every run: 0 ms a read never runs out of budget, 100 ms folds at once.
+ */
+const DEVICES = { fast: 0, slow: 100 } as const;
+
 function live(session: GameSession, seconds: number): GameSession {
   let next = session;
   for (let i = 0; i < seconds * STEPS_PER_SECOND; i += 1) next = step(next);
   return next;
 }
 
-/** A week on one diet, a day at a time, the way a player who opens the app daily sees it. */
-function weekOn(seed: number, diet: AttributeVector): WorldObservation {
-  let session: GameSession = { ...createSession(seed), lastSimulatedAtMs: START_MS, localHour: 12 };
-  session = setAttributes(session, diet);
-  session = live(session, 10);
-  for (let day = 1; day <= 7; day += 1) {
-    const from = START_MS + (day - 1) * DAY_MS;
-    session = advanceSessionToWallClock(
-      { ...session, lastSimulatedAtMs: from },
-      { lastSimulatedAtMs: from, nowMs: START_MS + day * DAY_MS, maxBudgetMs: 5_000 },
-    ).session;
-    session = live(session, 5);
-  }
-  // Read it the way the app does: from the snapshot the world posts to the shell.
+function read(session: GameSession): WorldObservation {
+  // The way the app reads it: from the snapshot the world posts to the shell.
   return observeWorld(buildWorldInsightsSnapshot(session, []) as unknown as InsightsSnapshot);
 }
 
-describe.each([DEFAULT_WORLD_SEED, 7])('Journal world lines against a week of real play (seed %i)', (seed) => {
-  const week = {
-    plantForward: weekOn(seed, DIETS.plantForward),
-    balanced: weekOn(seed, DIETS.balanced),
-    redMeat: weekOn(seed, DIETS.redMeat),
-  };
-
-  it('counts a world on a balanced plate as lively and green, and not as teeming or deep forest', () => {
-    expect(week.balanced.wildlife).toBeGreaterThanOrEqual(LIVELY_ANIMALS + 5);
-    // The catch-up runs against a time budget, so a count can differ by a few between runs.
-    expect(week.balanced.wildlife).toBeLessThanOrEqual(TEEMING_ANIMALS - 3);
-    expect(week.balanced.forestPct).toBeGreaterThanOrEqual(GREEN_FOREST_PCT);
-    expect(week.balanced.forestPct).toBeLessThan(DEEP_FOREST_PCT);
-  });
-
-  it('counts a world on a plant-forward diet as teeming, with deep forest', () => {
-    expect(week.plantForward.wildlife).toBeGreaterThanOrEqual(TEEMING_ANIMALS + 3);
-    expect(week.plantForward.forestPct).toBeGreaterThanOrEqual(DEEP_FOREST_PCT);
-  });
-
-  it('counts a world on red meat every meal as neither lively nor green, without it being barren', () => {
-    expect(week.redMeat.wildlife).toBeLessThan(LIVELY_ANIMALS);
-    expect(week.redMeat.forestPct).toBeLessThan(GREEN_FOREST_PCT);
-    // Thinned out, by the margin the Recovery milestone looks for.
-    expect(week.redMeat.wildlife).toBeLessThanOrEqual(LIVELY_ANIMALS - THIN_MARGIN);
-    // The world is strained, not dead: there is something to recover.
-    expect(week.redMeat.wildlife).toBeGreaterThan(40);
-    expect(week.redMeat.species.length).toBeGreaterThanOrEqual(20);
-  });
-
-  it('shows why the balance word cannot carry a goal: every one of these worlds reads the same', () => {
-    // 68 and up is "Thriving" on the HUD. A week of any diet a player can log stays there.
-    for (const reading of Object.values(week)) {
-      expect(reading.score).toBeGreaterThanOrEqual(68);
+/** One diet for a fortnight, opened once a day. Returns the world a week in and two weeks in. */
+function fortnightOn(seed: number, diet: AttributeVector, msPerClockRead: number) {
+  let session: GameSession = { ...createSession(seed), lastSimulatedAtMs: START_MS, localHour: 12 };
+  session = setAttributes(session, diet);
+  session = live(session, 5);
+  let weekOne: WorldObservation | null = null;
+  for (let day = 1; day <= 14; day += 1) {
+    const from = START_MS + (day - 1) * DAY_MS;
+    let clock = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => (clock += msPerClockRead));
+    try {
+      session = advanceSessionToWallClock(
+        { ...session, lastSimulatedAtMs: from },
+        { lastSimulatedAtMs: from, nowMs: START_MS + day * DAY_MS },
+      ).session;
+    } finally {
+      spy.mockRestore();
     }
-    expect(week.plantForward.score).toBeGreaterThanOrEqual(week.redMeat.score);
-  });
-});
+    session = live(session, 2);
+    if (day === 7) weekOne = read(session);
+  }
+  return { weekOne: weekOne!, weekTwo: read(session) };
+}
+
+const CASES = [DEFAULT_WORLD_SEED, 7].flatMap((seed) =>
+  (Object.keys(DEVICES) as (keyof typeof DEVICES)[]).map((device) => ({ seed, device })),
+);
+
+describe.each(CASES)(
+  'Journal world lines against a fortnight of real play (seed $seed, $device phone)',
+  ({ seed, device }) => {
+    const ms = DEVICES[device];
+    const worlds = {
+      plantForward: fortnightOn(seed, DIETS.plantForward, ms),
+      balanced: fortnightOn(seed, DIETS.balanced, ms),
+      redMeat: fortnightOn(seed, DIETS.redMeat, ms),
+    };
+
+    it('counts a world on a balanced plate as lively and not teeming, in both weeks', () => {
+      for (const reading of [worlds.balanced.weekOne, worlds.balanced.weekTwo]) {
+        expect(reading.wildlife).toBeGreaterThanOrEqual(LIVELY_ANIMALS + 5);
+        expect(reading.wildlife).toBeLessThanOrEqual(TEEMING_ANIMALS - 3);
+      }
+    });
+
+    it('counts a world on a plant-forward diet as teeming, in both weeks', () => {
+      for (const reading of [worlds.plantForward.weekOne, worlds.plantForward.weekTwo]) {
+        expect(reading.wildlife).toBeGreaterThanOrEqual(TEEMING_ANIMALS + 3);
+      }
+    });
+
+    it('counts a world on red meat every meal as thinned out, without it being barren', () => {
+      for (const reading of [worlds.redMeat.weekOne, worlds.redMeat.weekTwo]) {
+        // Under the lively line by the margin the Recovery milestone looks for.
+        expect(reading.wildlife).toBeLessThanOrEqual(LIVELY_ANIMALS - THIN_MARGIN);
+        // Strained, not dead: there is something to recover.
+        expect(reading.wildlife).toBeGreaterThan(40);
+        expect(reading.species.length).toBeGreaterThanOrEqual(20);
+      }
+    });
+
+    it('keeps the forest green on a balanced plate, and thins it on red meat', () => {
+      expect(worlds.balanced.weekOne.forestPct).toBeGreaterThanOrEqual(GREEN_FOREST_PCT + 1);
+      expect(worlds.balanced.weekTwo.forestPct).toBeGreaterThanOrEqual(GREEN_FOREST_PCT + 1);
+      expect(worlds.plantForward.weekTwo.forestPct).toBeGreaterThan(worlds.balanced.weekTwo.forestPct);
+      // Forest goes slowly, and a slow phone works through less of the time the app was
+      // closed. So red meat is under the green line within a fortnight on a fast phone,
+      // and on a slow one it is only on its way down: still falling, and below a balanced plate.
+      expect(worlds.redMeat.weekTwo.forestPct).toBeLessThan(worlds.redMeat.weekOne.forestPct);
+      if (device === 'fast') {
+        expect(worlds.redMeat.weekTwo.forestPct).toBeLessThanOrEqual(GREEN_FOREST_PCT - 1);
+        expect(worlds.redMeat.weekTwo.forestPct).toBeLessThan(worlds.balanced.weekTwo.forestPct);
+      }
+    });
+
+    it('shows why the balance word cannot carry a goal: every one of these worlds reads Thriving', () => {
+      // 68 and up is "Thriving" on the HUD. A fortnight of any diet a player can log stays there.
+      for (const world of Object.values(worlds)) {
+        expect(world.weekOne.score).toBeGreaterThanOrEqual(68);
+        expect(world.weekTwo.score).toBeGreaterThanOrEqual(68);
+      }
+      expect(worlds.plantForward.weekTwo.score).toBeGreaterThanOrEqual(worlds.redMeat.weekTwo.score);
+    });
+  },
+);

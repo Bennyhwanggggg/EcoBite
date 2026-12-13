@@ -88,9 +88,9 @@ export type ProgressionState = {
     /** Days the world was seen with at least `LIVELY_ANIMALS` alive. */
     livelyDays: number;
     lastLivelyDay: DayKey | null;
-    /** Days the forest was seen covering at least `DEEP_FOREST_PCT` of the home patch. */
-    deepForestDays: number;
-    lastDeepForestDay: DayKey | null;
+    /** Days the world was seen with at least `TEEMING_ANIMALS` alive. */
+    teemingDays: number;
+    lastTeemingDay: DayKey | null;
     /** The world has been seen thinned out and has not yet been seen lively again. */
     wasThin: boolean;
     recovered: boolean;
@@ -99,8 +99,6 @@ export type ProgressionState = {
     pondCleared: boolean;
     /** Most animals seen alive at once. */
     peakWildlife: number;
-    /** Widest forest cover seen, in whole percent of the home patch. */
-    peakForestPct: number;
     species: Record<string, SpeciesRecord>;
   };
   milestones: Record<string, EarnedMilestone>;

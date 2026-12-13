@@ -371,14 +371,13 @@ describe('game controller journal', () => {
     vi.setSystemTime(new Date(NOW + 2000));
     await see(snapshot({ wildlife: 140, forest: 0.3, simTime: 3 * 86_400 + 62 }));
     expect(Object.keys(ctrl.progression.milestones).sort()).toEqual([
-      'deep-forest',
       'first-meal',
       'lively',
       'teeming',
     ]);
     const rows = journalRows(ctrl.eventLog);
     expect(rows).toHaveLength(2);
-    expect(rows[1]!.text).toMatch(/^3 milestones: .*\+5 rings\./);
+    expect(rows[1]!.text).toBe('2 milestones: Lively world and Teeming world. +3 rings.');
 
     // The world keeps reporting. Nothing more is earned, written or logged.
     const state = ctrl.progression;
