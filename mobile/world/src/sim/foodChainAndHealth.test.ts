@@ -37,9 +37,9 @@ function runSteps(session: GameSession, count: number): GameSession {
   return current;
 }
 
-describe('researched wild life expectancy across all 23 EcoBite species', () => {
-  it('populates researched wild lifeExpectancyDays, ±15% individual variance, and natural age formatting for all 23 species', () => {
-    expect(ANIMAL_SPECIES).toHaveLength(23);
+describe('researched wild life expectancy across every EcoBite species', () => {
+  it('populates researched wild lifeExpectancyDays, ±15% individual variance, and natural age formatting for every species', () => {
+    expect(ANIMAL_SPECIES).toHaveLength(36);
     expect(INLAND_LOCOMOTION_SPECIES).toHaveLength(11);
     expect(MARINE_LOCOMOTION_SPECIES).toHaveLength(12);
 

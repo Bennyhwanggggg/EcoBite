@@ -594,6 +594,11 @@ export type EcosystemState = {
    * birth. A birth waits for `breedingIntervalSec`. Absent on older saves, which start at 0.
    */
   recruitTimers?: Partial<Record<AnimalSpeciesId, number>>;
+  /**
+   * Species the player has earned, for those that have to be earned
+   * (`RANK_REWARD_LAND_FAUNA`). Absent on a world that has been told of none.
+   */
+  allowedSpecies?: AnimalSpeciesId[];
 };
 
 /** Chart / insights sample emitted on a cadence (pure data for UI workers). */
@@ -643,6 +648,7 @@ export type SerializedEcosystemState = {
   playerLayer?: unknown;
   recruitTimers?: Partial<Record<AnimalSpeciesId, number>>;
   foodPlantTopUp?: FoodPlantTopUp;
+  allowedSpecies?: string[];
 };
 
 /** Wire / autosave blob — full serializable session without runtime-only fields. */

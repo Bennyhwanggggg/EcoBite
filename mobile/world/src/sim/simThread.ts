@@ -14,6 +14,7 @@ import {
 } from '../render/simAdapter';
 import {
   advanceSessionToWallClock,
+  allowSpecies,
   applyDiet,
   applyFood,
   applyHealth,
@@ -69,6 +70,8 @@ export type SimCommand =
   | { op: 'catchUp'; lastSimulatedAtMs: number; stamp: SimStamp }
   | { op: 'stamp'; stamp: SimStamp }
   | { op: 'applyDiet'; attrs: AttributeVector; immediate?: boolean }
+  /** The species the player has earned, of those that have to be earned. */
+  | { op: 'allowSpecies'; species: readonly string[] }
   | { op: 'applyFood'; attrs: Partial<AttributeVector>; immediate?: boolean }
   | { op: 'applyHealth'; attrs: Partial<AttributeVector>; immediate?: boolean }
   | { op: 'setAttributes'; attrs: AttributeVector; immediate?: boolean }
@@ -364,6 +367,10 @@ export function runSimCommand(
     }
     case 'stamp': {
       state.session = stampSession(requireSession(state), command.stamp);
+      break;
+    }
+    case 'allowSpecies': {
+      state.session = allowSpecies(requireSession(state), command.species);
       break;
     }
     case 'applyDiet': {

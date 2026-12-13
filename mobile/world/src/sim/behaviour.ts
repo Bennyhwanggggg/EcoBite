@@ -6,6 +6,7 @@
  * foraging") gives the rules and their sources.
  */
 
+import { LAND_FAUNA_BEHAVIOUR } from './landFauna/behaviour';
 import { getSpeciesLifeHistory } from './lifeHistory';
 import { DEFAULT_METERS_PER_SIM_UNIT } from './locomotion';
 import { ANIMAL_SPECIES, SPECIES_DEFS, type AnimalSpeciesId } from './species';
@@ -372,6 +373,9 @@ export const SPECIES_BEHAVIOUR: Record<AnimalSpeciesId, SpeciesBehaviourProfile>
     restAfterChaseSec: 12,
     strike: 'stoop',
   }),
+
+  // --- Land animals added later ---
+  ...LAND_FAUNA_BEHAVIOUR,
 };
 
 export function getSpeciesBehaviour(speciesId: AnimalSpeciesId): SpeciesBehaviourProfile {

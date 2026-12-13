@@ -33,7 +33,7 @@ function meal(at: number, over: Partial<MealRecord> = {}): MealRecord {
 
 const LIVELY_WORLD: WorldObservation = {
   score: 93,
-  wildlife: 122,
+  wildlife: 147,
   forestPct: 20,
   pondStatus: 'Oxygenated',
   species: ['rabbit', 'deer', 'fox', 'wolf'],

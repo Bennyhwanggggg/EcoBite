@@ -37,6 +37,19 @@ export type WildlifeSpeciesId =
   | 'fox'
   | 'wolf'
   | 'bear'
+  | 'mouse'
+  | 'squirrel'
+  | 'marmot'
+  | 'hedgehog'
+  | 'stoat'
+  | 'badger'
+  | 'wolverine'
+  | 'lynx'
+  | 'boar'
+  | 'ibex'
+  | 'bison'
+  | 'tortoise'
+  | 'adder'
   | 'fish'
   | 'clownfish'
   | 'sardine'
@@ -91,14 +104,27 @@ export const HABITAT_DOMAINS: {
   },
 ];
 
-/** Canonical 23-species roster (11 inland/freshwater + 12 coastal/marine) across Land, Water, Amphibious, and Sky. */
+/** Every wildlife species across Land, Water, Amphibious, and Sky: the 23 the world began with and 13 more land animals. */
 export const WILDLIFE_ROSTER: readonly SpeciesMeta[] = [
-  // Land (5)
+  // Land (18)
   { id: 'rabbit', label: 'Rabbit', domain: 'land', role: 'Herbivore' },
   { id: 'deer', label: 'Deer', domain: 'land', role: 'Herbivore', dash: '6 3' },
   { id: 'fox', label: 'Fox', domain: 'land', role: 'Mesopredator' },
   { id: 'wolf', label: 'Wolf', domain: 'land', role: 'Apex predator', dash: '4 3' },
   { id: 'bear', label: 'Bear', domain: 'land', role: 'Omnivore' },
+  { id: 'mouse', label: 'Wood Mouse', domain: 'land', role: 'Seed eater', dash: '2 3' },
+  { id: 'squirrel', label: 'Red Squirrel', domain: 'land', role: 'Nut and seed eater' },
+  { id: 'marmot', label: 'Marmot', domain: 'land', role: 'Alpine grazer', dash: '5 2' },
+  { id: 'hedgehog', label: 'Hedgehog', domain: 'land', role: 'Insect eater', dash: '3 3' },
+  { id: 'stoat', label: 'Stoat', domain: 'land', role: 'Small predator' },
+  { id: 'badger', label: 'Badger', domain: 'land', role: 'Omnivore', dash: '6 2' },
+  { id: 'wolverine', label: 'Wolverine', domain: 'land', role: 'Scavenger and hunter', dash: '4 2' },
+  { id: 'lynx', label: 'Lynx', domain: 'land', role: 'Ambush predator' },
+  { id: 'boar', label: 'Wild Boar', domain: 'land', role: 'Omnivore', dash: '5 3' },
+  { id: 'ibex', label: 'Ibex', domain: 'land', role: 'Alpine herbivore' },
+  { id: 'bison', label: 'Bison', domain: 'land', role: 'Large grazer', dash: '6 3' },
+  { id: 'tortoise', label: 'Tortoise', domain: 'land', role: 'Herbivore', dash: '2 4' },
+  { id: 'adder', label: 'Adder', domain: 'land', role: 'Ambush predator', dash: '3 2' },
 
   // Water (9: 1 freshwater + 8 marine)
   { id: 'fish', label: 'Pond Fish', domain: 'water', role: 'Freshwater forage' },

@@ -19,6 +19,7 @@ import {
   digestSec,
   FIXED_DT,
   isWaterBiome,
+  LAND_FAUNA_SPECIES,
   preyRefugeCount,
   setAttributes,
   SPECIES_BEHAVIOUR,
@@ -38,6 +39,10 @@ import {
 } from '../helpers/reopenedWorldSave';
 
 const STEPS_PER_MINUTE = Math.round(60 / FIXED_DT);
+/** The most animals a recovering world gains in one minute, as a share of those it feeds. */
+const MOST_RETURNING_IN_A_MINUTE = 0.2;
+/** The most animals an emptied world gains in one minute, as a share of those it feeds. */
+const MOST_ARRIVING_IN_A_MINUTE = 0.28;
 
 function countBySpecies(session: GameSession): Map<AnimalSpeciesId, number> {
   const counts = new Map<AnimalSpeciesId, number>();
@@ -62,12 +67,16 @@ function sustainable(session: GameSession, speciesId: AnimalSpeciesId): number {
   return sustainableHeadCount(capacity(session, speciesId));
 }
 
+const NEWER_LAND_ANIMALS = new Set<string>(LAND_FAUNA_SPECIES);
+
 /**
  * What time away leaves of a species that held `held` animals: it loses the animals beyond
  * what its habitat feeds, and gains animals only up to the head-count a birth or a migrant
- * would add to in play, which asks for a little capacity to spare.
+ * would add to in play, which asks for a little capacity to spare. It never founds a
+ * population of the newer land animals: those first reach a world in play.
  */
 function settledAfterAway(session: GameSession, held: number, speciesId: AnimalSpeciesId): number {
+  if (NEWER_LAND_ANIMALS.has(speciesId) && held === 0) return 0;
   return catchUpHeadCount(held, capacity(session, speciesId));
 }
 
@@ -77,6 +86,8 @@ type PlayLog = {
   lowest: Map<AnimalSpeciesId, number>;
   /** Animals per minute mark, starting with the count before play. */
   totals: number[];
+  /** Animals the world feeds at each of those marks: every species' sustainable head-count. */
+  fed: number[];
   starved: number;
   eaten: number;
   /** Starvation deaths in a species that was within what its habitat feeds. */
@@ -90,10 +101,13 @@ async function play(start: GameSession, minutes: number): Promise<PlayLog> {
   let session = start;
   const lowest = countBySpecies(session);
   const totals = [session.state.entities.length];
+  const fedNow = (s: GameSession) => ANIMAL_SPECIES.reduce((sum, id) => sum + sustainable(s, id), 0);
+  const fed = [fedNow(session)];
   const log: PlayLog = {
     session,
     lowest,
     totals,
+    fed,
     starved: 0,
     eaten: 0,
     starvedWithinCapacity: [],
@@ -148,7 +162,10 @@ async function play(start: GameSession, minutes: number): Promise<PlayLog> {
         lowest.set(id, Math.min(lowest.get(id) ?? 0, counts.get(id) ?? 0));
       }
     }
-    if (i % STEPS_PER_MINUTE === 0) totals.push(session.state.entities.length);
+    if (i % STEPS_PER_MINUTE === 0) {
+      totals.push(session.state.entities.length);
+      fed.push(fedNow(session));
+    }
   }
   log.session = session;
   return log;
@@ -219,9 +236,11 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
     // which feeds two from 1.6.
     const loaded = countBySpecies(reopened);
     for (const id of ANIMAL_SPECIES) {
-      expect(loaded.get(id) ?? 0, id).toBe(settledAfterAway(reopened, held.get(id) ?? 0, id));
-      expect(loaded.get(id) ?? 0, id).toBeLessThanOrEqual(sustainable(reopened, id));
-      expect(loaded.get(id) ?? 0, id).toBeGreaterThanOrEqual(sustainable(reopened, id) - 1);
+      const settled = settledAfterAway(reopened, held.get(id) ?? 0, id);
+      expect(loaded.get(id) ?? 0, id).toBe(settled);
+      if (NEWER_LAND_ANIMALS.has(id)) continue;
+      expect(settled, id).toBeLessThanOrEqual(sustainable(reopened, id));
+      expect(settled, id).toBeGreaterThanOrEqual(sustainable(reopened, id) - 1);
     }
     expect(loaded.get('wolf')).toBe(1);
     const loadedTotal = reopened.state.entities.length;
@@ -244,6 +263,15 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
     // birth waited for its place to stand open.
     expect(log.eaten).toBeGreaterThanOrEqual(5);
     expect(log.eaten).toBeLessThanOrEqual(24);
+
+    // The save predates the newer land animals. None was there on reopening, and in four
+    // minutes of play they have begun to arrive, a few at a time, without one starving.
+    const arrived = LAND_FAUNA_SPECIES.filter((id) => (countBySpecies(log.session).get(id) ?? 0) > 0);
+    expect(LAND_FAUNA_SPECIES.filter((id) => (loaded.get(id) ?? 0) > 0)).toEqual([]);
+    expect(arrived.length).toBeGreaterThanOrEqual(6);
+    for (const id of arrived) {
+      expect(countBySpecies(log.session).get(id), id).toBeLessThanOrEqual(sustainable(log.session, id));
+    }
   }, 120_000);
 
   it('refills a world the old rules had emptied, when it is opened with no time away', async () => {
@@ -255,14 +283,24 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
 
     const log = await play({ ...saved, localHour: 12 }, 3);
     const after = countBySpecies(log.session);
-    // Every species the habitat feeds is back, arriving one animal at a time.
+    // Every species the world had held and the habitat feeds is back, arriving one animal at
+    // a time. The newer land animals take their turns after that, and are not all in yet.
     for (const id of ANIMAL_SPECIES) {
+      if (NEWER_LAND_ANIMALS.has(id)) continue;
       if (sustainable(log.session, id) > 0) expect(after.get(id) ?? 0, id).toBeGreaterThan(0);
     }
+    // It fills over minutes: no minute brings in more than 28% of the animals the world
+    // feeds by the end of it. A share and not a count, because every missing species is
+    // sent its own migrants, so the count grows with the species list. On each of ten runs
+    // with the random state nudged the largest minute was the first, 23% (34 animals of 148
+    // fed): the migrants. After it a minute brings 5% to 7%, by births.
     for (let m = 1; m < log.totals.length; m += 1) {
       // A minute may end an animal or two down, when a hunter makes a kill and no birth is due.
-      expect(log.totals[m]!, `minute ${m}`).toBeGreaterThanOrEqual(log.totals[m - 1]! - 3);
-      expect(log.totals[m]! - log.totals[m - 1]!, `minute ${m}`).toBeLessThanOrEqual(40);
+      const arrived = log.totals[m]! - log.totals[m - 1]!;
+      expect(arrived, `minute ${m}`).toBeGreaterThanOrEqual(-3);
+      expect(arrived / log.fed[m]!, `minute ${m}: ${arrived} of ${log.fed[m]} fed`).toBeLessThanOrEqual(
+        MOST_ARRIVING_IN_A_MINUTE,
+      );
     }
     // 29 to about 60 in three minutes here: a pair of every species, by migrants.
     const atThree = log.totals[log.totals.length - 1]!;
@@ -311,9 +349,12 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
     expect(after).toBeLessThan(before * 0.75);
     expect(heavy.starved).toBeGreaterThan(5);
     // Spread over minutes, even for the harshest swing the app can make: no single minute
-    // takes more than a third of the animals that started it.
+    // takes more than two fifths of the animals that started it. With the first 23 species
+    // it was a third. The newer animals' pairs are the first groups the poorer land stops
+    // feeding: over eight runs with the random state nudged the worst minute kept 64% to
+    // 71% of its animals (104 to 73 here).
     for (let m = 1; m < heavy.totals.length; m += 1) {
-      expect(heavy.totals[m]!, `minute ${m}`).toBeGreaterThanOrEqual(heavy.totals[m - 1]! * (2 / 3));
+      expect(heavy.totals[m]!, `minute ${m}`).toBeGreaterThanOrEqual(heavy.totals[m - 1]! * 0.6);
     }
     // What is left is at least what the poorer habitat feeds; the rest are still starving.
     const fed = ANIMAL_SPECIES.reduce((sum, id) => sum + sustainable(heavy.session, id), 0);
@@ -323,12 +364,17 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
     const recovery = await play(setAttributes(heavy.session, PLANT_FORWARD), 3);
     expect(recovery.totals[recovery.totals.length - 1]).toBeGreaterThan(after * 1.3);
     expect(recovery.unexplainedHealthLoss).toEqual([]);
-    // It comes back over minutes too. Over ten runs with the random state nudged, the most
-    // gained in any one minute was 17 to 31. Plant eaters beyond what the habitat feeds now
-    // starve as hunters do, so the heavy diet leaves about 57 animals where it left about 62,
-    // and recovery has a few more to bring back.
+    // It comes back over minutes too: no minute brings back more than 20% of the animals
+    // the world feeds by the end of it. The bound is a share and not a count because what
+    // comes back scales with the species there are to come back: each species that is short
+    // is sent its own migrants. Over ten runs with the random state nudged, the largest
+    // minute was 12% to 15% (21 to 26 animals of about 175 fed), and later minutes 2% to 6%.
+    // Before a birth waited for its place to stand open it was 20% to 25%.
     for (let m = 1; m < recovery.totals.length; m += 1) {
-      expect(recovery.totals[m]! - recovery.totals[m - 1]!, `minute ${m}`).toBeLessThanOrEqual(36);
+      const gained = recovery.totals[m]! - recovery.totals[m - 1]!;
+      expect(gained / recovery.fed[m]!, `minute ${m}: ${gained} of ${recovery.fed[m]} fed`).toBeLessThanOrEqual(
+        MOST_RETURNING_IN_A_MINUTE,
+      );
     }
   }, 240_000);
 });

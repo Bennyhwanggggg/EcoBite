@@ -54,7 +54,7 @@ function livedInJournal(): ProgressionState {
   }
   return worldObserved(
     state,
-    { score: 92, wildlife: 124, forestPct: 21, pondStatus: 'Oxygenated', species: ['rabbit', 'fox'], worldDay: 5 },
+    { score: 92, wildlife: 149, forestPct: 21, pondStatus: 'Oxygenated', species: ['rabbit', 'fox'], worldDay: 5 },
     { nowMs: NOW, meals: history, legacyBaseline: null },
   ).state;
 }

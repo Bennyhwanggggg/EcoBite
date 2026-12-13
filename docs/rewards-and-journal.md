@@ -50,12 +50,12 @@ The week is Monday to Sunday in the phone's local time. The goal in each slot is
 | Plate, rotating | World-friendly plates | 5 world-friendly meals logged |
 | | Wide menu | 6 different foods logged |
 | | Full days | 2 or more meals logged on 3 days |
-| World, rotating | Lively days | 115 or more animals seen alive on 3 days |
+| World, rotating | Lively days | 140 or more animals seen alive on 3 days |
 | | Green days | Forest seen covering 18% or more of the home patch on 3 days |
 | | Field visits | The world opened on 4 days |
 | World, swapped in | Turn the tide | Balance seen 3 points above where the week began |
 
-Turn the tide replaces Lively days or Green days when the week's first look at the world shows that goal is out of reach (fewer than 115 animals, or under 18% forest). A player whose world is strained gets a goal they can reach from there.
+Turn the tide replaces Lively days or Green days when the week's first look at the world shows that goal is out of reach (fewer than 140 animals, or under 18% forest). A player whose world is strained gets a goal they can reach from there.
 
 "Seen" means while the app is open in Play. A day counts once.
 
@@ -71,7 +71,7 @@ Forty-one can be earned.
 | Variety | 10, 25 foods (1 each). 50 foods (2). Both ways: one meal by photo and one by hand (1) |
 | Diet over time | 10, 50, 150 world-friendly meals (1, 2, 3). Lighter week, Lighter month: 7 and 30 days on which the meals that shape the world now, taken together, are lighter than the balanced plate, with at least 3 meals counting (2, 3) |
 | Rhythm | 1, 4, 12, 26 steady weeks, not necessarily in a row (1, 2, 3, 3). 30, 100 logging days (1, 2). Welcome back: a meal after 7 or more days without one (1) |
-| Your world | World 7, 30, 100 days old (1, 2, 3). Lively world: 115 animals (1). Teeming world: 136 animals (2). 7, 30 lively days (1, 3). 7 teeming days (2). Recovery: a lively world that fell to 110 animals or fewer is back at 115 (2). Clear pond: back to Oxygenated after a low-oxygen watch (1) |
+| Your world | World 7, 30, 100 days old (1, 2, 3). Lively world: 140 animals (1). Teeming world: 162 animals (2). 7, 30 lively days (1, 3). 7 teeming days (2). Recovery: a lively world that fell to 135 animals or fewer is back at 140 (2). Clear pond: back to Oxygenated after a low-oxygen watch (1) |
 | Field guide | 10 settled (1). All settled (2). All established (3). 5, 15 spotted (1, 2). All spotted (3) |
 | Places | First place: something placed (1). Full grown: a planting seen at full size (1). Visitors: visitors seen at a place (1) |
 
@@ -87,12 +87,12 @@ Animals alive do move with the diet, within a day, and to the same number on a f
 
 | Diet | Animals |
 | --- | --- |
-| Plant-forward | 141 to 145 |
-| Mediterranean | 133 to 140 |
-| Balanced reference | 127 to 132 |
-| Red meat every meal | 98 to 105 |
+| Plant-forward | 168 to 172 |
+| Mediterranean | 162 to 165 |
+| Balanced reference | 155 to 158 |
+| Red meat every meal | 115 to 128 |
 
-So a world is lively at 115 and teeming at 136. A balanced plate is lively and not teeming. Teeming takes meals that lean lighter.
+So a world is lively at 140 and teeming at 162. A balanced plate is lively and not teeming. Teeming takes meals that lean lighter.
 
 Forest moves too, slowly. Every world starts near 24%, and a balanced plate settles it at about 20%. Red meat at every meal takes it under 18% within a fortnight on a fast phone. A slow phone works through less of the time the app was closed, and after a fortnight its forest is still above 20% and falling. That is why forest is only used for one weekly goal (Green days, 18%) and not for a milestone: most players will meet it, and it is lost only after weeks of heavy meals.
 

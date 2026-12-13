@@ -1,11 +1,12 @@
 /**
  * Researched wild life expectancies, trophic tiers, metabolic hunger/starvation windows,
- * physical 3D collision radii, and human-readable inspector formatting for all 23 EcoBite
- * animal species (`11` inland/freshwater/aerial + `12` coastal/marine).
+ * physical 3D collision radii, and human-readable inspector formatting for every EcoBite
+ * animal species. The 13 newer land animals are in `landFauna/lifeHistory.ts`.
  *
  * Companion specification: `docs/ecobite-species-lifespan-and-food-chain.md`.
  */
 
+import { LAND_FAUNA_LIFE_HISTORY } from './landFauna/lifeHistory';
 import type { AnimalSpeciesId } from './species';
 
 export const SECONDS_PER_SIM_DAY = 86_400;
@@ -482,6 +483,7 @@ export const SPECIES_LIFE_HISTORY: Record<AnimalSpeciesId, SpeciesLifeHistoryPro
     tapTouchRadiusPx: 35,
     tapHitRadiusRu: 1.18,
   },
+  ...LAND_FAUNA_LIFE_HISTORY,
 };
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -586,12 +588,28 @@ export function computePredationBiteDamage(
   preySpecies: AnimalSpeciesId,
 ): number {
   if (predatorSpecies === 'wolf') {
-    if (preySpecies === 'deer') return 0.55;
-    if (preySpecies === 'fox') return 0.68;
+    if (preySpecies === 'deer' || preySpecies === 'ibex') return 0.55;
+    if (preySpecies === 'boar') return 0.5;
+    if (preySpecies === 'fox' || preySpecies === 'lynx') return 0.68;
+    if (preySpecies === 'badger' || preySpecies === 'wolverine') return 0.6;
     return 1.0;
   }
   if (predatorSpecies === 'bear') {
     if (preySpecies === 'deer') return 0.62;
+    if (preySpecies === 'boar' || preySpecies === 'ibex') return 0.6;
+    return 1.0;
+  }
+  if (predatorSpecies === 'lynx') {
+    if (preySpecies === 'deer') return 0.6;
+    if (preySpecies === 'fox') return 0.7;
+    return 1.0;
+  }
+  if (predatorSpecies === 'wolverine') {
+    if (preySpecies === 'deer') return 0.4;
+    return 1.0;
+  }
+  if (predatorSpecies === 'stoat' || predatorSpecies === 'badger') {
+    if (preySpecies === 'rabbit') return 0.6;
     return 1.0;
   }
   if (predatorSpecies === 'shark') {

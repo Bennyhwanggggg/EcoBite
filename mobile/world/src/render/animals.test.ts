@@ -111,9 +111,10 @@ function hasInvalidTransform(root: THREE.Object3D): boolean {
 }
 
 describe('23-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sync', () => {
-  it('registers all 23 required species IDs aligned 1:1 with sim/species.ts', () => {
-    expect(RENDER_ANIMAL_SPECIES).toHaveLength(23);
-    expect([...ANIMAL_TYPES]).toEqual([...EXPECTED_23_SPECIES]);
+  it('registers a rig for every species in sim/species.ts, the first 23 in their original order', () => {
+    expect(RENDER_ANIMAL_SPECIES).toHaveLength(36);
+    expect([...RENDER_ANIMAL_SPECIES].slice(0, 23)).toEqual([...EXPECTED_23_SPECIES]);
+    expect([...RENDER_ANIMAL_SPECIES].sort()).toEqual([...ANIMAL_SPECIES].sort());
     expect([...ANIMAL_TYPES]).toEqual([...ANIMAL_SPECIES]);
   });
 

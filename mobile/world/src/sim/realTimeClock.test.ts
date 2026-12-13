@@ -6,7 +6,14 @@ import {
   catchUpPaceViolation,
   type CatchUpPaceSample,
 } from './catchUpPace';
-import { applyDiet, applyFood, createSession, populationCounts } from './engine';
+import {
+  applyDiet,
+  applyFood,
+  createSession,
+  populationCounts,
+  speciesCarryingCapacity,
+  sustainableHeadCount,
+} from './engine';
 import { LOCOMOTION_SPECIES_IDS } from './locomotion';
 import {
   advanceSessionToWallClock,
@@ -24,8 +31,30 @@ import {
   RealTimeSimClock,
 } from './realTimeClock';
 import { deserializeSession, serializeSession } from './serialize';
-import { SPECIES_DEFS } from './species';
+import { ANIMAL_SPECIES, SPECIES_DEFS } from './species';
 import { getTileAt, isSafeForDomain } from './terrain';
+import type { GameSession } from './types';
+
+/** Animals the session's habitat feeds, summed over every species. */
+function fedHeadCount(session: GameSession): number {
+  const { state } = session;
+  return ANIMAL_SPECIES.reduce(
+    (sum, id) =>
+      sum +
+      sustainableHeadCount(
+        speciesCarryingCapacity(
+          id,
+          state.landCover,
+          session.effectiveAttributes,
+          state.pondState,
+          state.marineState,
+          state.floraStands,
+          state.terrain,
+        ),
+      ),
+    0,
+  );
+}
 
 describe('real-world local time-of-day cycle & stylized moonlit night', () => {
   it('classifies all 6 local day-night phases and formats 12-hour clock labels cleanly', () => {
@@ -210,7 +239,8 @@ describe('RealTimeSimClock 1:1 wall-clock pacing & offline elapsed-time catch-up
       const totalAnimals = res.session.state.entities.length;
       // Wildlife survives and reproduces — no Euler mass-starvation or population explosion!
       expect(totalAnimals).toBeGreaterThan(20);
-      expect(totalAnimals).toBeLessThanOrEqual(175);
+      // No more than the habitat feeds, species by species.
+      expect(totalAnimals).toBeLessThanOrEqual(fedHeadCount(res.session) + 4);
       expect(counts.rabbit).toBeGreaterThan(0);
 
       for (const entity of res.session.state.entities) {

@@ -45,6 +45,7 @@ import { copyPlayerLayer, sanitizePlayerLayer } from './playerLayer';
 import {
   ANIMAL_SPECIES,
   isAnimalSpecies,
+  LAND_FAUNA_SPECIES,
   SPECIES_DEFS,
   type AnimalSpeciesId,
 } from './species';
@@ -396,6 +397,9 @@ function sanitizeEntities(
     if (entities.length > 0 && hasHabitableTiles) {
       for (const speciesId of ANIMAL_SPECIES) {
         if (seenAnimalSpecies.has(speciesId)) continue;
+        // A save from before the newer land animals existed gains them the way a living
+        // world does, a migrant at a time, not as a herd on the frame it loads.
+        if (isLandFauna(speciesId)) continue;
         const spawned = spawnSpeciesCohortOnTerrain(
           terrain,
           speciesId,
@@ -412,6 +416,12 @@ function sanitizeEntities(
   }
 
   return hasHabitableTiles ? spawnInitialEntities(terrain, rng).entities : [];
+}
+
+const LAND_FAUNA_SET = new Set<string>(LAND_FAUNA_SPECIES);
+
+function isLandFauna(speciesId: string): boolean {
+  return LAND_FAUNA_SET.has(speciesId);
 }
 
 function sanitizeCarcasses(raw: unknown, terrain: TerrainGrid): Carcass[] {
@@ -462,6 +472,31 @@ function sanitizeMigrationTimers(
     const v = (raw as Record<string, unknown>)[id];
     if (isFiniteNumber(v)) out[id] = Math.max(0, v);
   }
+  return out;
+}
+
+/** Seconds of play before the first of the newer land animals reaches an older world. */
+export const FIRST_ARRIVAL_DELAY_SEC = 20;
+/** Seconds between the first migrants of one newer species and the next. */
+export const FIRST_ARRIVAL_SPACING_SEC = 20;
+
+/**
+ * A world saved before the newer land animals existed has no arrival timer for them. Left
+ * alone they would all be due at once. They are given their turns instead, one species
+ * every `FIRST_ARRIVAL_SPACING_SEC` in the order of `LAND_FAUNA_SPECIES`, each first
+ * migrant followed by its mate after the usual wait.
+ */
+function withFirstArrivals(
+  timers: Partial<Record<AnimalSpeciesId, number>>,
+  entities: readonly AnimalEntity[],
+): Partial<Record<AnimalSpeciesId, number>> {
+  const present = new Set<string>(entities.map((e) => e.speciesId));
+  const out = { ...timers };
+  LAND_FAUNA_SPECIES.forEach((id, turn) => {
+    if (out[id] === undefined && !present.has(id)) {
+      out[id] = FIRST_ARRIVAL_DELAY_SEC + turn * FIRST_ARRIVAL_SPACING_SEC;
+    }
+  });
   return out;
 }
 
@@ -626,6 +661,7 @@ export function serializeSession(
       ...(session.state.foodPlantTopUp
         ? { foodPlantTopUp: { ...session.state.foodPlantTopUp } }
         : {}),
+      ...(session.state.allowedSpecies ? { allowedSpecies: [...session.state.allowedSpecies] } : {}),
     },
     samples: session.samples.map((s) => ({
       simTime: s.simTime,
@@ -775,7 +811,10 @@ export function deserializeSession(raw: unknown): GameSession {
     rngState: isFiniteNumber(blob.state?.rngState)
       ? blob.state!.rngState! >>> 0
       : (seed ^ 0x51a7_ec02) >>> 0,
-    migrationTimers: sanitizeMigrationTimers(blob.state?.migrationTimers),
+    migrationTimers: withFirstArrivals(
+      sanitizeMigrationTimers(blob.state?.migrationTimers),
+      entities,
+    ),
     recruitTimers: sanitizeMigrationTimers(blob.state?.recruitTimers),
     ...(blob.state?.foodPlantTopUp && typeof blob.state.foodPlantTopUp === 'object'
       ? {
@@ -786,6 +825,9 @@ export function deserializeSession(raw: unknown): GameSession {
             complete: blob.state.foodPlantTopUp.complete === true,
           },
         }
+      : {}),
+    ...(Array.isArray(blob.state?.allowedSpecies)
+      ? { allowedSpecies: ANIMAL_SPECIES.filter((id) => blob.state!.allowedSpecies!.includes(id)) }
       : {}),
   };
 

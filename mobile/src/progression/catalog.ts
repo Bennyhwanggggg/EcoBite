@@ -162,10 +162,17 @@ export const UNLOCKS: readonly Unlock[] = [
  *
  * | Diet                | Animals    |
  * | ------------------- | ---------- |
- * | Plant-forward       | 141 to 145 |
- * | Mediterranean       | 133 to 140 |
- * | Balanced reference  | 127 to 132 |
- * | Red meat every meal | 98 to 105  |
+ * | Plant-forward       | 168 to 172 |
+ * | Mediterranean       | 162 to 165 |
+ * | Balanced reference  | 155 to 158 |
+ * | Red meat every meal | 115 to 128 |
+ *
+ * Those are for a world of 36 species. With the first 23 alone they were 141 to
+ * 145, 133 to 140, 127 to 132 and 98 to 105, and the lines were 115 and 136. A
+ * world saved before the thirteen newer land animals reads the lower numbers
+ * until they have arrived, over its first minutes of play.
+ * Those are readings on opening. In ten minutes of play a balanced world sits
+ * at 142 to 157, as kills are refilled slowly.
  *
  * Forest moves too, slowly. Every world starts near 24% and a balanced plate
  * settles it at about 20%. Red meat at every meal takes it under 18% within a
@@ -176,9 +183,9 @@ export const UNLOCKS: readonly Unlock[] = [
  * stop separating them, which they will when the world gains species.
  */
 /** A world on a balanced plate feeds more than this. One on red meat does not. */
-export const LIVELY_ANIMALS = 115;
+export const LIVELY_ANIMALS = 140;
 /** Seen only when meals lean lighter than the balanced plate. */
-export const TEEMING_ANIMALS = 136;
+export const TEEMING_ANIMALS = 162;
 /** Forest holds this share of the home patch on a balanced plate, and falls under it after weeks on a heavy one. */
 export const GREEN_FOREST_PCT = 18;
 export const TURN_THE_TIDE_POINTS = 3;

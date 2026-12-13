@@ -6,17 +6,28 @@ import {
   metersPerSecToSimSpeed,
   SPECIES_LOCOMOTION_PROFILES,
 } from './locomotion';
+import { LAND_FAUNA_DEFS } from './landFauna/defs';
+import { LAND_FAUNA_SPECIES } from './landFauna/ids';
 import {
   MARINE_AERIAL_SPECIES,
   MARINE_AMPHIBIOUS_SPECIES,
   MARINE_AQUATIC_SPECIES,
   MARINE_SPECIES_DEFS,
 } from './marineSpecies';
+import type { BiomeType } from './types';
 
 /**
- * EcoBite v2 species & trophic graph — 23 animal species (11 inland/freshwater
- * + 12 coastal/marine) across 4 locomotion domains + 4 flora stock channels.
+ * EcoBite species & trophic graph: 36 animal species (the 23 the world began with and 13
+ * more land animals) across 4 locomotion domains, and 4 flora stock channels.
  */
+
+export {
+  LAND_FAUNA_HEAD_COUNT,
+  LAND_FAUNA_SPECIES,
+  RANK_REWARD_LAND_FAUNA,
+  speciesMayArrive,
+  type LandFaunaId,
+} from './landFauna/ids';
 
 export const LOCOMOTION_DOMAINS = [
   'terrestrial',
@@ -27,12 +38,17 @@ export const LOCOMOTION_DOMAINS = [
 
 export type LocomotionDomain = (typeof LOCOMOTION_DOMAINS)[number];
 
-export const TERRESTRIAL_SPECIES = [
+export const FOUNDING_TERRESTRIAL_SPECIES = [
   'rabbit',
   'deer',
   'fox',
   'wolf',
   'bear',
+] as const;
+
+export const TERRESTRIAL_SPECIES = [
+  ...FOUNDING_TERRESTRIAL_SPECIES,
+  ...LAND_FAUNA_SPECIES,
 ] as const;
 
 export const AQUATIC_SPECIES = [
@@ -53,11 +69,17 @@ export const AERIAL_SPECIES = [
   ...MARINE_AERIAL_SPECIES,
 ] as const;
 
+/**
+ * Every animal species. The newer land animals come last, so a new world places the first
+ * 23 exactly where it always has and then the newcomers, and a missing founder is the
+ * first to be offered a migrant.
+ */
 export const ANIMAL_SPECIES = [
-  ...TERRESTRIAL_SPECIES,
+  ...FOUNDING_TERRESTRIAL_SPECIES,
   ...AQUATIC_SPECIES,
   ...AMPHIBIOUS_SPECIES,
   ...AERIAL_SPECIES,
+  ...LAND_FAUNA_SPECIES,
 ] as const;
 
 export const FLORA_SPECIES = ['grass', 'shrubs', 'trees', 'flowers'] as const;
@@ -118,6 +140,11 @@ export type SpeciesDef = {
   preySpecies: readonly AnimalSpeciesId[];
   /** Combined trophic diet edges (flora + animal prey) for insights/food-web. */
   diet: readonly SpeciesId[];
+  /**
+   * Land cover an animal of this species is placed on, in a new world, as a migrant and by
+   * the catch-up. Absent for the species the engine places by domain.
+   */
+  homeBiomes?: readonly BiomeType[];
   /** Relative habitat affinities (0–1). */
   habitat: {
     forest: number;
@@ -268,8 +295,8 @@ export const SPECIES_DEFS: Record<SpeciesId, SpeciesDef> = {
     maxAge: SPECIES_LIFE_HISTORY.fox.typicalLifespanDays * SECONDS_PER_SIM_DAY,
     mateCooldown: 26,
     eatFlora: true,
-    preySpecies: ['rabbit', 'frog', 'bird'],
-    diet: ['rabbit', 'frog', 'bird', 'shrubs'],
+    preySpecies: ['rabbit', 'frog', 'bird', 'mouse', 'squirrel', 'marmot', 'stoat', 'adder'],
+    diet: ['rabbit', 'frog', 'bird', 'mouse', 'squirrel', 'marmot', 'stoat', 'adder', 'shrubs'],
     habitat: { forest: 0.45, water: 0.05, flower: 0.25, dirt: 0.25, mountain: 0.15 },
   },
   wolf: {
@@ -288,8 +315,8 @@ export const SPECIES_DEFS: Record<SpeciesId, SpeciesDef> = {
     maxAge: SPECIES_LIFE_HISTORY.wolf.typicalLifespanDays * SECONDS_PER_SIM_DAY,
     mateCooldown: 30,
     eatFlora: false,
-    preySpecies: ['rabbit', 'deer', 'fox'],
-    diet: ['rabbit', 'deer', 'fox'],
+    preySpecies: ['rabbit', 'deer', 'fox', 'marmot', 'boar', 'ibex', 'badger', 'lynx', 'wolverine'],
+    diet: ['rabbit', 'deer', 'fox', 'marmot', 'boar', 'ibex', 'badger', 'lynx', 'wolverine'],
     habitat: { forest: 0.55, water: 0.05, flower: 0.15, dirt: 0.2, mountain: 0.25 },
   },
   bear: {
@@ -308,8 +335,8 @@ export const SPECIES_DEFS: Record<SpeciesId, SpeciesDef> = {
     maxAge: SPECIES_LIFE_HISTORY.bear.typicalLifespanDays * SECONDS_PER_SIM_DAY,
     mateCooldown: 34,
     eatFlora: true,
-    preySpecies: ['fish', 'deer', 'rabbit'],
-    diet: ['fish', 'deer', 'rabbit', 'shrubs', 'grass'],
+    preySpecies: ['fish', 'deer', 'rabbit', 'boar', 'ibex'],
+    diet: ['fish', 'deer', 'rabbit', 'boar', 'ibex', 'shrubs', 'grass'],
     habitat: { forest: 0.55, water: 0.15, flower: 0.1, dirt: 0.15, mountain: 0.25 },
   },
 
@@ -434,11 +461,12 @@ export const SPECIES_DEFS: Record<SpeciesId, SpeciesDef> = {
     maxAge: SPECIES_LIFE_HISTORY.falcon.typicalLifespanDays * SECONDS_PER_SIM_DAY,
     mateCooldown: 28,
     eatFlora: false,
-    preySpecies: ['rabbit', 'bird', 'frog'],
-    diet: ['rabbit', 'bird', 'frog'],
+    preySpecies: ['rabbit', 'bird', 'frog', 'squirrel', 'stoat'],
+    diet: ['rabbit', 'bird', 'frog', 'squirrel', 'stoat'],
     habitat: { forest: 0.3, water: 0.05, flower: 0.25, dirt: 0.2, mountain: 0.45 },
   },
   ...MARINE_SPECIES_DEFS,
+  ...LAND_FAUNA_DEFS,
 };
 
 const ANIMAL_SET = new Set<string>(ANIMAL_SPECIES);

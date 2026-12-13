@@ -76,7 +76,7 @@ function ctxAt(nowMs: number, meals: readonly MealRecord[] = []): ProgressContex
 function world(over: Partial<WorldObservation> = {}): WorldObservation {
   return {
     score: 90,
-    wildlife: 120,
+    wildlife: 145,
     forestPct: 20,
     pondStatus: 'Oxygenated',
     species: ['rabbit', 'deer', 'fox'],
@@ -324,7 +324,7 @@ describe('changing the meal history', () => {
 describe('what the world earns', () => {
   it('counts visits and the field guide from the start, and the world’s condition only after a meal', () => {
     const start = createProgression(WORLD, MONDAY);
-    const seen = worldObserved(start, world({ wildlife: 140, forestPct: 30 }), ctxAt(MONDAY));
+    const seen = worldObserved(start, world({ wildlife: 165, forestPct: 30 }), ctxAt(MONDAY));
     expect(seen.earned).toEqual([]);
     expect(seen.state.lifetime.visitDays).toBe(1);
     expect(Object.keys(seen.state.worldRecord.species)).toEqual(['rabbit', 'deer', 'fox']);
@@ -335,14 +335,14 @@ describe('what the world earns', () => {
     const fed = logAll(seen.state, [meal(MONDAY + HOUR)]);
     const after = worldObserved(
       fed.state,
-      world({ wildlife: 140, forestPct: 30 }),
+      world({ wildlife: 165, forestPct: 30 }),
       ctxAt(MONDAY + 2 * HOUR, fed.history),
     );
     expect(ids(after.earned, 'milestone').sort()).toEqual(['lively', 'teeming']);
     expect(after.state.worldRecord).toMatchObject({
       livelyDays: 1,
       teemingDays: 1,
-      peakWildlife: 140,
+      peakWildlife: 165,
     });
   });
 
@@ -356,7 +356,7 @@ describe('what the world earns', () => {
     for (let i = 1; i <= 50; i += 1) {
       const next = worldObserved(
         state,
-        world({ wildlife: 120 + (i % 3), score: 90 - (i % 2) }),
+        world({ wildlife: 145 + (i % 3), score: 90 - (i % 2) }),
         ctxAt(MONDAY + HOUR + i * 1000, fed.history),
       );
       expect(next.state).toBe(state);
@@ -479,7 +479,7 @@ describe('what the world earns', () => {
     expect(totalRings(dipped.state)).toBe(totalRings(lifted.state));
 
     // A week that opens on a lively world keeps the goal it was given.
-    const lively = worldObserved(rolled, world({ wildlife: 125 }), ctxAt(livelyWeek + HOUR, fed.history));
+    const lively = worldObserved(rolled, world({ wildlife: 150 }), ctxAt(livelyWeek + HOUR, fed.history));
     expect(lively.state.week.worldGoal).toBe('lively-days');
 
     // The same for a week about forest that opens with the forest thinned, and
@@ -655,7 +655,7 @@ describe('a world reset', () => {
     );
     const seen = worldObserved(
       fed.state,
-      world({ wildlife: 140, forestPct: 30, worldDay: 9 }),
+      world({ wildlife: 165, forestPct: 30, worldDay: 9 }),
       ctxAt(MONDAY + 3 * DAY + HOUR, fed.history),
     ).state;
     const rings = totalRings(seen);
@@ -682,10 +682,10 @@ describe('a world reset', () => {
 
     // The new world earns nothing for its condition until a meal is logged in it,
     // and a milestone the old world earned is not earned twice.
-    const after = worldObserved(reset, world({ wildlife: 140 }), ctxAt(MONDAY + 4 * DAY + HOUR));
+    const after = worldObserved(reset, world({ wildlife: 165 }), ctxAt(MONDAY + 4 * DAY + HOUR));
     expect(after.earned).toEqual([]);
     const fedAgain = mealLogged(after.state, meal(MONDAY + 4 * DAY + 2 * HOUR), ctxAt(MONDAY + 4 * DAY + 2 * HOUR, []));
-    const again = worldObserved(fedAgain.state, world({ wildlife: 140 }), ctxAt(MONDAY + 4 * DAY + 3 * HOUR));
+    const again = worldObserved(fedAgain.state, world({ wildlife: 165 }), ctxAt(MONDAY + 4 * DAY + 3 * HOUR));
     expect(ids(again.earned, 'milestone')).toEqual([]);
     expect(totalRings(again.state)).toBe(totalRings(fedAgain.state));
   });

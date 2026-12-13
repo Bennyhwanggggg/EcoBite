@@ -6,6 +6,9 @@
  * Reference specification: `docs/ecobite-animal-locomotion-and-time.md`.
  */
 
+import { LAND_FAUNA_SPECIES } from './landFauna/ids';
+import { LAND_FAUNA_LOCOMOTION } from './landFauna/locomotion';
+
 export const METERS_PER_RENDER_UNIT = 3.5;
 export const RENDER_UNITS_PER_METER = 1 / METERS_PER_RENDER_UNIT;
 export const DEFAULT_HORIZONTAL_SCALE = 2.4;
@@ -44,6 +47,7 @@ export const MARINE_LOCOMOTION_SPECIES = [
 export const LOCOMOTION_SPECIES_IDS = [
   ...INLAND_LOCOMOTION_SPECIES,
   ...MARINE_LOCOMOTION_SPECIES,
+  ...LAND_FAUNA_SPECIES,
 ] as const;
 
 export type InlandLocomotionSpeciesId = (typeof INLAND_LOCOMOTION_SPECIES)[number];
@@ -57,6 +61,9 @@ export type SpeedTier = 'rest' | 'forage' | 'cruise' | 'burst';
 export type LocomotorGaitStyle =
   | 'quadruped_trot'
   | 'quadruped_amble'
+  | 'quadruped_bound'
+  | 'chelonian_walk'
+  | 'limbless_undulation'
   | 'saltatory_hop'
   | 'chelonia_crawl_swim'
   | 'crocodilian_stalk_lunge'
@@ -1227,6 +1234,7 @@ export const SPECIES_LOCOMOTION_PROFILES: Record<
       night: 0.5,
     },
   },
+  ...LAND_FAUNA_LOCOMOTION,
 };
 
 const LOCOMOTION_SPECIES_SET = new Set<string>(LOCOMOTION_SPECIES_IDS);

@@ -4,6 +4,7 @@ import {
   metersPerSecToRenderSpeed,
   SPECIES_LOCOMOTION_PROFILES,
 } from '../../sim/locomotion';
+import { LAND_FAUNA_SPECIES } from '../../sim/landFauna/ids';
 import type { HabitatCategory } from '../terrain';
 
 export const RENDER_ANIMAL_SPECIES = [
@@ -30,6 +31,7 @@ export const RENDER_ANIMAL_SPECIES = [
   'bird',
   'falcon',
   'seagull',
+  ...LAND_FAUNA_SPECIES,
 ] as const;
 
 export type RenderAnimalSpeciesId = (typeof RENDER_ANIMAL_SPECIES)[number];
@@ -94,16 +96,30 @@ export const SPECIES_RENDER_SPECS: Record<RenderAnimalSpeciesId, SpeciesRenderSp
   bird: makeSpec('bird', 'aerial', 1.08, 4.5),
   falcon: makeSpec('falcon', 'aerial', 1.52, 8.6),
   seagull: makeSpec('seagull', 'aerial', 1.28, 5.6),
+  ...(Object.fromEntries(
+    LAND_FAUNA_SPECIES.map((id) => [
+      id,
+      makeSpec(id, 'terrestrial', SPECIES_LOCOMOTION_PROFILES[id].renderScale),
+    ]),
+  ) as Record<(typeof LAND_FAUNA_SPECIES)[number], SpeciesRenderSpec>),
 };
 
 export function isRenderAnimalSpecies(id: string): id is RenderAnimalSpeciesId {
   return Object.prototype.hasOwnProperty.call(SPECIES_RENDER_SPECS, id);
 }
 
+/**
+ * How a land rig carries itself when the default four-beat walk does not fit:
+ * `bound` arches and leaps (squirrel, stoat, mouse), `heavy` rolls its weight (bison,
+ * boar), `plod` is a slow sprawled crawl (tortoise), `slither` has no legs (adder).
+ */
+export type RigGait = 'bound' | 'heavy' | 'plod' | 'slither';
+
 export type AnimalRig = {
   speciesId: RenderAnimalSpeciesId;
   spec: SpeciesRenderSpec;
   root: THREE.Group;
+  gait?: RigGait;
   bodyPivot: THREE.Group;
   neckPivot?: THREE.Group;
   headPivot: THREE.Group;

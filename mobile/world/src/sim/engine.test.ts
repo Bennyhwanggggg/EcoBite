@@ -68,7 +68,8 @@ describe('14-species & 4-domain contract', () => {
       'amphibious',
       'aerial',
     ]);
-    expect(TERRESTRIAL_SPECIES).toEqual(['rabbit', 'deer', 'fox', 'wolf', 'bear']);
+    expect(TERRESTRIAL_SPECIES.slice(0, 5)).toEqual(['rabbit', 'deer', 'fox', 'wolf', 'bear']);
+    expect(TERRESTRIAL_SPECIES).toHaveLength(18);
     expect(AQUATIC_SPECIES).toEqual([
       'fish',
       'clownfish',
@@ -89,7 +90,7 @@ describe('14-species & 4-domain contract', () => {
       'sea_otter',
     ]);
     expect(AERIAL_SPECIES).toEqual(['bird', 'falcon', 'seagull']);
-    expect(ANIMAL_SPECIES).toHaveLength(23);
+    expect(ANIMAL_SPECIES).toHaveLength(36);
     expect(FLORA_SPECIES).toEqual(['grass', 'shrubs', 'trees', 'flowers']);
 
     for (const domain of LOCOMOTION_DOMAINS) {

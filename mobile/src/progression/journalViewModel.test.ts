@@ -259,12 +259,12 @@ describe('the field guide', () => {
   });
 
   it('gives a species the app has no roster entry for a page of its own', () => {
-    const guide = buildFieldGuideModel(seenFor(1, ['rabbit', 'alpine_ibex', 'marmot']));
+    const guide = buildFieldGuideModel(seenFor(1, ['rabbit', 'alpine_ibex', 'pine_marten']));
     expect(guide.recorded).toBe(3);
     expect(guide.sections[0]!.entries.map((e) => [e.id, e.label, e.role])).toEqual([
       ['rabbit', 'Rabbit', 'Herbivore'],
       ['alpine_ibex', 'Alpine ibex', 'Wildlife'],
-      ['marmot', 'Marmot', 'Wildlife'],
+      ['pine_marten', 'Pine marten', 'Wildlife'],
     ]);
   });
 });

@@ -836,7 +836,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     type ThemeWindow = {
       __ecobiteDebug: {
         getSession: () => { state: { entities: { id: string; speciesId: string }[] } };
-        setLocalHourOverride: (hour: number | null) => void;
+        setLocalHourOverride: (hour: number | null) => Promise<void>;
       };
       __ecobiteWorld: {
         selectCreature: (id: string | null) => unknown;
@@ -875,9 +875,11 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     // Fix the scene at noon so its own lighting has nothing to do but hold still, and
     // inspect a healthy, well-fed animal that is on screen, so its card is drawn and the
     // ring and bars are in their "good" colours.
-    const inspected = await page.evaluate(() => {
+    const inspected = await page.evaluate(async () => {
       const w = window as unknown as ThemeWindow;
-      w.__ecobiteDebug.setLocalHourOverride(12);
+      // The hour is set once the sim thread has answered. Reading the sky before that
+      // catches it part way to noon on a slow runner.
+      await w.__ecobiteDebug.setLocalHourOverride(12);
       for (const entity of w.__ecobiteDebug.getSession().state.entities) {
         const vm = w.__ecobiteWorld.selectCreature(entity.id) as {
           visibleOnScreen: boolean;
@@ -1542,4 +1544,149 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it('Journey 17: the newer land animals are in a new world and on the inspect card, and reach an older world a migrant at a time', async () => {
+    const NEWER = [
+      'mouse', 'squirrel', 'marmot', 'hedgehog', 'stoat', 'badger', 'wolverine',
+      'lynx', 'boar', 'ibex', 'bison', 'tortoise', 'adder',
+    ];
+    type Entity = { id: string; speciesId: string; health: number; position: { x: number; z: number } };
+    type Card = {
+      entityId: string;
+      speciesId: string;
+      displayName: string;
+      healthPercent: number;
+      satietyPercent: number;
+      lifespanSummary: string;
+      lifespanProgressPercent: number;
+      visibleOnScreen: boolean;
+    } | null;
+    type FaunaWindow = {
+      __ecobiteDebug: {
+        getSession: () => { simTime: number; state: { entities: Entity[] } };
+        advanceSeconds: (s: number) => void;
+      };
+      __ecobiteWorld: {
+        selectCreature: (id: string | null) => Card;
+        speciesCounts: () => Record<string, number>;
+      };
+    };
+    const entities = () =>
+      page.evaluate(() =>
+        (window as unknown as FaunaWindow).__ecobiteDebug
+          .getSession()
+          .state.entities.map((e) => ({ id: e.id, speciesId: e.speciesId, health: e.health, x: e.position.x, z: e.position.z })),
+      );
+    const countOf = (list: { speciesId: string }[], id: string) => list.filter((e) => e.speciesId === id).length;
+
+    // 1. A new world holds a pair of each, drawn, and each opens an inspect card.
+    await bootWorldPage();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({ type: 'shell:load', session: null, environment: { seed: 20261128 }, nowMs: Date.now() });
+    const fresh = await entities();
+    expect(fresh).toHaveLength(127);
+    for (const id of NEWER) expect(countOf(fresh, id), id).toBe(2);
+
+    const cards = await page.evaluate((ids) => {
+      const w = window as unknown as FaunaWindow;
+      const list = w.__ecobiteDebug.getSession().state.entities;
+      const drawn = w.__ecobiteWorld.speciesCounts();
+      return ids.map((id) => {
+        const entity = list.find((e) => e.speciesId === id)!;
+        const card = w.__ecobiteWorld.selectCreature(entity.id);
+        return { id, card, drawn: drawn[id] ?? 0 };
+      });
+    }, NEWER);
+    const names: Record<string, string> = {
+      mouse: 'Wood Mouse', squirrel: 'Red Squirrel', marmot: 'Alpine Marmot', hedgehog: 'European Hedgehog',
+      stoat: 'Stoat', badger: 'European Badger', wolverine: 'Wolverine', lynx: 'Eurasian Lynx', boar: 'Wild Boar',
+      ibex: 'Alpine Ibex', bison: 'European Bison', tortoise: "Hermann's Tortoise", adder: 'Common Adder',
+    };
+    for (const { id, card, drawn } of cards) {
+      expect(drawn, id).toBeGreaterThanOrEqual(2);
+      expect(card?.speciesId, id).toBe(id);
+      expect(card?.displayName, id).toBe(names[id]);
+      expect(card?.healthPercent, id).toBe(100);
+      expect(card?.satietyPercent, id).toBeGreaterThan(50);
+      expect(card?.lifespanSummary, id).toMatch(/^Age .+ · Typical ~\d+(\.\d)? (mo|yr)$/);
+      expect(card?.lifespanProgressPercent, id).toBeGreaterThan(0);
+      expect(card?.lifespanProgressPercent, id).toBeLessThan(100);
+    }
+    // The card is drawn for an animal that is in view. One of the newcomers is, at the
+    // camera a new world opens on.
+    const inView = cards.find((c) => c.card?.visibleOnScreen);
+    expect(inView).toBeDefined();
+    await page.evaluate((id) => {
+      (window as unknown as FaunaWindow).__ecobiteWorld.selectCreature(id);
+    }, inView!.card!.entityId);
+    const cardText = await page.evaluate(() => {
+      const card = document.querySelector('.eb-creature-inspector');
+      return { text: card?.textContent ?? '', hidden: card?.getAttribute('data-hidden') };
+    });
+    expect(cardText.hidden).toBe('false');
+    expect(cardText.text).toContain(names[inView!.id]!);
+    expect(cardText.text).toContain('Health100%');
+    expect(cardText.text).toContain(inView!.card!.lifespanSummary);
+
+    // 2. The same world as an older build saved it: every animal but the newcomers.
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:requestAutosave' });
+    await expect
+      .poll(() => worldMessages.some((m) => m.type === 'world:autosave'), { timeout: 10_000 })
+      .toBe(true);
+    const autosave = worldMessages.find((m) => m.type === 'world:autosave') as unknown as {
+      session: {
+        lastSimulatedAtMs: number;
+        state: { entities: Entity[]; migrationTimers?: Record<string, number> };
+      };
+    };
+    const older = JSON.parse(JSON.stringify(autosave.session)) as typeof autosave.session;
+    older.state.entities = older.state.entities.filter((e) => !NEWER.includes(e.speciesId));
+    for (const id of NEWER) delete older.state.migrationTimers?.[id];
+    const heldIds = older.state.entities.map((e) => e.id).sort();
+    expect(heldIds).toHaveLength(101);
+
+    // 3. Opened with no time away, it is the world that was saved: the same animals in the
+    // same places, and no newcomer yet.
+    await bootWorldPage();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    // Held still while it is compared, so no animal has taken a step since the load.
+    await postFromShell({ type: 'shell:pause' });
+    await postFromShell({
+      type: 'shell:load',
+      session: older as never,
+      environment: { seed: 20261128 },
+      nowMs: older.lastSimulatedAtMs,
+    });
+    const loaded = await entities();
+    expect(loaded.map((e) => e.id).sort()).toEqual(heldIds);
+    for (const id of NEWER) expect(countOf(loaded, id), id).toBe(0);
+    for (const was of older.state.entities) {
+      const is = loaded.find((e) => e.id === was.id)!;
+      expect(is.x, was.id).toBeCloseTo(was.position.x, 3);
+      expect(is.z, was.id).toBeCloseTo(was.position.z, 3);
+    }
+
+    // 4. In play they come one species after another: the mouse first, then the squirrel.
+    await page.evaluate(() => (window as unknown as FaunaWindow).__ecobiteDebug.advanceSeconds(15));
+    const early = await entities();
+    for (const id of NEWER) expect(countOf(early, id), id).toBe(0);
+
+    await page.evaluate(() => (window as unknown as FaunaWindow).__ecobiteDebug.advanceSeconds(35));
+    const later = await entities();
+    expect(countOf(later, 'mouse')).toBeGreaterThanOrEqual(1);
+    expect(countOf(later, 'squirrel')).toBeGreaterThanOrEqual(1);
+    expect(countOf(later, 'adder')).toBe(0);
+    const arrived = later.filter((e) => NEWER.includes(e.speciesId));
+    expect(arrived.length).toBeLessThanOrEqual(4);
+    // The newcomer is drawn and inspectable like any animal.
+    const firstMouse = arrived.find((e) => e.speciesId === 'mouse')!;
+    const mouseCard = await page.evaluate(
+      (id) => (window as unknown as FaunaWindow).__ecobiteWorld.selectCreature(id),
+      firstMouse.id,
+    );
+    expect(mouseCard?.displayName).toBe('Wood Mouse');
+    expect(mouseCard?.healthPercent).toBe(100);
+    expect(pageErrors).toEqual([]);
+  }, 60_000);
 });

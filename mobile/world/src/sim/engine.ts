@@ -97,6 +97,7 @@ import {
   ANIMAL_SPECIES,
   PREDATORS_BY_PREY,
   SPECIES_DEFS,
+  speciesMayArrive,
   type AnimalSpeciesId,
   type LocomotionDomain,
   type SpeciesId,
@@ -571,6 +572,7 @@ function preferredSpawnBiomes(speciesId: AnimalSpeciesId): readonly BiomeType[] 
     return MARINE_SPECIES_PROFILES[speciesId as MarineSpeciesId].preferredBiomes;
   }
   const def = SPECIES_DEFS[speciesId];
+  if (def.homeBiomes) return def.homeBiomes;
   if (speciesId === 'fish') {
     return ['water_shallow', 'water_deep'];
   }
@@ -695,6 +697,8 @@ export function spawnInitialEntities(
   let seq = 1;
 
   for (const speciesId of ANIMAL_SPECIES) {
+    // A species that has to be earned starts in no world. It arrives as a migrant once allowed.
+    if (!speciesMayArrive(speciesId, undefined)) continue;
     const def = SPECIES_DEFS[speciesId];
     const spawned = spawnSpeciesCohortOnTerrain(
       terrain,
@@ -2550,7 +2554,11 @@ export function step(session: GameSession): GameSession {
       const cap = capBySpecies.get(speciesId) ?? 0;
       const cannotBreed = count <= 1 || females === 0 || females === count;
 
-      if (cannotBreed && count < growthHeadCount(cap)) {
+      // A species that has to be earned gets its first animal only once it is allowed.
+      // One that is already here is sent a mate like any other.
+      const mayCome = count > 0 || speciesMayArrive(speciesId, session.state.allowedSpecies);
+
+      if (cannotBreed && mayCome && count < growthHeadCount(cap)) {
         if (prevTimer <= 0 && !migratedThisStep) {
           const edgeTiles = collectCandidateTiles(terrain, speciesId, true);
           const pool =
@@ -2662,9 +2670,20 @@ export function step(session: GameSession): GameSession {
       rngState: rng.value,
       migrationTimers,
       recruitTimers,
+      ...(session.state.allowedSpecies ? { allowedSpecies: session.state.allowedSpecies } : {}),
     },
     samples,
   };
+}
+
+/**
+ * Tell a world which of the species that have to be earned the player has. Unknown ids are
+ * dropped. An animal already living in the world is never removed by this.
+ */
+export function allowSpecies(session: GameSession, species: readonly unknown[]): GameSession {
+  const wanted = new Set(species.filter((id): id is string => typeof id === 'string'));
+  const allowedSpecies = ANIMAL_SPECIES.filter((id) => wanted.has(id));
+  return { ...session, state: { ...session.state, allowedSpecies } };
 }
 
 function maybeSample(

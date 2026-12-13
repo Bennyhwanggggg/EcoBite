@@ -27,11 +27,11 @@ import { ANIMAL_SPECIES } from './species';
 import { BIOME_TYPES } from './types';
 
 describe('species locomotion profiles & physical scale calibration', () => {
-  it('covers all 23 unique canonical inland + marine species and every current ANIMAL_SPECIES entry', () => {
+  it('covers the 23 founding inland and marine species, the 13 newer land animals, and every ANIMAL_SPECIES entry', () => {
     expect(INLAND_LOCOMOTION_SPECIES).toHaveLength(11);
     expect(MARINE_LOCOMOTION_SPECIES).toHaveLength(12);
-    expect(LOCOMOTION_SPECIES_IDS).toHaveLength(23);
-    expect(new Set(LOCOMOTION_SPECIES_IDS).size).toBe(23);
+    expect(LOCOMOTION_SPECIES_IDS).toHaveLength(36);
+    expect(new Set(LOCOMOTION_SPECIES_IDS).size).toBe(36);
 
     for (const id of ANIMAL_SPECIES) {
       expect(isLocomotionSpeciesId(id)).toBe(true);

@@ -47,6 +47,7 @@ import {
 import {
   ALL_SPECIES,
   ANIMAL_SPECIES,
+  LAND_FAUNA_SPECIES,
   SPECIES_DEFS,
   type AnimalSpeciesId,
 } from './species';
@@ -761,6 +762,8 @@ export function stepRealtimeEcologicalReservoir(
   };
 }
 
+const LAND_FAUNA_SET = new Set<string>(LAND_FAUNA_SPECIES);
+
 function findSafeReplacementTile(
   terrain: TerrainGrid,
   entity: AnimalEntity,
@@ -889,7 +892,13 @@ function stepCoarseEcologicalSubstep(
       steppedFlora.floraStands,
       terrain,
     );
-    const desiredCount = catchUpHeadCount(currentCohort.length, cap);
+    // Time away never founds a population of the newer land animals. A world that has
+    // not held one yet meets it in play, as a migrant, and from then on it is settled here
+    // like any other species.
+    const desiredCount =
+      currentCohort.length === 0 && LAND_FAUNA_SET.has(speciesId)
+        ? 0
+        : catchUpHeadCount(currentCohort.length, cap);
 
     // Logistic relaxation rate bounded to +2 / -3 individuals per planned substep. A folded
     // step keeps the bound of the substeps it replaces, so a slow device and a fast one

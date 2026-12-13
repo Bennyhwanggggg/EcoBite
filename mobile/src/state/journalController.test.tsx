@@ -354,12 +354,12 @@ describe('game controller journal', () => {
     await act(async () => {
       ctrl.onWorldMessage({ type: 'world:ready' });
     });
-    await see(snapshot({ wildlife: 140 }));
+    await see(snapshot({ wildlife: 165 }));
     expect(ctrl.progression.lifetime.visitDays).toBe(0);
     expect(ctrl.progression.worldRecord.species).toEqual({});
 
     await enterPlay();
-    await see(snapshot({ wildlife: 140, forest: 0.3 }));
+    await see(snapshot({ wildlife: 165, forest: 0.3 }));
     expect(ctrl.progression.lifetime.visitDays).toBe(1);
     expect(Object.keys(ctrl.progression.worldRecord.species).sort()).toEqual(['bird', 'rabbit', 'wolf']);
     expect(ctrl.progression.worldRecord.worldDay).toBe(3);
@@ -369,7 +369,7 @@ describe('game controller journal', () => {
 
     await log();
     vi.setSystemTime(new Date(NOW + 2000));
-    await see(snapshot({ wildlife: 140, forest: 0.3, simTime: 3 * 86_400 + 62 }));
+    await see(snapshot({ wildlife: 165, forest: 0.3, simTime: 3 * 86_400 + 62 }));
     expect(Object.keys(ctrl.progression.milestones).sort()).toEqual([
       'first-meal',
       'lively',
@@ -384,7 +384,7 @@ describe('game controller journal', () => {
     await settle();
     const writes = storage.setItemCalls;
     for (let i = 0; i < 20; i += 1) {
-      await see(snapshot({ wildlife: 139 + (i % 3), forest: 0.3, simTime: 3 * 86_400 + 63 + i }));
+      await see(snapshot({ wildlife: 164 + (i % 3), forest: 0.3, simTime: 3 * 86_400 + 63 + i }));
     }
     await flushProgressionStore();
     expect(ctrl.progression).toBe(state);
@@ -496,7 +496,7 @@ describe('game controller journal', () => {
     await mountController();
     await enterPlay();
     await log();
-    await see(snapshot({ wildlife: 140 }));
+    await see(snapshot({ wildlife: 165 }));
     const rings = totalRings(ctrl.progression);
     const milestones = ctrl.progression.milestones;
     expect(rings).toBeGreaterThanOrEqual(5);

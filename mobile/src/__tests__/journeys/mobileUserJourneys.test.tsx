@@ -1827,7 +1827,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Close')).toBe(true);
 
     // 4. The world reports in. Its 103 animals are recorded in the field guide and are
-    // short of the 115 a lively world has, so the Journal adds nothing behind the bell.
+    // short of the 140 a lively world has, so the Journal adds nothing behind the bell.
     await act(async () => {
       webViewCtrl.emitMessageToShell({
         type: 'world:insights',
@@ -1856,7 +1856,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
     expect(app.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
     expect(app.findByLabel(/^10 meals, not yet earned, 1 of 10\./)).not.toBeNull();
-    expect(app.findByLabel(/^Lively world, not yet earned, 103 of 115\./)).not.toBeNull();
+    expect(app.findByLabel(/^Lively world, not yet earned, 103 of 140\./)).not.toBeNull();
     expect(app.getTextContent().match(/New/g)).toHaveLength(1);
     // Done goes back to the Journal, not to the world.
     expect(await app.pressByLabel('Close')).toBe(true);
@@ -1935,7 +1935,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await reopened.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
     expect(reopened.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
     // What the old world showed is not carried into the new one: its count starts again.
-    expect(reopened.findByLabel(/^Lively world, not yet earned, 0 of 115\./)).not.toBeNull();
+    expect(reopened.findByLabel(/^Lively world, not yet earned, 0 of 140\./)).not.toBeNull();
 
     await reopened.unmount();
     expect(appState.listenerCount).toBe(0);

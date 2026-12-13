@@ -66,7 +66,7 @@ function playedJournal(): ProgressionState {
   });
   return worldObserved(
     state,
-    { score: 92, wildlife: 124, forestPct: 21, pondStatus: 'Oxygenated', species: ['rabbit', 'dolphin', 'frog', 'falcon'], worldDay: 5 },
+    { score: 92, wildlife: 149, forestPct: 21, pondStatus: 'Oxygenated', species: ['rabbit', 'dolphin', 'frog', 'falcon'], worldDay: 5 },
     { nowMs: NOW, meals: MEALS, legacyBaseline: null },
   ).state;
 }

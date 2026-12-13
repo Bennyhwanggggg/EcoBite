@@ -83,14 +83,27 @@ const full14Snapshot: InsightsSnapshot = {
 };
 
 describe('Insights 23-species count fidelity', () => {
-  it('defines all 23 canonical wildlife species across the 4 habitat domains', () => {
-    expect(WILDLIFE_ROSTER).toHaveLength(23);
+  it('defines every wildlife species across the 4 habitat domains', () => {
+    expect(WILDLIFE_ROSTER).toHaveLength(36);
     expect(WILDLIFE_ROSTER.filter((s) => s.domain === 'land').map((s) => s.id)).toEqual([
       'rabbit',
       'deer',
       'fox',
       'wolf',
       'bear',
+      'mouse',
+      'squirrel',
+      'marmot',
+      'hedgehog',
+      'stoat',
+      'badger',
+      'wolverine',
+      'lynx',
+      'boar',
+      'ibex',
+      'bison',
+      'tortoise',
+      'adder',
     ]);
     expect(WILDLIFE_ROSTER.filter((s) => s.domain === 'water').map((s) => s.id)).toEqual([
       'fish',
@@ -137,6 +150,20 @@ describe('Insights 23-species count fidelity', () => {
       fox: 5,
       wolf: 4,
       bear: 2,
+      // An older world reports none of the newer land animals: they read as zero, not as missing.
+      mouse: 0,
+      squirrel: 0,
+      marmot: 0,
+      hedgehog: 0,
+      stoat: 0,
+      badger: 0,
+      wolverine: 0,
+      lynx: 0,
+      boar: 0,
+      ibex: 0,
+      bison: 0,
+      tortoise: 0,
+      adder: 0,
       fish: 21,
       clownfish: 0,
       sardine: 0,

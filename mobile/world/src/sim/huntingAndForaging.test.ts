@@ -702,9 +702,15 @@ describe('foraging', () => {
       if (second % 20 === 0) await breathe();
       const before = count(old);
       const ids = new Set(old.state.floraStands.map((f) => f.id));
-      for (let i = 0; i < STEPS_PER_SEC; i += 1) old = step(old);
-      // Never more than one in a second, and each arrives as a sprout.
-      expect(count(old) - before).toBeLessThanOrEqual(1);
+      for (let i = 0; i < STEPS_PER_SEC; i += 1) {
+        const had = count(old);
+        old = step(old);
+        // Never more than one in a step, and each arrives as a sprout. A plant that seeds
+        // itself onto open ground can come up in the same second as a top-up sprout: with
+        // the newer land animals in the world one does, 0.3 seconds before the first pulse.
+        expect(count(old) - had).toBeLessThanOrEqual(1);
+      }
+      expect(count(old) - before).toBeLessThanOrEqual(2);
       const newest = old.state.floraStands.filter((f) => FOOD_PLANT_SPECIES.includes(f.speciesId) && !ids.has(f.id));
       for (const sprout of newest) {
         expect(sprout.growth).toBeLessThan(0.45);

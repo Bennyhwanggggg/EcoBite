@@ -45,6 +45,30 @@ function newWorld(seed: number): GameSession {
   return { ...createSession(seed), lastSimulatedAtMs: 1_796_000_000_000, localHour: 12 };
 }
 
+/** The pond after `minutes` of play, on a run whose random draws differ from the others. */
+async function pondAfter(
+  start: GameSession,
+  minutes: number,
+  draws: number,
+): Promise<{ cover: number; oxygen: number }> {
+  let session: GameSession = {
+    ...start,
+    state: { ...start.state, rngState: (start.state.rngState ^ Math.imul(draws, 0x9e3779b9)) >>> 0 },
+  };
+  for (let i = 0; i < (minutes * 60) / FIXED_DT; i += 1) {
+    session = step(session);
+    // Let the test runner breathe during a long run.
+    if (i % 200 === 199) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const pond = session.state.pondState;
+  return { cover: pond.floatingCover, oxygen: pond.dissolvedOxygen };
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)]!;
+}
+
 function fishCount(session: GameSession): number {
   return session.state.entities.filter((e) => e.speciesId === 'fish').length;
 }
@@ -202,8 +226,22 @@ describe('Fuzz Suite 7: the pond holds its oxygen and its fish unless the diet t
     const heavyLabel = summary('heavy', heavy);
 
     // The mat closes over the pond, the weed beds below lose their light, oxygen runs down.
-    expect(heavy.cover.at(-1), heavyLabel).toBeGreaterThan(0.85);
-    expect(heavy.oxygen.at(-1), heavyLabel).toBeLessThan(0.3);
+    // How far it has gone by the seventh minute follows which fish starve when, so it is
+    // judged over five runs that differ only in their random draws, this one and four more:
+    // every one well closed and short of oxygen, and the middle one past 0.85 and under 0.3.
+    // Over nine such runs cover ended at 0.89 to 0.98 (median 0.97) and oxygen at 0.17 to
+    // 0.25 (median 0.17). Before hunters digested a kill the lowest run ended at 0.82.
+    const ends = [{ cover: heavy.cover.at(-1)!, oxygen: heavy.oxygen.at(-1)! }];
+    for (const draws of [1, 2, 3, 4]) {
+      ends.push(await pondAfter(setAttributes(balanced, HEAVY_DIET), 7, draws));
+    }
+    const endsLabel = `${heavyLabel}; five runs end at ${ends.map((e) => `${e.cover.toFixed(2)}/${e.oxygen.toFixed(2)}`).join(', ')}`;
+    for (const end of ends) {
+      expect(end.cover, endsLabel).toBeGreaterThan(0.75);
+      expect(end.oxygen, endsLabel).toBeLessThan(0.35);
+    }
+    expect(median(ends.map((e) => e.cover)), endsLabel).toBeGreaterThan(0.85);
+    expect(median(ends.map((e) => e.oxygen)), endsLabel).toBeLessThan(0.3);
     expect(readStandingConditions(heavy.session).hypoxia, heavyLabel).toBe(true);
     expect(submergedStands(heavy.session), heavyLabel).toBeLessThan(submergedStands(balanced));
     // It takes minutes: still breathable after the first one, and never a cliff.
@@ -235,7 +273,7 @@ describe('Fuzz Suite 7: the pond holds its oxygen and its fish unless the diet t
     expect(restored.fish.at(-1), restoredLabel).toBeGreaterThan(heavy.fish.at(-1)!);
     expect(restored.fishStarved, restoredLabel).toBe(0);
     expect(restored.unexplainedHealthLoss, restoredLabel).toEqual([]);
-  }, 240_000);
+  }, 420_000);
 
   it('brings back a pond that an earlier build left choked, in play and after time away', async () => {
     const saved = deserializeSession(reopenedWorldSave());
