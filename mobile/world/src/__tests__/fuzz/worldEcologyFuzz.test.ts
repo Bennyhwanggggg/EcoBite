@@ -178,6 +178,7 @@ describe('Fuzz Suite 4: world ecology rules across seeds and diet states', () =>
     expect(sawDesert).toBeGreaterThan(worlds * 0.6);
   });
 
+  // Usually about 11s. A slow runner tonight reached 23.3s, close to the 30s default.
   it('stays legal on every pulse while diets swing, changes at most two tiles a pulse, and settles on the rule-legal target', () => {
     const rng = mulberry32(0x5eed5);
     const lattice = torusLattice(32, 32);
@@ -226,7 +227,7 @@ describe('Fuzz Suite 4: world ecology rules across seeds and diet states', () =>
 
     expect(failures).toEqual([]);
     expect(conversions).toBeGreaterThan(1200);
-  });
+  }, 120_000);
 
   it('keeps the whole globe legal for 8 seeds under 12 driver states each', () => {
     const rng = mulberry32(0x9106e);
