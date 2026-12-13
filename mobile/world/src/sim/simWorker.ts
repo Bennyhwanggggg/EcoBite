@@ -10,6 +10,10 @@ const scope = self as unknown as SimWorkerScope;
 
 scope.onmessage = (event) => {
   const request = event.data;
+  if (request.op === 'ping') {
+    scope.postMessage({ id: request.id, ping: true, thread: 'worker' });
+    return;
+  }
   try {
     const started = performance.now();
     const result = runSimCommand(state, request, {

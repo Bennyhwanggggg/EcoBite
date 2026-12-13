@@ -120,11 +120,16 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
 
   it('boots embedded 3D diorama cleanly at 430x932 with gl.getError() === 0, emits world:ready, and transitions into Play + 24h catch-up + gradual diet inertia', async () => {
     expect(worldMessages.some((m) => m.type === 'world:ready')).toBe(true);
-    // The inlined page may fall back to the main thread when a blob worker does not start.
-    const simThread = await page.evaluate(
-      () => (window as unknown as { __ecobiteSimThread?: string }).__ecobiteSimThread,
+    await page.waitForFunction(
+      () => (window as unknown as { __ecobiteSimThread?: string }).__ecobiteSimThread === 'worker',
+      undefined,
+      { timeout: 20_000 },
     );
-    expect(simThread === 'worker' || simThread === 'main').toBe(true);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __ecobiteSimThreadReason?: string }).__ecobiteSimThreadReason,
+      ),
+    ).toBe('started');
 
     // 1. Preview diorama mode check
     await postFromShell({ type: 'shell:mode', mode: 'preview' });

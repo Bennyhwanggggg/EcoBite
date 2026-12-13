@@ -68,7 +68,9 @@ export type SimCommand =
   | { op: 'offline'; seconds: number; stamp: SimStamp }
   | { op: 'pull' }
   /** Install a session built on the main thread (a staged hunt or forage). */
-  | { op: 'replace'; session: GameSession };
+  | { op: 'replace'; session: GameSession }
+  /** The worker has parsed and can take the session. No session is required. */
+  | { op: 'ping' };
 
 export type SimCommandOptions = {
   forceSnapshot?: boolean;
@@ -379,6 +381,8 @@ export function runSimCommand(
       visualImmediate = options?.visualImmediate ?? true;
       break;
     }
+    case 'ping':
+      throw new Error('ping is answered by the worker before the session runs');
     case 'pull': {
       requireSession(state);
       break;

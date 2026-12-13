@@ -9,20 +9,23 @@ class FakeWorker {
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: { message: string }) => void) | null = null;
   terminated = false;
-  /** `silent` never replies. `die-next` errors on the next message after adopt. */
+  /** `silent` never replies. `die-next` errors when a tick arrives, after the handoff. */
   mode: 'ok' | 'silent' | 'die-next' = 'ok';
   delayMs = 0;
-  private seen = 0;
+  /** How long the worker takes to answer the startup ping. */
+  pingDelay = 0;
   private state: SimWorkerState = { session: null, lastBucket: -1 };
 
   postMessage(data: WireRequest): void {
     if (this.terminated) return;
-    this.seen += 1;
-    const die = this.mode === 'die-next' && this.seen > 1;
     const run = () => {
       if (this.terminated) return;
       if (this.mode === 'silent') return;
-      if (die) {
+      if (data.op === 'ping') {
+        this.onmessage?.({ data: { id: data.id, ping: true, thread: 'worker' } } as MessageEvent);
+        return;
+      }
+      if (this.mode === 'die-next' && data.op === 'tick') {
         this.onerror?.({ message: 'worker died' });
         return;
       }
@@ -32,7 +35,8 @@ class FakeWorker {
       });
       this.onmessage?.({ data: toWireReply(data, result, 0.4, 'worker') } as MessageEvent);
     };
-    if (this.delayMs > 0) setTimeout(run, this.delayMs);
+    const delay = data.op === 'ping' ? this.pingDelay : this.delayMs;
+    if (delay > 0) setTimeout(run, delay);
     else queueMicrotask(run);
   }
 
@@ -58,7 +62,7 @@ function hostWith(worker: FakeWorker | null, timeoutMs = 400) {
         if (!worker) throw new Error('blob workers are blocked');
         return worker as unknown as Worker;
       },
-      startupTimeoutMs: timeoutMs,
+      handoffBoundMs: timeoutMs,
     },
   );
   return { sim, reasons, pictures };
@@ -87,7 +91,9 @@ describe('sim host fallback', () => {
     const { sim, reasons } = hostWith(worker, 40);
     const reply = await sim.dispatch({ op: 'create', seed: 4, stamp, includeSession: true });
     expect(sim.thread()).toBe('main');
-    expect(reasons).toEqual(['timeout']);
+    expect(reasons).toContain('pending');
+    await sim.threadSettled();
+    expect(sim.reason()).toBe('timeout');
     expect(worker.terminated).toBe(true);
     const born = reply.session?.state.entities.length ?? 0;
     expect(born).toBeGreaterThan(0);
@@ -107,6 +113,7 @@ describe('sim host fallback', () => {
     worker.mode = 'die-next';
     const { sim, reasons } = hostWith(worker);
     await sim.dispatch({ op: 'create', seed: 4, stamp, includeSession: true });
+    await sim.threadSettled();
     expect(sim.thread()).toBe('worker');
     const stepped = await sim.dispatch({
       op: 'tick',
@@ -115,7 +122,7 @@ describe('sim host fallback', () => {
       includeSession: true,
     });
     expect(sim.thread()).toBe('main');
-    expect(reasons).toEqual(['started', 'worker-died']);
+    expect(reasons).toEqual(['pending', 'started', 'worker-died']);
     expect(stepped.session?.simTime).toBeCloseTo(0.05);
     expect(stepped.session?.state.entities[0]?.sensoryRadius).toEqual(expect.any(Number));
     const again = await sim.dispatch({
@@ -133,6 +140,7 @@ describe('sim host fallback', () => {
     worker.delayMs = 30;
     const { sim, pictures } = hostWith(worker, 500);
     await sim.dispatch({ op: 'create', seed: 4, stamp, includeSession: true });
+    await sim.threadSettled();
     expect(sim.thread()).toBe('worker');
     expect(pictures.some((picture) => picture.sensory)).toBe(false);
     expect(sim.getSession().state.entities[0]?.sensoryRadius).toEqual(expect.any(Number));
@@ -186,6 +194,7 @@ describe('sim host fallback', () => {
   it('replace installs a session from the main thread and returns it', async () => {
     const { sim } = hostWith(new FakeWorker());
     await sim.dispatch({ op: 'create', seed: 4, stamp, includeSession: true });
+    await sim.threadSettled();
     const next = structuredClone(sim.getSession());
     next.simTime = 42;
     next.state.entities[0]!.health = 0.25;
@@ -206,6 +215,7 @@ describe('sim host fallback', () => {
     worker.delayMs = 20;
     const { sim } = hostWith(worker, 500);
     await sim.dispatch({ op: 'create', seed: 4, stamp, includeSession: true });
+    await sim.threadSettled();
     const tick = sim.dispatch({
       op: 'tick',
       dt: 0.05,
@@ -222,5 +232,33 @@ describe('sim host fallback', () => {
     expect(caught.session?.simTime).toBeGreaterThan(1);
     expect(caught.session?.state.entities[0]?.sensoryRadius).toEqual(expect.any(Number));
     await tick;
+  });
+
+  it('a worker that answers slowly still takes over, without a lost or repeated step', async () => {
+    const worker = new FakeWorker();
+    worker.pingDelay = 400;
+    const { sim, reasons } = hostWith(worker, 2_000);
+    await sim.dispatch({ op: 'create', seed: 4, stamp, includeSession: true });
+    expect(sim.thread()).toBe('main');
+    const first = await sim.dispatch({
+      op: 'tick',
+      dt: 0.05,
+      stamp: { nowMs: 5_050, localHour: 10 },
+      includeSession: true,
+    });
+    const atHandoff = first.session?.simTime ?? 0;
+    expect(atHandoff).toBeCloseTo(0.05);
+    await sim.threadSettled();
+    expect(sim.thread()).toBe('worker');
+    expect(reasons).toContain('started');
+    const second = await sim.dispatch({
+      op: 'tick',
+      dt: 0.05,
+      stamp: { nowMs: 5_100, localHour: 10 },
+      includeSession: true,
+    });
+    expect(second.session?.simTime).toBeCloseTo(atHandoff + 0.05);
+    expect(second.thread).toBe('worker');
+    expect(second.session?.state.entities[0]?.sensoryRadius).toEqual(expect.any(Number));
   });
 });

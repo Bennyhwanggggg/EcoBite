@@ -67,6 +67,7 @@ declare global {
     __ecobiteHandlesCamera?: boolean;
     /** `worker` when the sim step runs off the main thread. */
     __ecobiteSimThread?: 'worker' | 'main';
+    __ecobiteSimThreadReason?: string;
     __ecobiteDebug?: {
       getSession: () => GameSession;
       /**
@@ -231,11 +232,9 @@ function start(): void {
     },
     onThread: (mode, reason) => {
       window.__ecobiteSimThread = mode;
-      const detail = reason === 'started' ? '' : ` reason=${reason}`;
-      console.info(`EcoBitePerf sim thread=${mode}${detail}`);
-      if (reason === 'worker-died') {
-        postToShell({ type: 'world:simThread', simThread: mode });
-      }
+      window.__ecobiteSimThreadReason = reason;
+      console.info(`EcoBitePerf sim thread=${mode} reason=${reason}`);
+      postToShell({ type: 'world:simThread', simThread: mode, reason });
     },
   });
 
@@ -773,7 +772,11 @@ function start(): void {
             return installed;
           }),
       };
-      postToShell({ type: 'world:ready', simThread: host.thread() });
+      postToShell({
+        type: 'world:ready',
+        simThread: host.thread(),
+        simThreadReason: host.reason() ?? undefined,
+      });
       loop();
     });
   shellChain = boot.then(

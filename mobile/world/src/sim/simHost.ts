@@ -13,10 +13,14 @@ import type { AnimalEntity, GameSession } from './types';
 
 export type { SimCommand } from './simThread';
 
-/** A blob worker that never answers is abandoned after this, and the step stays on the main thread. */
-export const SIM_WORKER_STARTUP_TIMEOUT_MS = 1200;
+/**
+ * How long a slow device may take to parse the worker before we stop waiting.
+ * The session runs on the main thread the whole time. Crossing this bound is
+ * the only thing that gives up on the worker.
+ */
+export const SIM_WORKER_HANDOFF_BOUND_MS = 20_000;
 
-export type SimThreadReason = 'started' | 'unavailable' | 'timeout' | 'worker-died';
+export type SimThreadReason = 'pending' | 'started' | 'unavailable' | 'timeout' | 'worker-died';
 
 export type SimDispatch = SimCommand & {
   includeSession?: boolean;
@@ -26,6 +30,9 @@ export type SimDispatch = SimCommand & {
 
 export type SimHost = {
   thread: () => 'worker' | 'main';
+  reason: () => SimThreadReason | null;
+  /** Resolves once the worker has taken the session, or the handoff has been given up. */
+  threadSettled: () => Promise<'worker' | 'main'>;
   framesHeld: () => boolean;
   holdDuring: <T>(work: () => Promise<T>) => Promise<T>;
   idle: () => Promise<void>;
@@ -44,9 +51,9 @@ type Pending = {
 };
 
 /**
- * The session is created here first. The worker is then handed that same session.
- * If it cannot be constructed, errors, or does not answer before the startup timeout,
- * commands keep running on the copy that never left this thread.
+ * The session runs on the main thread until the worker has parsed and answers.
+ * A slow start delays that handoff. It does not cancel the worker. Only a constructor
+ * failure, a startup error, or silence past the handoff bound leaves the step here.
  */
 export function createSimHost(
   hooks: {
@@ -56,11 +63,11 @@ export function createSimHost(
   },
   options?: {
     workerFactory?: () => Worker;
-    startupTimeoutMs?: number;
+    handoffBoundMs?: number;
   },
 ): SimHost {
   const fallback: SimWorkerState = { session: null, lastBucket: -1 };
-  const startupTimeoutMs = options?.startupTimeoutMs ?? SIM_WORKER_STARTUP_TIMEOUT_MS;
+  const handoffBoundMs = options?.handoffBoundMs ?? SIM_WORKER_HANDOFF_BOUND_MS;
   let worker: Worker | null = null;
   let where: 'worker' | 'main' = 'main';
   try {
@@ -76,13 +83,27 @@ export function createSimHost(
   let chain: Promise<unknown> = Promise.resolve();
   let full: GameSession | null = null;
   let view: SimView | null = null;
-  let announced: 'worker' | 'main' | null = null;
+  let currentReason: SimThreadReason | null = null;
+  let workerReady = false;
+  let handoffStarted = false;
   const pending = new Map<number, Pending>();
+  let resolveSettled: (mode: 'worker' | 'main') => void = () => undefined;
+  const settled = new Promise<'worker' | 'main'>((resolve) => {
+    resolveSettled = resolve;
+  });
 
   const announce = (mode: 'worker' | 'main', reason: SimThreadReason) => {
-    if (announced === mode && reason !== 'worker-died') return;
-    announced = mode;
+    if (currentReason === reason) return;
+    currentReason = reason;
     hooks.onThread?.(mode, reason);
+    if (reason !== 'pending') resolveSettled(mode);
+  };
+
+  const scheduleHandoff = () => {
+    if (handoffStarted || !workerReady || !full || !worker || where === 'worker') return;
+    handoffStarted = true;
+    const run = () => doHandoff();
+    chain = chain.then(run, run);
   };
 
   const accept = (reply: WireReply) => {
@@ -183,11 +204,19 @@ export function createSimHost(
     });
 
   if (worker) {
-    worker.onmessage = (event: MessageEvent<WireReply>) => {
+    worker.onmessage = (event: MessageEvent<WireReply & { ping?: boolean }>) => {
       const reply = event.data;
       const waiter = pending.get(reply.id);
       if (!waiter) return;
       pending.delete(reply.id);
+      if (reply.ping) {
+        waiter.resolve(reply);
+        if (handoffStarted || !worker) return;
+        workerReady = true;
+        clearTimeout(handoffTimer);
+        scheduleHandoff();
+        return;
+      }
       if (reply.error) {
         waiter.reject(new Error(reply.error));
         return;
@@ -197,48 +226,82 @@ export function createSimHost(
     };
     worker.onerror = (event) => {
       const message = event.message || 'sim worker failed';
-      if (!opened) {
+      if (where !== 'worker') {
         const waiters = [...pending.values()];
         pending.clear();
         shutdownWorker();
+        handoffStarted = true;
         for (const waiter of waiters) waiter.reject(new Error(message));
+        announce('main', 'unavailable');
         return;
       }
       failOver('worker-died');
     };
+    announce('main', 'pending');
+    const handoffTimer = setTimeout(() => {
+      if (!workerReady) {
+        shutdownWorker();
+        handoffStarted = true;
+        announce('main', 'timeout');
+      }
+    }, handoffBoundMs);
+    const pingId = ++nextId;
+    pending.set(pingId, {
+      command: { op: 'ping' },
+      includeSession: false,
+      resolve: () => undefined,
+      reject: () => undefined,
+    });
+    try {
+      worker.postMessage({ id: pingId, op: 'ping', includeSession: false });
+    } catch {
+      clearTimeout(handoffTimer);
+      shutdownWorker();
+      handoffStarted = true;
+      announce('main', 'unavailable');
+    }
   }
 
-  const adopt = (session: GameSession): Promise<'ok' | 'timeout' | 'dead'> =>
+  const postReplace = (session: GameSession): Promise<boolean> =>
     new Promise((resolve) => {
       if (!worker) {
-        resolve('dead');
+        resolve(false);
         return;
       }
       const id = ++nextId;
-      let settled = false;
-      const finish = (result: 'ok' | 'timeout' | 'dead') => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        pending.delete(id);
-        if (result !== 'ok') shutdownWorker();
-        resolve(result);
-      };
-      const timer = setTimeout(() => finish('timeout'), startupTimeoutMs);
       pending.set(id, {
         command: { op: 'replace', session },
         includeSession: false,
-        resolve: () => finish('ok'),
-        reject: () => finish('dead'),
+        resolve: () => resolve(true),
+        reject: () => resolve(false),
       });
       try {
         worker.postMessage({ id, op: 'replace', session, includeSession: false });
       } catch {
-        finish('dead');
+        pending.delete(id);
+        resolve(false);
       }
     });
 
-  const open = async (command: SimDispatch, includeSession: boolean): Promise<WireReply> => {
+  const doHandoff = async () => {
+    holds += 1;
+    try {
+      const session = full;
+      if (!session || !worker || where === 'worker') return;
+      const handed = await postReplace(session);
+      if (!handed || !worker) {
+        shutdownWorker();
+        announce('main', 'unavailable');
+        return;
+      }
+      where = 'worker';
+      announce('worker', 'started');
+    } finally {
+      holds -= 1;
+    }
+  };
+
+  const open = (command: SimDispatch, includeSession: boolean): WireReply => {
     const started = performance.now();
     const result = runSimCommand(fallback, command, {
       forceSnapshot: command.forceSnapshot,
@@ -251,19 +314,9 @@ export function createSimHost(
       'main',
     );
     accept(localReply);
-    if (!worker) {
-      opened = true;
-      announce('main', 'unavailable');
-      return localReply;
-    }
-    const handed = await adopt(result.session);
     opened = true;
-    if (handed === 'ok') {
-      where = 'worker';
-      announce('worker', 'started');
-      return { ...localReply, thread: 'worker' };
-    }
-    announce('main', handed === 'timeout' ? 'timeout' : 'unavailable');
+    if (!worker) announce('main', 'unavailable');
+    else scheduleHandoff();
     return localReply;
   };
 
@@ -280,6 +333,8 @@ export function createSimHost(
 
   return {
     thread: () => where,
+    reason: () => currentReason,
+    threadSettled: () => settled,
     framesHeld: () => holds > 0,
     holdDuring: (work) => {
       holds += 1;
