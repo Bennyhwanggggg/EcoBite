@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import {
@@ -26,6 +26,10 @@ const NO_MIGRATION = Object.fromEntries(ANIMAL_SPECIES.map((id) => [id, 999])) a
   AnimalSpeciesId,
   number
 >;
+
+// These tests step the simulation flat out, about a minute in all on a slow runner. The
+// test runner gives a file 60 s to report back, so each test hands it a turn when it ends.
+afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 function withAnimals(
   base: GameSession,
@@ -107,6 +111,9 @@ function playAtCapacity(
   return session;
 }
 
+/** The same turn for the runner inside a test that plays through minutes. */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 function landTile(session: GameSession) {
   return session.state.terrain.tiles.find((t) => t.biome === 'grass' && t.elevation > 0.3)!;
 }
@@ -166,7 +173,7 @@ describe('what a habitat feeds', () => {
     }
   });
 
-  it('lets a pair breed only once the capacity is past the margin, and no further than it feeds', () => {
+  it('lets a pair breed only once the capacity is past the margin, and no further than it feeds', async () => {
     const base = createSession(20261128);
     const tile = landTile(base);
     // Five rabbits, fed and ready to mate, side by side, with no migrant due.
@@ -191,11 +198,13 @@ describe('what a habitat feeds', () => {
     const onTheEdge = playAtCapacity(herd, 'rabbit', 5.55, interval + 20);
     expect(fed(withCapacity(onTheEdge, 'rabbit', 5.55), 'rabbit')).toBe(6);
     expect(count(onTheEdge, 'rabbit')).toBe(5);
+    await breathe();
 
     // Past the margin there is room for a sixth. The place stands open for the breeding
     // interval first, then the sixth is born, and it is the last.
     const waiting = playAtCapacity(onTheEdge, 'rabbit', 5.65, interval - 2);
     expect(count(waiting, 'rabbit')).toBe(5);
+    await breathe();
     const pastTheMargin = playAtCapacity(waiting, 'rabbit', 5.65, 40);
     expect(count(pastTheMargin, 'rabbit')).toBe(6);
     const born = pastTheMargin.state.entities.filter(

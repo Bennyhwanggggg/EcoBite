@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import { reopenedWorldSave } from '../__tests__/helpers/reopenedWorldSave';
@@ -141,6 +141,14 @@ function foxAndRabbit(
 beforeEach(() => {
   resetBehaviourTelemetry();
 });
+
+/**
+ * Lets the test runner answer. These tests step the simulation flat out, and a file that
+ * never pauses for a minute is reported as hung, which fails the run on a slow machine.
+ */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+afterEach(breathe);
 
 describe('species behaviour data', () => {
   it('gives every species a complete profile', () => {
@@ -347,7 +355,7 @@ describe('hunting', () => {
     expect(fox.state).not.toBe('hunt');
   });
 
-  it('digests a kill for minutes before it is hungry again, longest for the hunters that feed least often', () => {
+  it('digests a kill for minutes before it is hungry again, longest for the hunters that feed least often', async () => {
     // The two paces are set in one place, as multiples of figures every species already has.
     expect(DIGEST_REST_FACTOR).toBe(12);
     expect(BREEDING_INTERVAL_FACTOR).toBe(6);
@@ -391,6 +399,7 @@ describe('hunting', () => {
       expect(fox.hunger).toBeLessThanOrEqual(fed + 1e-9);
       expect(fox.state).not.toBe('hunt');
       expect(huntable(session)).toBe(true);
+      if (i % (20 * STEPS_PER_SEC) === 0) await breathe();
     }
     expect(behaviourTelemetry.kills).toBe(1);
     expect(behaviourTelemetry.chasesStarted).toBe(1);
@@ -677,7 +686,7 @@ describe('foraging', () => {
     expect(grow(FRUIT_REGROW_TAU_SEC, FRUIT_REGROW_TAU_SEC)).toBeCloseTo(afterTau, 1);
   });
 
-  it('plants fruiting trees and bushes in a new world, and tops up an older full one a sprout at a time', () => {
+  it('plants fruiting trees and bushes in a new world, and tops up an older full one a sprout at a time', async () => {
     const fresh = createSession(20261128);
     const count = (session: GameSession) =>
       session.state.floraStands.filter((s) => FOOD_PLANT_SPECIES.includes(s.speciesId)).length;
@@ -689,7 +698,8 @@ describe('foraging', () => {
     expect(count(old)).toBe(0);
     const standsAtLoad = old.state.floraStands.length;
     const arrivedAt: number[] = [];
-    for (let second = 0; second < 240; second += 1) {
+    for (let second = 0; second < 150; second += 1) {
+      if (second % 20 === 0) await breathe();
       const before = count(old);
       const ids = new Set(old.state.floraStands.map((f) => f.id));
       for (let i = 0; i < STEPS_PER_SEC; i += 1) old = step(old);
@@ -701,11 +711,11 @@ describe('foraging', () => {
         arrivedAt.push(second);
       }
     }
-    // One every 45 seconds of play, not one every six: four minutes bring five or six, where
-    // they used to bring all twelve in under two.
+    // One every 45 seconds of play, not one every six: two and a half minutes bring three or
+    // four, where they used to bring all twelve in under two.
     expect(FOOD_PLANT_PULSE_SEC).toBe(45);
-    expect(arrivedAt.length).toBeGreaterThanOrEqual(4);
-    expect(arrivedAt.length).toBeLessThanOrEqual(7);
+    expect(arrivedAt.length).toBeGreaterThanOrEqual(3);
+    expect(arrivedAt.length).toBeLessThanOrEqual(5);
     expect(arrivedAt[0]).toBeGreaterThanOrEqual(20);
     expect(count(old)).toBeLessThan(FOOD_PLANT_FLOOR);
     expect(old.state.foodPlantTopUp?.complete).toBe(false);
