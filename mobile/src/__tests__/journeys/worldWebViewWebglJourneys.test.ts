@@ -836,7 +836,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     type ThemeWindow = {
       __ecobiteDebug: {
         getSession: () => { state: { entities: { id: string; speciesId: string }[] } };
-        setLocalHourOverride: (hour: number | null) => void;
+        setLocalHourOverride: (hour: number | null) => Promise<void>;
       };
       __ecobiteWorld: {
         selectCreature: (id: string | null) => unknown;
@@ -875,9 +875,11 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     // Fix the scene at noon so its own lighting has nothing to do but hold still, and
     // inspect a healthy, well-fed animal that is on screen, so its card is drawn and the
     // ring and bars are in their "good" colours.
-    const inspected = await page.evaluate(() => {
+    const inspected = await page.evaluate(async () => {
       const w = window as unknown as ThemeWindow;
-      w.__ecobiteDebug.setLocalHourOverride(12);
+      // The hour is set once the sim thread has answered. Reading the sky before that
+      // catches it part way to noon on a slow runner.
+      await w.__ecobiteDebug.setLocalHourOverride(12);
       for (const entity of w.__ecobiteDebug.getSession().state.entities) {
         const vm = w.__ecobiteWorld.selectCreature(entity.id) as {
           visibleOnScreen: boolean;
