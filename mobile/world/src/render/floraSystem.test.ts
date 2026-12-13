@@ -246,7 +246,7 @@ describe('3D world 49-species flora & pond rendering integration', () => {
     const flora = createFloraSystem({ seed: session.worldSeed, terrain });
     const tile = findTileWhere(
       session.state.terrain.tiles,
-      (t) => t.biome === 'temperate_forest' || t.biome === 'forest',
+      (t) => t.biome === 'forest',
     );
     const oak = createFloraStand({
       id: 'slice-oak',
@@ -269,7 +269,7 @@ describe('3D world 49-species flora & pond rendering integration', () => {
     flora.syncStands([oak, cherry], { season: 'summer', immediate: true });
 
     const sum = (speciesId: string) => {
-      const mesh = flora.group.getObjectByName(`flora:${speciesId}:structure`) as {
+      const mesh = flora.group.getObjectByName(`flora:${speciesId}:structure`) as unknown as {
         count: number;
         instanceMatrix: { array: ArrayLike<number> };
       };
@@ -280,7 +280,7 @@ describe('3D world 49-species flora & pond rendering integration', () => {
     };
 
     const part = (speciesId: string, suffix: string) =>
-      flora.group.getObjectByName(`flora:${speciesId}:${suffix}`) as { count: number };
+      flora.group.getObjectByName(`flora:${speciesId}:${suffix}`) as unknown as { count: number };
 
     // Immediate sync is how load, a restored save, and the title preview
     // publish stands. Drop the crowns, then the first frame must put both
