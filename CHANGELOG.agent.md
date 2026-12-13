@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Stream the APK bundle when checking the perf-log marker (2 files) (PR #70)
+
+- **What:** Stream the APK bundle when checking the perf-log marker (2 files)
+- **Why:** `scripts/inspect-android-perf-apk.mjs` crashed on a real release APK with `spawnSync unzip ENOBUFS`. The embedded world bundle is about 4.7 MB and Node's default stdout buffer for `execFileSync` is 1 MB. The rest of #62 is fine: a plain rel
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Show tree crowns on the title preview while the world is in winter. (7 files) (PR #60)
 
 - **What:** Show tree crowns on the title preview while the world is in winter. (7 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files)
 - **Why:** Redesigns and polishes EcoBite's Expo React Native UI (`mobile/src/**`) to match the Visual Design Pack across all screens and bottom sheets, adds a persistent live multi-animal Homescreen diorama preview, ensures WebView single-finger drag
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (24). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Upgrade simulation to Ecosystem-2 spatial agent model (14 files) (PR #10)
-
-- **What:** Upgrade simulation to Ecosystem-2 spatial agent model (14 files)
-- **Why:** Upgrades EcoBite's client-local simulation in `mobile/world/src/sim/` from aggregate stock math to a deterministic, individual spatial-agent ecosystem inspired by Seb Lague's `Ecosystem-2`:
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
 
