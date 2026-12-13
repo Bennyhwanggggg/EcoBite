@@ -343,6 +343,8 @@ export function createFloraSystem(options?: {
   let currentSeason: FloraSeason = 'spring';
   let needsMatrixUpload = false;
   let hasSyncedOnce = false;
+  /** Cleared on a full sync (load, restored save, title preview) so the next frame uploads every species before slicing. */
+  let floraSliceArmed = false;
   let lastElapsedTime = 0;
   const viewAnchorDir = new THREE.Vector3(0, 1, 0);
 
@@ -753,7 +755,11 @@ export function createFloraSystem(options?: {
     standIdScratch.push(id);
   };
 
-  function uploadInstances(elapsedTime: number, reduceMotion: boolean): void {
+  function uploadInstances(
+    elapsedTime: number,
+    reduceMotion: boolean,
+    speciesIncluded: ((id: FloraSpeciesId) => boolean) | null = null,
+  ): void {
     for (const list of groupedStands.values()) list.length = 0;
     standIdScratch.length = 0;
     activeStands.forEach(collectStandId);
@@ -762,6 +768,7 @@ export function createFloraSystem(options?: {
       const id = standIdScratch[standI]!;
       const stand = activeStands.get(id);
       if (!stand) continue;
+      if (speciesIncluded && !speciesIncluded(stand.speciesId)) continue;
       const growthScale =
         (0.22 + 0.78 * stand.displayGrowth) *
         stand.jitterScale *
@@ -792,6 +799,7 @@ export function createFloraSystem(options?: {
     }
 
     for (const [speciesId, bucket] of buckets.entries()) {
+      if (speciesIncluded && !speciesIncluded(speciesId)) continue;
       if (!groupedStands.has(speciesId)) {
         for (const m of [
           bucket.structureMesh,
@@ -810,6 +818,7 @@ export function createFloraSystem(options?: {
     const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
 
     for (const [speciesId, list] of groupedStands) {
+      if (speciesIncluded && !speciesIncluded(speciesId)) continue;
       const bucket = ensureBucket(speciesId, list.length);
       const { proto } = bucket;
       const { spec } = proto;
@@ -1070,6 +1079,10 @@ export function createFloraSystem(options?: {
     }
     const immediate = (syncOpts?.immediate ?? false) || !hasSyncedOnce;
     hasSyncedOnce = true;
+    // Load, a restored save, and the title preview all sync with immediate.
+    // The next frame must upload every species before any slice, or a crown
+    // can be missing while the trunk is already drawn.
+    if (immediate) floraSliceArmed = false;
 
     const seenIds = new Set<string>();
     const homeLimit = Math.min(stands.length, maxStands);
@@ -1350,7 +1363,22 @@ export function createFloraSystem(options?: {
     }
   };
 
-  let animAccum = 0;
+  /**
+   * Species are spread across this many frames. A plant is damped with
+   * `dt * FLORA_FRAME_SLICES`, so three quiet frames cover the same growth
+   * as one frame that touched every stand.
+   */
+  const FLORA_FRAME_SLICES = 3;
+  let floraSlice = 0;
+
+  const speciesInFloraSlice = (id: string): boolean => {
+    let hash = 2166136261;
+    for (let i = 0; i < id.length; i += 1) {
+      hash ^= id.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0) % FLORA_FRAME_SLICES === floraSlice;
+  };
 
   const update: FloraRenderSystem['update'] = (dt, elapsedTime, reduceMotion) => {
     if (floraBacklog) streamFloraToAnchor();
@@ -1388,6 +1416,9 @@ export function createFloraSystem(options?: {
         continue;
       }
 
+      const catchUp = !floraSliceArmed;
+      if (!catchUp && !speciesInFloraSlice(stand.speciesId)) continue;
+
       const prevBlend = stand.spawnBlend;
       const prevG = stand.displayGrowth;
       const prevH = stand.displayHealth;
@@ -1395,13 +1426,14 @@ export function createFloraSystem(options?: {
       const prevFr = stand.displayFruiting;
       const prevBl = stand.displayBleaching;
 
+      const stepDt = catchUp ? dt : dt * FLORA_FRAME_SLICES;
       const targetBlend = stand.senescing ? 0 : 1;
-      stand.spawnBlend = THREE.MathUtils.damp(prevBlend, targetBlend, 3.2, dt);
-      stand.displayGrowth = THREE.MathUtils.damp(prevG, stand.targetGrowth, 3.8, dt);
-      stand.displayHealth = THREE.MathUtils.damp(prevH, stand.targetHealth, 3.6, dt);
-      stand.displayFlowering = THREE.MathUtils.damp(prevFl, stand.targetFlowering, 4.8, dt);
-      stand.displayFruiting = THREE.MathUtils.damp(prevFr, stand.targetFruiting, 4.8, dt);
-      stand.displayBleaching = THREE.MathUtils.damp(prevBl, stand.targetBleaching, 2.8, dt);
+      stand.spawnBlend = THREE.MathUtils.damp(prevBlend, targetBlend, 3.2, stepDt);
+      stand.displayGrowth = THREE.MathUtils.damp(prevG, stand.targetGrowth, 3.8, stepDt);
+      stand.displayHealth = THREE.MathUtils.damp(prevH, stand.targetHealth, 3.6, stepDt);
+      stand.displayFlowering = THREE.MathUtils.damp(prevFl, stand.targetFlowering, 4.8, stepDt);
+      stand.displayFruiting = THREE.MathUtils.damp(prevFr, stand.targetFruiting, 4.8, stepDt);
+      stand.displayBleaching = THREE.MathUtils.damp(prevBl, stand.targetBleaching, 2.8, stepDt);
 
       if (stand.senescing && stand.spawnBlend <= 0.03) {
         activeStands.delete(id);
@@ -1428,13 +1460,19 @@ export function createFloraSystem(options?: {
       return;
     }
 
-    animAccum += dt;
-    if (
-      (anyDamped || needsMatrixUpload || animAccum >= 0.05)
-    ) {
-      animAccum = 0;
+    // The frame after load, a restored save, or the title preview uploads
+    // every species (trunk and crown together). Slicing starts the frame after.
+    if (!floraSliceArmed) {
       uploadInstances(elapsedTime, false);
+      floraSliceArmed = true;
+      return;
     }
+
+    // One species slice per frame. Sync and cell streaming still upload the
+    // stands they just changed. `anyDamped` used to rebuild every matrix on
+    // every frame, because a 10 Hz snapshot keeps some stand damping forever.
+    uploadInstances(elapsedTime, false, speciesInFloraSlice);
+    floraSlice = (floraSlice + 1) % FLORA_FRAME_SLICES;
   };
 
   const getVisibleStandCount = (speciesId?: FloraSpeciesId): number => {
