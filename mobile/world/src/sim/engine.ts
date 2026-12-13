@@ -8,10 +8,12 @@ import {
 } from '../attributes/types';
 import {
   behaviourTelemetry,
+  breedingIntervalSec,
   CALM_PREDATOR_ALERT_FRACTION,
   CARCASS_LINGER_SEC,
   CHARGE_MARGIN_SIM,
   conditionSpeedFactor,
+  digestSec,
   EATING_ALERT_FRACTION,
   FORAGE_REACH_SIM,
   FORAGE_RETRY_SEC,
@@ -1463,6 +1465,9 @@ export function step(session: GameSession): GameSession {
   const spatialIndex = new SpatialEntityIndex(session.state.entities);
   const lookups = lookupsFor(terrain);
   const newbornsBySpecies = new Map<AnimalSpeciesId, number>();
+  // A birth fills a place only once the place has stood open for the species' breeding
+  // interval, so a kill is not made good seconds later and a thinned herd regrows gradually.
+  const prevRecruitTimers = session.state.recruitTimers ?? {};
   const entityById = ENTITY_LOOKUP;
   entityById.clear();
   for (const e of session.state.entities) entityById.set(e.id, e);
@@ -1532,9 +1537,13 @@ export function step(session: GameSession): GameSession {
         crowding * 0.015 +
         (prev.speciesId === 'fish' ? fishHypoxia.hungerPenaltyPerSec : 0)) *
       dt;
+    let digestTimer = Math.max(0, (prev.digestTimer ?? 0) - dt);
     let hunger: number;
     if (outcompeted.has(prev.id)) {
       hunger = clamp01(prev.hunger + hungerRise);
+    } else if (digestTimer > 0) {
+      // Digesting a kill: it is fed, and stays fed until the meal is used up.
+      hunger = prev.hunger;
     } else if (prev.hunger > SUBSISTENCE_HUNGER) {
       // Back within what the habitat feeds: forage outside the tracked food web returns.
       hunger = Math.max(
@@ -1853,6 +1862,7 @@ export function step(session: GameSession): GameSession {
                 state = 'eat';
                 eatActivity = 'feeding';
                 actionTimer = mealSec;
+                digestTimer = mealSec + digestSec(prev.speciesId);
                 attackCooldownTimer = 1.0;
                 desiredSpeedScale = 0.05;
                 targetEntityId = null;
@@ -2095,6 +2105,8 @@ export function step(session: GameSession): GameSession {
           hunger < 0.48 &&
           reproductiveUrge >= 0.62 &&
           currentSpeciesTotal < Math.max(2, growthHeadCount(speciesCap)) &&
+          !newbornsBySpecies.has(prev.speciesId) &&
+          (prevRecruitTimers[prev.speciesId] ?? 0) >= breedingIntervalSec(prev.speciesId) &&
           totalPotential < MAX_TOTAL_ENTITIES;
 
         if (canSeekMate) {
@@ -2481,6 +2493,7 @@ export function step(session: GameSession): GameSession {
       chaseTimer: state === 'hunt' ? chaseTimer : 0,
       chaseLastDist: state === 'hunt' ? chaseLastDist : undefined,
       huntRestTimer,
+      digestTimer,
       mealRemaining: state === 'eat' ? mealRemaining : 0,
       forageStandId: forageTileIdx >= 0 ? forageStandId : null,
       forageTileIdx,
@@ -2575,6 +2588,24 @@ export function step(session: GameSession): GameSession {
     }
   }
 
+  // How long each species has had room for one more since a birth last added to it.
+  const recruitTimers: Partial<Record<AnimalSpeciesId, number>> = {};
+  {
+    const after = new Map<AnimalSpeciesId, number>();
+    for (const e of entities) after.set(e.speciesId, (after.get(e.speciesId) ?? 0) + 1);
+    const huntedThisStep = new Set<AnimalSpeciesId>();
+    for (const c of newCarcasses) huntedThisStep.add(c.speciesId);
+    for (const speciesId of ANIMAL_SPECIES) {
+      const room =
+        (after.get(speciesId) ?? 0) < growthHeadCount(capBySpecies.get(speciesId) ?? 0);
+      // The wait starts again at a birth, and at a kill, so no birth follows a kill closely.
+      recruitTimers[speciesId] =
+        room && !newbornsBySpecies.has(speciesId) && !huntedThisStep.has(speciesId)
+          ? Math.min(breedingIntervalSec(speciesId), (prevRecruitTimers[speciesId] ?? 0) + dt)
+          : 0;
+    }
+  }
+
   const fishCountAfter = entities.filter((e) => e.speciesId === 'fish').length;
   const seaOtterCountAfter = entities.filter((e) => e.speciesId === 'sea_otter').length;
   const steppedFlora = stepFloraState({
@@ -2589,6 +2620,7 @@ export function step(session: GameSession): GameSession {
     seaOtterCount: seaOtterCountAfter,
     nextFloraSeq: session.state.nextFloraSeq ?? workingFloraStands.length + 1,
     rng,
+    foodPlantTopUp: session.state.foodPlantTopUp,
   });
 
   // What is left of a kill stays where it fell until it has been eaten.
@@ -2626,8 +2658,10 @@ export function step(session: GameSession): GameSession {
       pendingImpulse: reservoir.pendingImpulse,
       nextEntitySeq: nextSeq,
       nextFloraSeq: steppedFlora.nextFloraSeq,
+      foodPlantTopUp: steppedFlora.foodPlantTopUp,
       rngState: rng.value,
       migrationTimers,
+      recruitTimers,
     },
     samples,
   };

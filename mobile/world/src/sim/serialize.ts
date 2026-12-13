@@ -19,6 +19,7 @@ import {
   createFloraStand,
   createInitialFloraState,
   DEFAULT_POND_WATER_STATE,
+  FOOD_PLANT_FLOOR,
   isFloraSpeciesId,
 } from './flora';
 import {
@@ -329,6 +330,7 @@ function sanitizeEntities(
         chaseTimer: isFiniteNumber(e.chaseTimer) ? Math.max(0, e.chaseTimer) : 0,
         chaseLastDist: isFiniteNumber(e.chaseLastDist) ? Math.max(0, e.chaseLastDist) : undefined,
         huntRestTimer: isFiniteNumber(e.huntRestTimer) ? Math.min(60, Math.max(0, e.huntRestTimer)) : 0,
+        digestTimer: isFiniteNumber(e.digestTimer) ? Math.min(900, Math.max(0, e.digestTimer)) : 0,
         mealRemaining: isFiniteNumber(e.mealRemaining) ? Math.min(1, Math.max(0, e.mealRemaining)) : 0,
         forageStandId: typeof e.forageStandId === 'string' ? e.forageStandId : null,
         forageTileIdx:
@@ -620,6 +622,10 @@ export function serializeSession(
       rngState: session.state.rngState,
       migrationTimers: { ...session.state.migrationTimers },
       ...(session.playerLayer ? { playerLayer: copyPlayerLayer(session.playerLayer) } : {}),
+      recruitTimers: { ...session.state.recruitTimers },
+      ...(session.state.foodPlantTopUp
+        ? { foodPlantTopUp: { ...session.state.foodPlantTopUp } }
+        : {}),
     },
     samples: session.samples.map((s) => ({
       simTime: s.simTime,
@@ -770,6 +776,17 @@ export function deserializeSession(raw: unknown): GameSession {
       ? blob.state!.rngState! >>> 0
       : (seed ^ 0x51a7_ec02) >>> 0,
     migrationTimers: sanitizeMigrationTimers(blob.state?.migrationTimers),
+    recruitTimers: sanitizeMigrationTimers(blob.state?.recruitTimers),
+    ...(blob.state?.foodPlantTopUp && typeof blob.state.foodPlantTopUp === 'object'
+      ? {
+          foodPlantTopUp: {
+            gaveWay: isFiniteNumber(blob.state.foodPlantTopUp.gaveWay)
+              ? Math.min(FOOD_PLANT_FLOOR, Math.max(0, Math.floor(blob.state.foodPlantTopUp.gaveWay)))
+              : 0,
+            complete: blob.state.foodPlantTopUp.complete === true,
+          },
+        }
+      : {}),
   };
 
   const playerLayer = sanitizePlayerLayer(blob.state?.playerLayer, terrain, simTime);

@@ -13,6 +13,7 @@ import {
   computeLandCoverFromTerrain,
   createAnimalEntity,
   createSession,
+  breedingIntervalSec,
   createTerrainGrid,
   deserializeSession,
   FIXED_DT,
@@ -650,14 +651,29 @@ describe('grazing, predation & reproduction', () => {
       },
     };
 
-    session = runSteps(session, 10);
+    // A place in a species has to stand open for its breeding interval before a birth fills
+    // it. The pair are ready from the first step, and still wait.
+    const interval = breedingIntervalSec('rabbit');
+    expect(interval).toBe(90);
+    session = runSteps(session, Math.round((interval - 2) / FIXED_DT));
+    expect(populationCounts(session).rabbit).toBe(2);
+    // Once it has, the kit follows within seconds.
+    let waited = 0;
+    while (populationCounts(session).rabbit === 2 && waited < 30 / FIXED_DT) {
+      session = step(session);
+      waited += 1;
+    }
     expect(populationCounts(session).rabbit).toBe(3);
+    expect(waited * FIXED_DT).toBeLessThan(20);
     const kit = session.state.entities.find(
       (e) => e.id !== 'rabbit-f' && e.id !== 'rabbit-m',
     )!;
     expect(kit).toBeDefined();
     expect(kit.juvenile).toBe(true);
     expect(kit.scale).toBeLessThan(0.75);
+    // And the next one waits the interval again.
+    session = runSteps(session, Math.round(30 / FIXED_DT));
+    expect(populationCounts(session).rabbit).toBe(3);
   });
 });
 

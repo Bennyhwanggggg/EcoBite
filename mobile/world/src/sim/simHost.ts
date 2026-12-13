@@ -361,6 +361,7 @@ function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisual
     nextFloraSeq: carry.nextFloraSeq,
     pendingImpulse: carry.pendingImpulse,
     migrationTimers: carry.migrationTimers,
+    recruitTimers: carry.recruitTimers,
     landCover: carry.landCover,
     entities: patchAnimals(session.state.entities, snapshot?.entities),
     terrain: snapshot?.terrain ?? session.state.terrain,

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import {
   ANIMAL_SPECIES,
+  breedingIntervalSec,
   catchUpHeadCount,
   classifySatietyBand,
   createAnimalEntity,
@@ -184,13 +185,18 @@ describe('what a habitat feeds', () => {
     );
     const herd = withAnimals(base, rabbits);
 
-    // At 5.55 the habitat feeds six, and a sixth born now would starve at 5.49.
-    const onTheEdge = playAtCapacity(herd, 'rabbit', 5.55, 40);
+    // At 5.55 the habitat feeds six, and a sixth born now would starve at 5.49. However long
+    // the herd waits there, longer than its breeding interval, no sixth is born.
+    const interval = breedingIntervalSec('rabbit');
+    const onTheEdge = playAtCapacity(herd, 'rabbit', 5.55, interval + 20);
     expect(fed(withCapacity(onTheEdge, 'rabbit', 5.55), 'rabbit')).toBe(6);
     expect(count(onTheEdge, 'rabbit')).toBe(5);
 
-    // Past the margin the sixth is born, and it is the last.
-    const pastTheMargin = playAtCapacity(onTheEdge, 'rabbit', 5.65, 40);
+    // Past the margin there is room for a sixth. The place stands open for the breeding
+    // interval first, then the sixth is born, and it is the last.
+    const waiting = playAtCapacity(onTheEdge, 'rabbit', 5.65, interval - 2);
+    expect(count(waiting, 'rabbit')).toBe(5);
+    const pastTheMargin = playAtCapacity(waiting, 'rabbit', 5.65, 40);
     expect(count(pastTheMargin, 'rabbit')).toBe(6);
     const born = pastTheMargin.state.entities.filter(
       (e) => e.speciesId === 'rabbit' && !rabbits.some((r) => r.id === e.id),
@@ -295,6 +301,61 @@ describe('what a habitat feeds', () => {
     let fedSession = common;
     for (let i = 0; i < 13 / FIXED_DT; i += 1) fedSession = step(fedSession);
     expect(fedSession.state.entities.find((e) => e.id === 'wolf')!.hunger).toBeLessThan(0.2);
+  });
+});
+
+describe('the wait before a birth', () => {
+  it('counts how long a species has had room for one more, and starts again when a hunter takes one', () => {
+    const base = createSession(31);
+    const tile = landTile(base);
+    const interval = breedingIntervalSec('rabbit');
+    // A habitat that feeds ten rabbits and keeps eight as a refuge, holding nine: one place
+    // is open and one rabbit can be hunted. The wolf is touching that one.
+    const held = withCapacity(base, 'rabbit', 9.7);
+    expect(fed(held, 'rabbit')).toBe(10);
+    const wolf = createAnimalEntity({ id: 'wolf', speciesId: 'wolf', x: tile.x, z: tile.z, terrain: base.state.terrain, hunger: 0.2 });
+    const rabbit = createAnimalEntity({ id: 'rabbit', speciesId: 'rabbit', x: tile.x + 0.3, z: tile.z, terrain: base.state.terrain, hunger: 0.2 });
+    const herd = herdAboveRefuge(held, 'rabbit', tile);
+    expect(herd).toHaveLength(8);
+    let session = withAnimals(held, [wolf, rabbit, ...herd]);
+
+    // The place stands open, and the wait counts up, to the interval and no further. The
+    // wolf is fed and leaves the rabbit alone.
+    session = playAtCapacity(session, 'rabbit', 9.7, 10);
+    expect(session.state.recruitTimers?.rabbit).toBeCloseTo(10, 1);
+    session = { ...session, state: { ...session.state, recruitTimers: { ...session.state.recruitTimers, rabbit: interval - 1 } } };
+    session = playAtCapacity(session, 'rabbit', 9.7, 3);
+    expect(count(session, 'rabbit')).toBeGreaterThanOrEqual(9);
+    const waited = session.state.recruitTimers?.rabbit ?? 0;
+    // Either it reached the interval and stopped there, or a kit was born and it began again.
+    if (count(session, 'rabbit') === 9) expect(waited).toBe(interval);
+    else expect(waited).toBeLessThan(5);
+
+    // The wolf, hungry now, takes the rabbit beside it. The wait starts again from nothing,
+    // however long the place had stood open, so no birth can follow the kill closely.
+    const ready = {
+      ...session,
+      state: {
+        ...session.state,
+        entities: [
+          { ...wolf, hunger: 0.8 },
+          rabbit,
+          ...herd,
+        ],
+        recruitTimers: { ...session.state.recruitTimers, rabbit: interval },
+      },
+    };
+    const killed = step(withCapacity(ready, 'rabbit', 9.7));
+    expect(killed.state.entities.find((e) => e.id === 'rabbit')).toBeUndefined();
+    expect(killed.state.recruitTimers?.rabbit).toBe(0);
+    const later = playAtCapacity(killed, 'rabbit', 9.7, 20);
+    expect(count(later, 'rabbit')).toBe(8);
+    expect(later.state.recruitTimers?.rabbit).toBeCloseTo(20, 1);
+
+    // A species with no room has nothing to wait for.
+    const full = step(withCapacity(withAnimals(held, [rabbit, ...herd]), 'rabbit', 8.7));
+    expect(fed(full, 'rabbit')).toBe(9);
+    expect(full.state.recruitTimers?.rabbit).toBe(0);
   });
 });
 
