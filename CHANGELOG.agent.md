@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Stop the event history from being added to itself, and repair saves where it was (10 files) (PR #63)
+
+- **What:** Stop the event history from being added to itself, and repair saves where it was (10 files)
+- **Why:** On Benny's simulator on 13 Dec the event history behind the bell went from 13 rows (11 unread) to 26 rows (24 unread). Rows `evt-17` to `evt-29` were exact repeats of the first 13.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (9), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Spread flora updates across three frames (3 files) (PR #58)
 
 - **What:** Spread flora updates across three frames (3 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Fix P0 sim pause and insights callout merge (5 files)
 - **Why:** Focused P0 integration fixes found while auditing `main` against PRD acceptance (sim #4 / world #5 / UI #6).
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-28 — Implement EcoBite app UI and single autosave (35 files) (PR #6)
-
-- **What:** Implement EcoBite app UI and single autosave (35 files)
-- **Why:** Ships MVP app chrome on the Expo shell: title/onboarding, diet (≥5 food groups), food-photo + health mocks via `RandomAttributeProvider`, insights (counts, land areas, charts, rate-limited callouts), settings (audio, reduce motion, credits,
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (35). Re-read AGENTS.md index + component notes before follow-up work.
 
