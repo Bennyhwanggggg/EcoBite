@@ -148,6 +148,35 @@ type SpeciesBucket = {
   fruitMesh: THREE.InstancedMesh | null;
 };
 
+/** Parts of one plant as drawn in the last upload. */
+export type FloraDrawnParts = {
+  id: string;
+  speciesId: FloraSpeciesId;
+  /** The species has a crown mesh, so a trunk without foliage is a bare tree. */
+  hasCrown: boolean;
+  /** On the near cap, where crowns are drawn. Past it a plant keeps only its trunk. */
+  nearCap: boolean;
+  structure: boolean;
+  foliage: boolean;
+  blossom: boolean;
+  fruit: boolean;
+};
+
+/** Plants are drawn on the cap in front of the camera, about 52° wide. */
+const FLORA_DRAW_COS = 0.62;
+/** Foliage, blossom and fruit are drawn on the near cap. Past it, over the horizon, a plant keeps its trunk. */
+const FLORA_DETAIL_COS = 0.84;
+
+/**
+ * Season the title preview draws. It follows the world's season, except that
+ * winter is drawn as the spring after it: bare trunks behind the title read
+ * as a broken world, and the preview carries no label that says it is winter.
+ * Every season it returns is one Play draws, so the preview costs no more.
+ */
+export function showcaseFloraSeason(season: FloraSeason): FloraSeason {
+  return season === 'winter' ? 'spring' : season;
+}
+
 export type FloraRenderSystem = {
   group: THREE.Group;
   maxStands: number;
@@ -168,6 +197,8 @@ export type FloraRenderSystem = {
   ) => number;
   getActiveSpeciesIds: () => FloraSpeciesId[];
   getStandPlacement: (id: string) => StandPlacementSnapshot | undefined;
+  /** Parts drawn for each plant on the cap in front of the camera. */
+  getDrawnParts: () => FloraDrawnParts[];
   dispose: () => void;
 };
 
@@ -847,12 +878,11 @@ export function createFloraSystem(options?: {
           1 - stand.displayHealth + (stand.senescing ? (1 - stand.spawnBlend) * 0.45 : 0),
         );
 
-        // Draw the cap in front of the camera (~52°). Stands past that stay in
-        // memory, keep swaying phase, and come back when the globe turns.
+        // Stands past the drawn cap stay in memory, keep swaying phase, and
+        // come back when the globe turns.
         const facing = stand.ux * vx + stand.uy * vy + stand.uz * vz;
-        if (facing < 0.62) continue;
-        // Horizon plants keep their trunk. Foliage, blossom, and fruit stay on the near cap.
-        const detailed = facing >= 0.84;
+        if (facing < FLORA_DRAW_COS) continue;
+        const detailed = facing >= FLORA_DETAIL_COS;
 
         directionToSpherePoint(
           stand.ux,
@@ -1549,6 +1579,28 @@ export function createFloraSystem(options?: {
     };
   };
 
+  const getDrawnParts = (): FloraDrawnParts[] => {
+    const out: FloraDrawnParts[] = [];
+    const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
+    for (const stand of activeStands.values()) {
+      const facing = stand.ux * vx + stand.uy * vy + stand.uz * vz;
+      if (facing < FLORA_DRAW_COS) continue;
+      const bucket = buckets.get(stand.speciesId);
+      if (!bucket) continue;
+      out.push({
+        id: stand.id,
+        speciesId: stand.speciesId,
+        hasCrown: bucket.foliageMesh !== null,
+        nearCap: facing >= FLORA_DETAIL_COS,
+        structure: bucket.structureMesh !== null,
+        foliage: stand.foliageVisible,
+        blossom: stand.blossomVisible,
+        fruit: stand.fruitVisible,
+      });
+    }
+    return out;
+  };
+
   const dispose = () => {
     for (const bucket of buckets.values()) {
       for (const m of [
@@ -1581,6 +1633,7 @@ export function createFloraSystem(options?: {
     getVisibleStandCountInCap,
     getActiveSpeciesIds,
     getStandPlacement,
+    getDrawnParts,
     dispose,
   };
 }
