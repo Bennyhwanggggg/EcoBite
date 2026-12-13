@@ -9,7 +9,8 @@ import {
 describe('inspect android perf apk', () => {
   it('reads a single inlined marker', () => {
     expect(perfVariantFromBytes(`prefix ${PERF_OFF_MARKER} suffix`)).toBe('off');
-    expect(perfVariantFromBytes(Buffer.from(PERF_ON_MARKER))).toBe('on');
+    const onBytes = Uint8Array.from(PERF_ON_MARKER, (ch) => ch.charCodeAt(0));
+    expect(perfVariantFromBytes(onBytes)).toBe('on');
   });
 
   it('refuses a bundle that still contains both markers', () => {
