@@ -199,6 +199,26 @@ describe.each(['light', 'dark'] as const)('what is new in the Journal, in the %s
     expect(app.findByLabel(/^New\. Stone cairn, Structure, unlocked\./)).not.toBeNull();
     expect(app.findAllByLabel(/^New\. /)).toHaveLength(2);
     await app.unmount();
+
+    // A later rank's items are listed ahead of what was already there.
+    const warden = { ...state, weeklyRings: 18, unseen: ['rank:4'] };
+    const more = await mount(
+      React.createElement(PlacesSheet, {
+        visible: true,
+        progression: warden,
+        placed: [],
+        newIds: warden.unseen,
+        onClose: () => undefined,
+        onPlace: () => undefined,
+        onRemove: () => undefined,
+      }),
+    );
+    const order = more.findAllByLabel(/^Place .+ in your world$/).map((el) => el.getAttribute('aria-label'));
+    expect(order.slice(0, 2)).toEqual(['Place Reed bed in your world', 'Place Jetty in your world']);
+    expect(order[2]).toBe('Place Wildflower patch in your world');
+    expect(order).toHaveLength(8);
+    expect(more.findAllByLabel(/^New\. /)).toHaveLength(2);
+    await more.unmount();
     // Seen once, they are not new the next time.
     const later = await mount(
       React.createElement(PlacesSheet, {

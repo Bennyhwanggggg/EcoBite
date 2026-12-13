@@ -152,6 +152,11 @@ export function PlacesSheet({
   const newRanks = newIds.filter((id) => id.startsWith('rank:')).map((id) => Number(id.slice(5)));
   // A rank reached since the Journal was last opened, and any rank passed on the way to it.
   const newFrom = newRanks.length > 0 ? Math.min(...newRanks) : Number.POSITIVE_INFINITY;
+  // What is new comes first, so it is seen without scrolling past what was already there.
+  const ready = [
+    ...model.ready.filter((row) => row.rank >= newFrom),
+    ...model.ready.filter((row) => row.rank < newFrom),
+  ];
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
 
   return (
@@ -208,7 +213,7 @@ export function PlacesSheet({
         <View style={styles.section}>
           <SectionLabel>READY TO PLACE</SectionLabel>
           <Card style={styles.card}>
-            {model.ready.map((row, index) => (
+            {ready.map((row, index) => (
               <PlaceableItemRow
                 key={row.kind}
                 row={row}
