@@ -126,6 +126,12 @@ export function useGameController({
   const lastEnvironmentSyncRef = useRef(0);
   const lastInsightsPersistRef = useRef(0);
   const sheetRef = useRef<SheetId | null>(null);
+  /**
+   * False while the log in memory holds only what was logged before the save was
+   * read. True once it is this game's history, so a later read of the save in the
+   * same session does not add the saved history to it again.
+   */
+  const eventLogIsHistoryRef = useRef(false);
   const seenWorldCalloutsRef = useRef<string[]>([]);
   const lastShellCalloutRef = useRef<{ text: string; atMs: number } | null>(null);
   const fatalErrorsRef = useRef<{ save: FatalError | null; world: FatalError | null }>({
@@ -569,11 +575,17 @@ export function useGameController({
         return;
       }
 
+      const logWasHistory = eventLogIsHistoryRef.current;
+      eventLogIsHistoryRef.current = true;
       if (result.status === 'loaded') {
         const loaded = result.save;
-        // Anything logged before the save finished loading (a world error at
-        // boot) is carried onto the loaded history instead of being dropped.
-        const restoredLog = adoptEvents(loaded.eventLog, saveRef.current.eventLog.events);
+        // On the first read, anything logged before the save finished loading (a
+        // world error at boot) is carried onto the loaded history instead of being
+        // dropped. On a later read the log in memory already is that history, with
+        // everything since, and is kept as it is.
+        const restoredLog = logWasHistory
+          ? saveRef.current.eventLog
+          : adoptEvents(loaded.eventLog, saveRef.current.eventLog.events);
         saveRef.current = { ...loaded, eventLog: restoredLog };
         setHasSavedWorld(Boolean(loaded.session || loaded.onboardingComplete));
         setEventLogState(restoredLog);
@@ -949,6 +961,7 @@ export function useGameController({
   /** Give up on a save that cannot be opened and carry on with a new world. */
   const startNewAfterFailedLoad = useCallback(() => {
     if (!fatalErrorsRef.current.save) return;
+    eventLogIsHistoryRef.current = true;
     setFatalError('save', null);
     setPhase('title');
     if (worldReadyRef.current) {
@@ -972,6 +985,7 @@ export function useGameController({
     empty.meals = clearMealHistory();
     empty.legacyBaseline = null;
     saveRef.current = empty;
+    eventLogIsHistoryRef.current = true;
     attrsRef.current = { ...NEUTRAL_ATTRIBUTES };
     lastEnvironmentSyncRef.current = Date.now();
     clearEventLog();

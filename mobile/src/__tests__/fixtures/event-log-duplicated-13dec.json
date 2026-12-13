@@ -1,0 +1,348 @@
+{
+ "note": "Event log from the iPhone 16e simulator save, read 13 Dec 2026 12:43 (Sydney). Rows evt-17 to evt-29 repeat rows evt-1 to evt-16 (same text and timestamps); they were added at about 12:41 when Play was entered after the app picked up the PR #55 bundle from a running Metro.",
+ "savedAt": 1797126198583,
+ "eventLog": {
+  "version": 1,
+  "events": [
+   {
+    "id": "evt-1",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796827400818,
+    "firstAt": 1796827400818,
+    "count": 1,
+    "seq": 1
+   },
+   {
+    "id": "evt-2",
+    "category": "water",
+    "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress.",
+    "at": 1796832663182,
+    "firstAt": 1796827412831,
+    "count": 433,
+    "seq": 4
+   },
+   {
+    "id": "evt-6",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796832851217,
+    "firstAt": 1796832851217,
+    "count": 1,
+    "seq": 6
+   },
+   {
+    "id": "evt-7",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796836827007,
+    "firstAt": 1796836827007,
+    "count": 1,
+    "seq": 7
+   },
+   {
+    "id": "evt-8",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796842113764,
+    "firstAt": 1796842113764,
+    "count": 1,
+    "seq": 8
+   },
+   {
+    "id": "evt-9",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796851085380,
+    "firstAt": 1796851085380,
+    "count": 1,
+    "seq": 9
+   },
+   {
+    "id": "evt-10",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796852154925,
+    "firstAt": 1796852154925,
+    "count": 1,
+    "seq": 10
+   },
+   {
+    "id": "evt-11",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796853145834,
+    "firstAt": 1796853145834,
+    "count": 1,
+    "seq": 11
+   },
+   {
+    "id": "evt-12",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796853902018,
+    "firstAt": 1796853902018,
+    "count": 1,
+    "seq": 12
+   },
+   {
+    "id": "evt-13",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796878137040,
+    "firstAt": 1796878137040,
+    "count": 1,
+    "seq": 13
+   },
+   {
+    "id": "evt-14",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796879151116,
+    "firstAt": 1796879151116,
+    "count": 1,
+    "seq": 14
+   },
+   {
+    "id": "evt-15",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796880180045,
+    "firstAt": 1796880180045,
+    "count": 1,
+    "seq": 15
+   },
+   {
+    "id": "evt-16",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1797124247381,
+    "firstAt": 1797124247381,
+    "count": 1,
+    "seq": 16
+   },
+   {
+    "id": "evt-17",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796827400818,
+    "firstAt": 1796827400818,
+    "count": 1,
+    "seq": 17
+   },
+   {
+    "id": "evt-18",
+    "category": "water",
+    "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress.",
+    "at": 1796832663182,
+    "firstAt": 1796827412831,
+    "count": 433,
+    "seq": 18
+   },
+   {
+    "id": "evt-19",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796832851217,
+    "firstAt": 1796832851217,
+    "count": 1,
+    "seq": 19
+   },
+   {
+    "id": "evt-20",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796836827007,
+    "firstAt": 1796836827007,
+    "count": 1,
+    "seq": 20
+   },
+   {
+    "id": "evt-21",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796842113764,
+    "firstAt": 1796842113764,
+    "count": 1,
+    "seq": 21
+   },
+   {
+    "id": "evt-22",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796851085380,
+    "firstAt": 1796851085380,
+    "count": 1,
+    "seq": 22
+   },
+   {
+    "id": "evt-23",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796852154925,
+    "firstAt": 1796852154925,
+    "count": 1,
+    "seq": 23
+   },
+   {
+    "id": "evt-24",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796853145834,
+    "firstAt": 1796853145834,
+    "count": 1,
+    "seq": 24
+   },
+   {
+    "id": "evt-25",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796853902018,
+    "firstAt": 1796853902018,
+    "count": 1,
+    "seq": 25
+   },
+   {
+    "id": "evt-26",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796878137040,
+    "firstAt": 1796878137040,
+    "count": 1,
+    "seq": 26
+   },
+   {
+    "id": "evt-27",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796879151116,
+    "firstAt": 1796879151116,
+    "count": 1,
+    "seq": 27
+   },
+   {
+    "id": "evt-28",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1796880180045,
+    "firstAt": 1796880180045,
+    "count": 1,
+    "seq": 28
+   },
+   {
+    "id": "evt-29",
+    "category": "time",
+    "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time.",
+    "at": 1797124247381,
+    "firstAt": 1797124247381,
+    "count": 1,
+    "seq": 29
+   }
+  ],
+  "seq": 29,
+  "readSeq": 5
+ },
+ "sessionCallouts": null,
+ "callouts": [
+  {
+   "id": "hypoxia-920390",
+   "at": 920390.35909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920402",
+   "at": 920402.50909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920414",
+   "at": 920414.65909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920426",
+   "at": 920426.80909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920439",
+   "at": 920439.00909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920451",
+   "at": 920451.15909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920463",
+   "at": 920463.25909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920475",
+   "at": 920475.45909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "hypoxia-920487",
+   "at": 920487.60909,
+   "text": "Pond dissolved oxygen dropped under dense surface shading \u2014 fish habitat faces hypoxia stress."
+  },
+  {
+   "id": "catchup-920675",
+   "at": 920675.53909,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-924651",
+   "at": 924651.19409,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-929937",
+   "at": 929937.88109,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-938907",
+   "at": 938907.72909,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-939977",
+   "at": 939977.65809,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-940968",
+   "at": 940968.64009,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-941724",
+   "at": 941724.35609,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-965956",
+   "at": 965956.36111,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-966970",
+   "at": 966970.49011,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-967999",
+   "at": 967999.37911,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  },
+  {
+   "id": "catchup-1212066",
+   "at": 1212066.71933,
+   "text": "Ecosystem evolved while you were away \u2014 plants, water, and wildlife progressed in real time."
+  }
+ ]
+}
