@@ -11,6 +11,7 @@ import {
   clampAttributeVector,
   type AttributeVector,
 } from '../attributes/types';
+import { digestSec } from './behaviour';
 import {
   buildPopulationStocks,
   computeEntityScale,
@@ -342,8 +343,46 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
+/** A fixed share from 0 to 1 for an animal, from its id, so a reopened world is the same on every device. */
+function awayDigestShare(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return (h >>> 0) / 4294967296;
+}
+
 function clamp01(v: number): number {
   return clamp(v, 0, 1);
+}
+
+/**
+ * Where each hunter is in digesting a meal after time away. Away for less than its own
+ * digestion time, it is that much further through the meal it had. Away for longer, it has
+ * eaten since, at a time of its own, so it comes back part way through a meal by a fixed
+ * share. Hunters therefore do not all return hungry at once, and a short pause does not
+ * hand a hungry hunter a meal.
+ */
+function settleDigestionAfterAway(
+  before: GameSession,
+  after: GameSession,
+  elapsedSec: number,
+): GameSession {
+  const had = new Map(before.state.entities.map((e) => [e.id, e.digestTimer ?? 0]));
+  let changed = false;
+  const entities = after.state.entities.map((e) => {
+    const whole = digestSec(e.speciesId);
+    if (whole <= 0) return e;
+    const digestTimer =
+      elapsedSec < whole
+        ? Math.max(0, (had.get(e.id) ?? 0) - elapsedSec)
+        : whole * awayDigestShare(e.id);
+    if (digestTimer === (e.digestTimer ?? 0)) return e;
+    changed = true;
+    return { ...e, digestTimer };
+  });
+  return changed ? { ...after, state: { ...after.state, entities } } : after;
 }
 
 function smoothstep01(t: number): number {
@@ -802,6 +841,8 @@ function stepCoarseEcologicalSubstep(
           nextFloraSeq:
             session.state.nextFloraSeq ?? (session.state.floraStands?.length ?? 0) + 1,
           rng,
+          foodPlantTopUp: session.state.foodPlantTopUp,
+          topUpFoodPlants: false,
         })
       : {
           floraStands: session.state.floraStands ?? [],
@@ -816,6 +857,7 @@ function stepCoarseEcologicalSubstep(
           tileMicroclimates: session.state.tileMicroclimates ?? [],
           nextFloraSeq:
             session.state.nextFloraSeq ?? (session.state.floraStands?.length ?? 0) + 1,
+          foodPlantTopUp: session.state.foodPlantTopUp,
         };
 
   const landCover = computeLandCoverFromTerrain(terrain);
@@ -1012,6 +1054,8 @@ function stepCoarseEcologicalSubstep(
         chaseTimer: 0,
         chaseLastDist: undefined,
         huntRestTimer: 0,
+        // Settled once the whole time away is known: see `settleDigestionAfterAway`.
+        digestTimer: prev.digestTimer ?? 0,
         mealRemaining: 0,
         forageStandId: null,
         forageTileIdx: -1,
@@ -1074,6 +1118,7 @@ function stepCoarseEcologicalSubstep(
       pendingImpulse: reservoir.pendingImpulse,
       nextEntitySeq: nextSeq,
       nextFloraSeq: steppedFlora.nextFloraSeq,
+      foodPlantTopUp: steppedFlora.foodPlantTopUp,
       rngState: rng.value,
     },
     samples,
@@ -1247,6 +1292,9 @@ export function advanceSessionToWallClock(
       completedSubsteps += 1;
     }
   }
+
+  // A gap worked through step by step has already run each hunter's digestion down.
+  if (plan.mode === 'coarse') current = settleDigestionAfterAway(session, current, elapsedWallSec);
 
   return {
     session: current,

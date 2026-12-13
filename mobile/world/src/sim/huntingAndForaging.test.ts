@@ -1,8 +1,18 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import { reopenedWorldSave } from '../__tests__/helpers/reopenedWorldSave';
-import { FOOD_PLANT_SPECIES, FRUIT_REGROW_TAU_SEC, MAX_FLORA_STANDS, stepFloraState } from './flora';
+import {
+  COMMON_PLANT_COUNT,
+  FOOD_PLANT_FLOOR,
+  FOOD_PLANT_PULSE_SEC,
+  FOOD_PLANT_SPECIES,
+  FRUIT_REGROW_TAU_SEC,
+  MAX_FLORA_STANDS,
+  stepFloraState,
+  TOP_UP_SPROUT_GROWTH,
+  TOP_UP_SPROUT_HEALTH,
+} from './flora';
 import { FLORA_SPECIES_SPECS } from './floraProfiles';
 import { describeCreatureBehaviorLabel } from './lifeHistory';
 import { getSpeciesLocomotionProfile, metersPerSecToSimSpeed, wrapAngleSigned } from './locomotion';
@@ -12,11 +22,15 @@ import {
   ANIMAL_SPECIES,
   behaviourTelemetry,
   bestStandForage,
+  BREEDING_INTERVAL_FACTOR,
+  breedingIntervalSec,
   conditionSpeedFactor,
   createAnimalEntity,
   createFloraStand,
   createSession,
   deserializeSession,
+  DIGEST_REST_FACTOR,
+  digestSec,
   evaluatePredationCollision,
   FIXED_DT,
   getTileByGrid,
@@ -127,6 +141,14 @@ function foxAndRabbit(
 beforeEach(() => {
   resetBehaviourTelemetry();
 });
+
+/**
+ * Lets the test runner answer. These tests step the simulation flat out, and a file that
+ * never pauses for a minute is reported as hung, which fails the run on a slow machine.
+ */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+afterEach(breathe);
 
 describe('species behaviour data', () => {
   it('gives every species a complete profile', () => {
@@ -331,6 +353,67 @@ describe('hunting', () => {
     expect(session.state.carcasses).toEqual([]);
     // Fed, it leaves the other rabbits alone.
     expect(fox.state).not.toBe('hunt');
+  });
+
+  it('digests a kill for minutes before it is hungry again, longest for the hunters that feed least often', async () => {
+    // The two paces are set in one place, as multiples of figures every species already has.
+    expect(DIGEST_REST_FACTOR).toBe(12);
+    expect(BREEDING_INTERVAL_FACTOR).toBe(6);
+    for (const id of ANIMAL_SPECIES) {
+      const hunt = SPECIES_BEHAVIOUR[id].hunt;
+      expect(digestSec(id), id).toBe(hunt ? hunt.restAfterChaseSec * DIGEST_REST_FACTOR : 0);
+      expect(breedingIntervalSec(id), id).toBe(SPECIES_DEFS[id].mateCooldown * BREEDING_INTERVAL_FACTOR);
+    }
+    expect(digestSec('sea_otter')).toBeLessThan(digestSec('dolphin'));
+    expect(digestSec('dolphin')).toBeLessThan(digestSec('shark'));
+    expect(digestSec('shark')).toBeLessThan(digestSec('crocodile'));
+    expect(breedingIntervalSec('sardine')).toBeLessThan(breedingIntervalSec('deer'));
+    expect(breedingIntervalSec('deer')).toBeLessThan(breedingIntervalSec('bear'));
+
+    // A fox catches a young rabbit and eats it. Two more rabbits graze close by, so the
+    // herd stays above its refuge and the fox could take another.
+    const scene = foxAndRabbit(1.2, undefined, { age: SPECIES_DEFS.rabbit.maturityAge * 0.2 });
+    const fox0 = find(scene, 'fox')!;
+    let session = withAnimals(scene, [
+      ...scene.state.entities,
+      animal(scene, 'near-1', 'rabbit', fox0.position.x + 3.2, fox0.position.z + 1.5, { hunger: 0.1, sex: 'female' }),
+      animal(scene, 'near-2', 'rabbit', fox0.position.x + 3.6, fox0.position.z - 1.5, { hunger: 0.1, sex: 'female' }),
+    ]);
+    const huntable = (now: GameSession) =>
+      now.state.entities.filter((e) => e.speciesId === 'rabbit').length >
+      herdAboveRefuge(scene, 'rabbit', fox0.position).length;
+    for (let i = 0; i < 20 * STEPS_PER_SEC && behaviourTelemetry.kills === 0; i += 1) session = step(session);
+    expect(behaviourTelemetry.kills).toBe(1);
+    const mealSec = mealDurationSec('fox', 'rabbit');
+    for (let i = 0; i < (mealSec + 1) * STEPS_PER_SEC; i += 1) session = step(session);
+    const fed = find(session, 'fox')!.hunger;
+    expect(fed).toBeLessThan(0.2);
+
+    // While it digests, its hunger does not rise and it starts no hunt, though the herd is
+    // above its refuge the whole time.
+    const digest = digestSec('fox');
+    expect(digest).toBe(120);
+    for (let i = 0; i < (digest - 5) * STEPS_PER_SEC; i += 1) {
+      session = step(session);
+      const fox = find(session, 'fox')!;
+      expect(fox.hunger).toBeLessThanOrEqual(fed + 1e-9);
+      expect(fox.state).not.toBe('hunt');
+      expect(huntable(session)).toBe(true);
+      if (i % (20 * STEPS_PER_SEC) === 0) await breathe();
+    }
+    expect(behaviourTelemetry.kills).toBe(1);
+    expect(behaviourTelemetry.chasesStarted).toBe(1);
+
+    // Once the meal is used up it grows hungry at its usual rate: most of a minute to be
+    // hungry enough to hunt, not a few seconds.
+    const hungryEnough = 1 - SPECIES_BEHAVIOUR.fox.hunt!.satietyThreshold;
+    let hungryAfter = -1;
+    for (let i = 0; i < 150 * STEPS_PER_SEC && hungryAfter < 0; i += 1) {
+      session = step(session);
+      if (find(session, 'fox')!.hunger >= hungryEnough) hungryAfter = i / STEPS_PER_SEC;
+    }
+    expect(hungryAfter).toBeGreaterThan(20);
+    expect(hungryAfter).toBeLessThan(90);
   });
 
   it('ignores prey while fed, even prey it is touching', () => {
@@ -603,7 +686,7 @@ describe('foraging', () => {
     expect(grow(FRUIT_REGROW_TAU_SEC, FRUIT_REGROW_TAU_SEC)).toBeCloseTo(afterTau, 1);
   });
 
-  it('plants fruiting trees and bushes in a new world, and lets them into an older full one a few at a time', () => {
+  it('plants fruiting trees and bushes in a new world, and tops up an older full one a sprout at a time', async () => {
     const fresh = createSession(20261128);
     const count = (session: GameSession) =>
       session.state.floraStands.filter((s) => FOOD_PLANT_SPECIES.includes(s.speciesId)).length;
@@ -614,22 +697,71 @@ describe('foraging', () => {
     let old = deserializeSession(reopenedWorldSave());
     expect(count(old)).toBe(0);
     const standsAtLoad = old.state.floraStands.length;
-    const perTenSeconds: number[] = [];
-    for (let second = 0; second < 120; second += 1) {
+    const arrivedAt: number[] = [];
+    for (let second = 0; second < 150; second += 1) {
+      if (second % 20 === 0) await breathe();
       const before = count(old);
+      const ids = new Set(old.state.floraStands.map((f) => f.id));
       for (let i = 0; i < STEPS_PER_SEC; i += 1) old = step(old);
-      if (second % 10 === 9) perTenSeconds.push(count(old));
       // Never more than one in a second, and each arrives as a sprout.
       expect(count(old) - before).toBeLessThanOrEqual(1);
-      if (count(old) > before) {
-        const newest = old.state.floraStands.filter((f) => FOOD_PLANT_SPECIES.includes(f.speciesId)).at(-1)!;
-        expect(newest.growth).toBeLessThan(0.45);
+      const newest = old.state.floraStands.filter((f) => FOOD_PLANT_SPECIES.includes(f.speciesId) && !ids.has(f.id));
+      for (const sprout of newest) {
+        expect(sprout.growth).toBeLessThan(0.45);
+        arrivedAt.push(second);
       }
     }
-    expect(count(old)).toBeGreaterThanOrEqual(3);
-    expect(count(old)).toBeLessThanOrEqual(20);
-    expect(perTenSeconds[0]).toBeLessThanOrEqual(2);
+    // One every 45 seconds of play, not one every six: two and a half minutes bring three or
+    // four, where they used to bring all twelve in under two.
+    expect(FOOD_PLANT_PULSE_SEC).toBe(45);
+    expect(arrivedAt.length).toBeGreaterThanOrEqual(3);
+    expect(arrivedAt.length).toBeLessThanOrEqual(5);
+    expect(arrivedAt[0]).toBeGreaterThanOrEqual(20);
+    expect(count(old)).toBeLessThan(FOOD_PLANT_FLOOR);
+    expect(old.state.foodPlantTopUp?.complete).toBe(false);
+    expect(old.state.foodPlantTopUp?.gaveWay).toBeLessThanOrEqual(arrivedAt.length);
     expect(old.state.floraStands.length).toBeLessThanOrEqual(Math.max(standsAtLoad, MAX_FLORA_STANDS));
+  });
+
+  it('puts a top-up sprout on open ground when there is any, and lets no plant give way for it', () => {
+    // The same full world with forty of its red fescue gone: open ground where a bramble does well.
+    const saved = deserializeSession(reopenedWorldSave());
+    let cleared = 0;
+    const thinned = {
+      ...saved,
+      state: {
+        ...saved.state,
+        floraStands: saved.state.floraStands.filter((f) => {
+          if (f.speciesId !== 'red_fescue' || cleared >= 40) return true;
+          cleared += 1;
+          return false;
+        }),
+      },
+    };
+    expect(cleared).toBe(40);
+    let session: GameSession = thinned;
+    let sprout: { gridX: number; gridY: number } | null = null;
+    let before = session;
+    for (let i = 0; i < (FOOD_PLANT_PULSE_SEC + 1) * STEPS_PER_SEC && !sprout; i += 1) {
+      before = session;
+      session = step(session);
+      const ids = new Set(before.state.floraStands.map((f) => f.id));
+      // A sprout of the top-up, which starts at a set size and health, not one that seeded
+      // itself the ordinary way.
+      sprout =
+        session.state.floraStands.find(
+          (f) =>
+            FOOD_PLANT_SPECIES.includes(f.speciesId) &&
+            !ids.has(f.id) &&
+            f.growth === TOP_UP_SPROUT_GROWTH &&
+            f.health === TOP_UP_SPROUT_HEALTH,
+        ) ?? null;
+    }
+    expect(sprout).not.toBeNull();
+    // Nothing stood on its tile, and nothing gave way.
+    expect(before.state.floraStands.filter((f) => f.gridX === sprout!.gridX && f.gridY === sprout!.gridY)).toEqual([]);
+    expect(session.state.foodPlantTopUp).toEqual({ gaveWay: 0, complete: false });
+    expect(COMMON_PLANT_COUNT).toBe(40);
   });
 });
 
@@ -662,6 +794,45 @@ describe('saves', () => {
     expect(withKill.state.carcasses).toEqual(restored.state.carcasses);
     expect(find(withKill, 'fox')!.mealRemaining).toBeCloseTo(find(restored, 'fox')!.mealRemaining!, 9);
     expect(find(withKill, 'fox')!.activity).toBe('feeding');
+  });
+
+  it('carries digestion, the wait before a birth and the plant top-up through a save, and bounds what it loads', () => {
+    let session = foxAndRabbit(1.2, undefined, { age: SPECIES_DEFS.rabbit.maturityAge * 0.2 });
+    for (let i = 0; i < 20 * STEPS_PER_SEC && behaviourTelemetry.kills === 0; i += 1) session = step(session);
+    for (let i = 0; i < 10 * STEPS_PER_SEC; i += 1) session = step(session);
+    const fox = find(session, 'fox')!;
+    expect(fox.digestTimer).toBeGreaterThan(100);
+    const withTopUp = { ...session, state: { ...session.state, foodPlantTopUp: { gaveWay: 5, complete: false } } };
+
+    const blob = JSON.parse(JSON.stringify(serializeSession(withTopUp)));
+    const restored = deserializeSession(blob);
+    expect(find(restored, 'fox')!.digestTimer).toBeCloseTo(fox.digestTimer!, 9);
+    expect(restored.state.recruitTimers).toEqual(session.state.recruitTimers);
+    expect(restored.state.recruitTimers?.rabbit).toBeGreaterThan(0);
+    expect(restored.state.foodPlantTopUp).toEqual({ gaveWay: 5, complete: false });
+
+    // A save from before these existed has none of them, and plays on.
+    const older = JSON.parse(JSON.stringify(blob));
+    delete older.state.recruitTimers;
+    delete older.state.foodPlantTopUp;
+    for (const e of older.state.entities) delete e.digestTimer;
+    let fromOlder = deserializeSession(older);
+    expect(find(fromOlder, 'fox')!.digestTimer).toBe(0);
+    expect(fromOlder.state.recruitTimers).toEqual({});
+    expect(fromOlder.state.foodPlantTopUp).toBeUndefined();
+    for (let i = 0; i < 2 * STEPS_PER_SEC; i += 1) fromOlder = step(fromOlder);
+    expect(fromOlder.state.entities.length).toBeGreaterThan(0);
+
+    // Values a damaged save might carry are brought inside their bounds.
+    const hostile = JSON.parse(JSON.stringify(blob));
+    hostile.state.foodPlantTopUp = { gaveWay: 1e9, complete: 'yes' };
+    hostile.state.recruitTimers = { rabbit: -50, fox: 'soon', dragon: 3 };
+    for (const e of hostile.state.entities) e.digestTimer = e.id === 'fox' ? 1e12 : -4;
+    const bounded = deserializeSession(hostile);
+    expect(bounded.state.foodPlantTopUp).toEqual({ gaveWay: FOOD_PLANT_FLOOR, complete: false });
+    expect(bounded.state.recruitTimers).toEqual({ rabbit: 0 });
+    expect(find(bounded, 'fox')!.digestTimer).toBeLessThanOrEqual(900);
+    for (const e of bounded.state.entities) expect(e.digestTimer).toBeGreaterThanOrEqual(0);
   });
 
   it('loads a save made before animals chased and foraged, and plays on from it', () => {
@@ -724,6 +895,16 @@ describe('saves', () => {
     const fedFox = find(brief, 'fox')!;
     expect(fedFox.mealRemaining ?? 0).toBe(0);
     expect(fedFox.hunger).toBeLessThan(feeding.hunger - 0.5);
+    // It is four seconds further through digesting it, no more and no less.
+    expect(feeding.digestTimer).toBeGreaterThan(100);
+    expect(fedFox.digestTimer).toBeCloseTo(feeding.digestTimer! - 4, 6);
+    // And a short pause does not hand a hungry hunter a meal.
+    const hungry = foxAndRabbit(6);
+    const stillHungry = advanceSessionToWallClock(
+      { ...hungry, lastSimulatedAtMs: 1_000_000 },
+      { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + 4000 },
+    ).session;
+    expect(find(stillHungry, 'fox')!.digestTimer ?? 0).toBe(0);
 
     const away = advanceSessionToWallClock(
       { ...session, lastSimulatedAtMs: 1_000_000 },
@@ -737,6 +918,16 @@ describe('saves', () => {
       expect(e.mealRemaining ?? 0).toBe(0);
       expect(e.forageTileIdx ?? -1).toBe(-1);
     }
+    // After hours away the fox has eaten since: it is part way through a meal, by a share
+    // that is its own and the same however the time away is worked through.
+    const awayFox = find(away, 'fox')!;
+    expect(awayFox.digestTimer).toBeGreaterThanOrEqual(0);
+    expect(awayFox.digestTimer).toBeLessThan(digestSec('fox'));
+    const awayLonger = advanceSessionToWallClock(
+      { ...session, lastSimulatedAtMs: 1_000_000 },
+      { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + 30 * 3600 * 1000 },
+    ).session;
+    expect(find(awayLonger, 'fox')!.digestTimer).toBe(awayFox.digestTimer);
   });
 });
 

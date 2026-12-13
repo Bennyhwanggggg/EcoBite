@@ -325,6 +325,14 @@ export type SerializedFloraStand = {
   age?: number;
 };
 
+/**
+ * Where a patch stands with its top-up of fruiting plants. `gaveWay` counts the established
+ * plants that have given a place to a sprout, never more than `FOOD_PLANT_FLOOR` in
+ * `flora.ts`. `complete` is set once the patch has held that many fruiting plants, and the
+ * top-up plants nothing after that.
+ */
+export type FoodPlantTopUp = { gaveWay: number; complete: boolean };
+
 export const BIOME_TYPES = [
   'water_deep',
   'water_shallow',
@@ -506,6 +514,8 @@ export type AnimalEntity = {
   chaseLastDist?: number;
   /** Seconds until it will hunt again after a hunt that failed. */
   huntRestTimer?: number;
+  /** Seconds left of digesting a kill. Its hunger does not rise until this runs out. */
+  digestTimer?: number;
   /** Satiety still to be eaten from the kill it is feeding on. */
   mealRemaining?: number;
   /** The plant it is walking to or eating. Null with `forageTileIdx` set means the turf of that tile. */
@@ -577,6 +587,13 @@ export type EcosystemState = {
   nextFloraSeq: number;
   rngState: number;
   migrationTimers: Partial<Record<AnimalSpeciesId, number>>;
+  /** Where the patch stands with its top-up of fruiting plants. Absent on older saves. */
+  foodPlantTopUp?: FoodPlantTopUp;
+  /**
+   * Seconds each species has had room for one more animal since it last gained one by a
+   * birth. A birth waits for `breedingIntervalSec`. Absent on older saves, which start at 0.
+   */
+  recruitTimers?: Partial<Record<AnimalSpeciesId, number>>;
 };
 
 /** Chart / insights sample emitted on a cadence (pure data for UI workers). */
@@ -624,6 +641,8 @@ export type SerializedEcosystemState = {
   migrationTimers?: Partial<Record<AnimalSpeciesId, number>>;
   /** The player's placements. Saved under `state` so older shells pass it through untouched. */
   playerLayer?: unknown;
+  recruitTimers?: Partial<Record<AnimalSpeciesId, number>>;
+  foodPlantTopUp?: FoodPlantTopUp;
 };
 
 /** Wire / autosave blob — full serializable session without runtime-only fields. */

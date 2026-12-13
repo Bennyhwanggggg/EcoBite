@@ -432,6 +432,31 @@ export const KILL_MEAL_SATIETY = 0.74;
 /** Satiety from a bite that wounds but does not kill. */
 export const WOUNDING_BITE_SATIETY = 0.18;
 
+/**
+ * A hunter digests a kill for this many times its rest after a failed hunt, and its hunger
+ * does not rise until it has. The rest is already longest for the hunters that feed least
+ * often (crocodile, shark) and shortest for those that feed all day (sea otter, gull).
+ */
+export const DIGEST_REST_FACTOR = 12;
+
+/** Seconds a hunter digests a kill before its hunger starts to rise again. */
+export function digestSec(speciesId: AnimalSpeciesId): number {
+  const hunt = getSpeciesBehaviour(speciesId).hunt;
+  return hunt ? hunt.restAfterChaseSec * DIGEST_REST_FACTOR : 0;
+}
+
+/**
+ * A place in a species has to stand open this many times its `mateCooldown` before a birth
+ * fills it, and the next birth waits as long again. `mateCooldown` is already shortest for
+ * the fast breeders (sardine, rabbit) and longest for the slow ones (bear, crocodile).
+ */
+export const BREEDING_INTERVAL_FACTOR = 6;
+
+/** Seconds a species waits, with room for one more, before a birth adds it. */
+export function breedingIntervalSec(speciesId: AnimalSpeciesId): number {
+  return SPECIES_DEFS[speciesId].mateCooldown * BREEDING_INTERVAL_FACTOR;
+}
+
 /** How close an animal stands to a plant to eat from it, in simulation units (about 4.6 m). */
 export const FORAGE_REACH_SIM = 0.55;
 

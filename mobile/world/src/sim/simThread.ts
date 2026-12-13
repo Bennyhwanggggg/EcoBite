@@ -110,6 +110,7 @@ export type SimCarry = {
   nextFloraSeq: number;
   pendingImpulse?: EcologicalImpulse;
   migrationTimers: GameSession['state']['migrationTimers'];
+  recruitTimers: GameSession['state']['recruitTimers'];
   landCover: LandCover;
 };
 
@@ -282,6 +283,7 @@ export function carryOf(session: GameSession): SimCarry {
     nextFloraSeq: session.state.nextFloraSeq,
     pendingImpulse: session.state.pendingImpulse,
     migrationTimers: session.state.migrationTimers,
+    recruitTimers: session.state.recruitTimers,
     landCover: session.state.landCover,
   };
 }
