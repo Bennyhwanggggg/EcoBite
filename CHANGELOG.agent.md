@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Keep the creature inspector card whole on screen at every edge (5 files) (PR #64)
+
+- **What:** Keep the creature inspector card whole on screen at every edge (5 files)
+- **Why:** What changes for the player
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Add the Journal: weekly goals, milestones, ranks and a field guide (45 files) (PR #73)
 
 - **What:** Add the Journal: weekly goals, milestones, ranks and a field guide (45 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Add botanical metadata catalog and procedural low-poly 3D flora models (7 files)
 - **Why:** Adds EcoBite's botanical metadata catalog (`FLORA_CATALOG`) and procedural faceted low-poly Three.js model builders (`buildFloraMesh`, `updateFloraMeshState`, `disposeFloraMesh`) in `mobile/world/src/flora/` matching `sim/flora.ts` 1:1 acro
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (7). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files) (PR #13)
-
-- **What:** Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files)
-- **Why:** Add EcoBite's canonical multi-axis botanical simulation across all 11 groups (`FLORA_SPECIES_IDS` / `FLORA_SPECIES_SPECS` in `mobile/world/src/sim/floraProfiles.ts` & `mobile/world/src/sim/flora.ts`), matching the 3D botanical catalog 1:1 w
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (10). Re-read AGENTS.md index + component notes before follow-up work.
 
