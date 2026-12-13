@@ -9,6 +9,7 @@ import {
 import { StyleSheet } from 'react-native';
 import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 
+import { colors } from '../theme';
 import { WORLD_HTML } from './generatedWorldHtml';
 import {
   parseWorldMessage,
@@ -228,6 +229,6 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
 const styles = StyleSheet.create({
   webview: {
     flex: 1,
-    backgroundColor: '#1a2e1f',
+    backgroundColor: colors.surface.app,
   },
 });

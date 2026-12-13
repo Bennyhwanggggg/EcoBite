@@ -21,5 +21,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // The world reads the app's design tokens from `mobile/src/theme`, outside this root.
+    fs: { allow: [resolve(__dirname, '..')] },
   },
 });

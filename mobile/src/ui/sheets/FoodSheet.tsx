@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, Ellipse, Path, Polygon } from 'react-native-svg';
 
 import {
@@ -12,11 +12,22 @@ import { buildCorrectedFood, type CatalogFood } from '../../meals/foodCatalog';
 import { previewMealImpact } from '../../meals/mealModel';
 import { mealDraftFromScan } from '../../meals/scanMeal';
 import type { LegacyBaseline, MealDraft, MealRecord } from '../../meals/types';
-import { colors, fonts, radii, spacing } from '../../theme/tokens';
+import { borderWidth, colors, foodGroupColor, plateArt, spacing } from '../../theme';
 import { ArrowRightIcon, CameraShutterIcon, SproutCrestIcon } from '../Icons';
+import {
+  AppText,
+  Badge,
+  Button,
+  Card,
+  IconButton,
+  ListRow,
+  Notice,
+  ProgressBar,
+  SectionLabel,
+  StatTile,
+} from '../kit';
 import { FoodPicker } from '../meals/FoodPicker';
 import { ImpactChips } from '../meals/ImpactChips';
-import { PrimaryButton } from '../PrimaryButton';
 import { BottomSheet } from './BottomSheet';
 
 type Phase = 'idle' | 'analyzing' | 'result' | 'permission_denied' | 'error';
@@ -34,37 +45,37 @@ type Props = {
 };
 
 const CHIP_DESCRIPTIONS: Record<string, { detail: string; accent: string }> = {
-  'Leafy greens': { detail: 'Vegetables, herbs & greens', accent: '#2F6B4F' },
-  'Whole grains': { detail: 'Grains, bread, rice & pasta', accent: '#C98A3B' },
-  Legumes: { detail: 'Beans, lentils & plant protein', accent: '#5FA86B' },
-  Dairy: { detail: 'Milk, cheese, yogurt & eggs', accent: '#B85D43' },
-  Poultry: { detail: 'Chicken & other poultry', accent: '#9D6B4B' },
-  'Red meat': { detail: 'Beef, pork & lamb', accent: '#8B4A3A' },
-  Fish: { detail: 'Fish & seafood', accent: '#3A8BB8' },
-  Fruit: { detail: 'Fresh fruit', accent: '#E07A5F' },
-  'Processed snack': { detail: 'Sweets, fried & packaged food', accent: '#C45A2A' },
-  Nuts: { detail: 'Nuts & seeds', accent: '#8B6A4A' },
+  'Leafy greens': { detail: 'Vegetables, herbs & greens', accent: foodGroupColor.greens },
+  'Whole grains': { detail: 'Grains, bread, rice & pasta', accent: foodGroupColor.grains },
+  Legumes: { detail: 'Beans, lentils & plant protein', accent: foodGroupColor.legumes },
+  Dairy: { detail: 'Milk, cheese, yogurt & eggs', accent: foodGroupColor.dairy },
+  Poultry: { detail: 'Chicken & other poultry', accent: foodGroupColor.poultry },
+  'Red meat': { detail: 'Beef, pork & lamb', accent: foodGroupColor.redMeat },
+  Fish: { detail: 'Fish & seafood', accent: foodGroupColor.fish },
+  Fruit: { detail: 'Fresh fruit', accent: foodGroupColor.fruit },
+  'Processed snack': { detail: 'Sweets, fried & packaged food', accent: foodGroupColor.processed },
+  Nuts: { detail: 'Nuts & seeds', accent: foodGroupColor.nuts },
   'Neutral estimate': {
     detail: 'This photo was not confidently recognized',
-    accent: '#8A8175',
+    accent: foodGroupColor.neutral,
   },
 };
 
 function MealViewfinderArt() {
   return (
     <Svg width="100%" height={138} viewBox="0 0 320 138">
-      <Ellipse cx={160} cy={72} rx={94} ry={54} fill="#E4ECE6" />
-      <Ellipse cx={160} cy={70} rx={82} ry={46} fill="#FFFFFF" />
-      <Polygon points="108,68 130,44 156,56 144,82" fill="#5FA86B" />
-      <Polygon points="122,80 148,66 164,90 132,96" fill="#2F6B4F" />
-      <Polygon points="164,40 198,48 182,72" fill="#E6B86A" />
-      <Polygon points="184,58 216,68 192,90" fill="#D49B4B" />
-      <Circle cx={162} cy={78} r={14} fill="#5C4438" />
-      <Circle cx={175} cy={88} r={9} fill="#E07A5F" />
-      <Circle cx={148} cy={52} r={7} fill="#A8C96B" />
+      <Ellipse cx={160} cy={72} rx={94} ry={54} fill={plateArt.shadow} />
+      <Ellipse cx={160} cy={70} rx={82} ry={46} fill={plateArt.plate} />
+      <Polygon points="108,68 130,44 156,56 144,82" fill={plateArt.leafLight} />
+      <Polygon points="122,80 148,66 164,90 132,96" fill={plateArt.leafDark} />
+      <Polygon points="164,40 198,48 182,72" fill={plateArt.grainLight} />
+      <Polygon points="184,58 216,68 192,90" fill={plateArt.grainDark} />
+      <Circle cx={162} cy={78} r={14} fill={plateArt.protein} />
+      <Circle cx={175} cy={88} r={9} fill={plateArt.fruit} />
+      <Circle cx={148} cy={52} r={7} fill={plateArt.garnish} />
       <Path
         d="M22 32V16H38M282 16H298V32M298 106V122H282M38 122H22V106"
-        stroke="#2F6B4F"
+        stroke={plateArt.frame}
         strokeWidth={2.5}
         strokeLinecap="round"
         fill="none"
@@ -215,9 +226,9 @@ export function FoodSheet({
       disclaimer="Meal photos are recognized on this device and are not uploaded. If the model is unsure, EcoBite logs a neutral estimate that you can correct by choosing the food. These figures are ecological estimates, not nutrition advice."
       footer={
         phase === 'result' && draft ? (
-          <PrimaryButton
+          <Button
             label="Add to Meal History"
-            trailingIcon={<ArrowRightIcon size={17} color={colors.mist} />}
+            trailingIcon={ArrowRightIcon}
             onPress={() => {
               if (loggedRef.current) return;
               loggedRef.current = true;
@@ -228,11 +239,11 @@ export function FoodSheet({
       }
     >
       {/* Meal Viewfinder Card */}
-      <View style={styles.viewfinderCard}>
+      <Card>
         <MealViewfinderArt />
         <View style={styles.viewfinderMeta}>
           <View style={styles.viewfinderTextCol}>
-            <Text style={styles.viewfinderTitle}>
+            <AppText variant="subheading">
               {phase === 'result'
                 ? wasCorrected
                   ? 'Food chosen by you'
@@ -240,38 +251,35 @@ export function FoodSheet({
                     ? 'Neutral estimate'
                     : 'Meal recognized'
                 : 'Meal viewfinder'}
-            </Text>
-            <Text style={styles.viewfinderSub}>
+            </AppText>
+            <AppText variant="caption" tone="secondary">
               {phase === 'result'
                 ? isNeutral
                   ? 'The photo stayed on this device'
                   : 'Recognized on this device'
                 : 'Camera and library photos stay on this device'}
-            </Text>
+            </AppText>
           </View>
 
-          <Pressable
+          <IconButton
+            icon={CameraShutterIcon}
+            variant="primary"
+            size={50}
+            iconSize={22}
             onPress={() => startScan('camera')}
-            accessibilityRole="button"
             accessibilityLabel="Take meal photo"
-            style={({ pressed }) => [
-              styles.shutterBtn,
-              pressed && { transform: [{ scale: 0.94 }], opacity: 0.9 },
-            ]}
-          >
-            <CameraShutterIcon size={20} color={colors.mist} />
-          </Pressable>
+          />
         </View>
-      </View>
+      </Card>
 
       {phase === 'idle' ? (
-        <View style={styles.idleActions}>
-          <PrimaryButton
+        <View style={styles.stack}>
+          <Button
             label="Pick Meal Photo"
             onPress={() => startScan('library')}
             accessibilityHint="Opens your photo library. Recognition runs on this device and the photo is not uploaded."
           />
-          <PrimaryButton
+          <Button
             label="Enter Meal by Hand"
             variant="secondary"
             onPress={onEnterManually}
@@ -281,86 +289,85 @@ export function FoodSheet({
       ) : null}
 
       {phase === 'permission_denied' || phase === 'error' ? (
-        <View style={styles.noticeCard} accessibilityRole="alert">
-          <Text style={styles.noticeTitle}>
-            {phase === 'permission_denied'
+        <Notice
+          alert
+          tone="warn"
+          title={
+            phase === 'permission_denied'
               ? 'Camera or Photo Access Needed'
-              : 'Could Not Read Meal Photo'}
-          </Text>
-          <Text style={styles.noticeBody}>
-            {statusNotice ?? 'You can enter the meal by hand instead.'}
-          </Text>
-          <View style={styles.idleActions}>
-            <PrimaryButton label="Try Photo Again" onPress={() => startScan('library')} />
-            <PrimaryButton
+              : 'Could Not Read Meal Photo'
+          }
+          body={statusNotice ?? 'You can enter the meal by hand instead.'}
+        >
+          <View style={styles.stack}>
+            <Button label="Try Photo Again" onPress={() => startScan('library')} />
+            <Button
               label="Enter Meal by Hand"
               variant="secondary"
               onPress={onEnterManually}
             />
           </View>
-        </View>
+        </Notice>
       ) : null}
 
       {phase === 'analyzing' ? (
-        <View style={styles.progressCard}>
-          <View style={styles.progressHeader}>
-            <Text style={styles.progressLabel}>Analyzing your meal…</Text>
-            <Text style={styles.progressPct}>{progress}%</Text>
+        <Card>
+          <View style={styles.rowBetween}>
+            <AppText variant="subheading">Analyzing your meal…</AppText>
+            <AppText variant="numeric" tone="good">
+              {progress}%
+            </AppText>
           </View>
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${progress}%` }]} />
-          </View>
-          <Text style={styles.progressHint}>Running the on-device food model</Text>
-        </View>
+          <ProgressBar value={progress} accessibilityLabel="Meal scan progress" />
+          <AppText variant="caption" tone="secondary">
+            Running the on-device food model
+          </AppText>
+        </Card>
       ) : null}
 
       {phase === 'result' && draft && attrs ? (
-        <View style={styles.resultStack}>
+        <View style={styles.stack}>
           {/* Detected Foods Card */}
-          <View style={styles.card}>
-            <View style={styles.cardHeaderRow}>
-              <Text style={styles.sectionCaps}>
+          <Card>
+            <View style={styles.rowBetween}>
+              <SectionLabel>
                 {wasCorrected ? 'YOUR CHOICE' : isNeutral ? 'NEUTRAL ESTIMATE' : 'DETECTED FOODS'}
-              </Text>
-              <View style={styles.simPill}>
-                <Text style={styles.simPillText}>
-                  {wasCorrected ? 'Corrected' : isNeutral ? 'Estimate' : 'On device'}
-                </Text>
-              </View>
+              </SectionLabel>
+              <Badge
+                tone={isNeutral ? 'neutral' : 'good'}
+                label={wasCorrected ? 'Corrected' : isNeutral ? 'Estimate' : 'On device'}
+              />
             </View>
 
-            <Text style={styles.mealName}>{draft.name}</Text>
+            <AppText variant="heading">{draft.name}</AppText>
             {isNeutral ? (
-              <Text style={styles.foodDetail}>
+              <AppText variant="caption" tone="secondary">
                 {statusNotice ? `${statusNotice} ` : ''}
                 It counts as an average, balanced meal unless you choose the food.
-              </Text>
+              </AppText>
             ) : null}
 
             {draft.chips.map((chip) => {
               const meta = CHIP_DESCRIPTIONS[chip] ?? {
                 detail: 'Recognized on this device',
-                accent: colors.moss,
+                accent: foodGroupColor.greens,
               };
               return (
-                <View key={chip} style={styles.foodRow}>
-                  <View
-                    style={[
-                      styles.foodDotWrap,
-                      { backgroundColor: `${meta.accent}1A` },
-                    ]}
-                  >
-                    <SproutCrestIcon size={15} color={meta.accent} />
-                  </View>
-                  <View style={styles.foodTextCol}>
-                    <Text style={styles.foodName}>{chip}</Text>
-                    <Text style={styles.foodDetail}>{meta.detail}</Text>
-                  </View>
-                </View>
+                <ListRow
+                  key={chip}
+                  title={chip}
+                  subtitle={meta.detail}
+                  style={styles.foodRow}
+                  leading={
+                    <View style={styles.foodOrb}>
+                      <SproutCrestIcon size={16} color={meta.accent} />
+                    </View>
+                  }
+                />
               );
             })}
 
-            <PrimaryButton
+            <Button
               label={correcting ? 'Hide Food List' : 'Not Right? Choose the Food'}
               variant="secondary"
               onPress={() => setCorrecting((prev) => !prev)}
@@ -376,11 +383,11 @@ export function FoodSheet({
                 placeholder="Search foods, e.g. lentil soup"
               />
             ) : null}
-          </View>
+          </Card>
 
           {/* Effect of this meal on the world, on top of the existing history */}
-          <View style={styles.card}>
-            <Text style={styles.sectionCaps}>ESTIMATED EFFECT ON YOUR WORLD</Text>
+          <Card>
+            <SectionLabel>ESTIMATED EFFECT ON YOUR WORLD</SectionLabel>
             <ImpactChips
               badges={impact?.badges ?? []}
               emptyLabel={
@@ -389,30 +396,20 @@ export function FoodSheet({
                   : 'No noticeable change to your world'
               }
             />
-            <Text style={styles.foodDetail}>Your world eases toward this gradually.</Text>
-          </View>
+            <AppText variant="caption" tone="secondary">
+              Your world eases toward this gradually.
+            </AppText>
+          </Card>
 
           {/* Key Meal Summary Grid */}
           <View style={styles.summaryGrid}>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryVal}>{estCalories} kcal</Text>
-              <Text style={styles.summaryKey}>Est. Energy</Text>
-            </View>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryVal}>{estProtein} g</Text>
-              <Text style={styles.summaryKey}>Protein</Text>
-            </View>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryVal}>{estFiber} g</Text>
-              <Text style={styles.summaryKey}>Fiber</Text>
-            </View>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryVal}>{estPlantPct}%</Text>
-              <Text style={styles.summaryKey}>Recovery Index</Text>
-            </View>
+            <StatTile style={styles.summaryCell} value={`${estCalories} kcal`} label="Est. Energy" />
+            <StatTile style={styles.summaryCell} value={`${estProtein} g`} label="Protein" />
+            <StatTile style={styles.summaryCell} value={`${estFiber} g`} label="Fiber" />
+            <StatTile style={styles.summaryCell} value={`${estPlantPct}%`} label="Recovery Index" />
           </View>
 
-          <PrimaryButton
+          <Button
             label="Scan Another Photo"
             variant="secondary"
             onPress={() => startScan('library')}
@@ -424,198 +421,45 @@ export function FoodSheet({
 }
 
 const styles = StyleSheet.create({
-  viewfinderCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 8,
-  },
   viewfinderMeta: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: spacing.md,
   },
   viewfinderTextCol: {
     flex: 1,
-    gap: 2,
+    gap: spacing.xxs,
   },
-  viewfinderTitle: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14.5,
-    color: colors.ink,
+  stack: {
+    gap: spacing.md,
   },
-  viewfinderSub: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    color: colors.ash,
-  },
-  shutterBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: colors.moss,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#0E2419',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  idleActions: {
-    gap: 10,
-  },
-  noticeCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: 'rgba(196, 90, 42, 0.28)',
-    gap: 10,
-  },
-  noticeTitle: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 15,
-    color: colors.ink,
-  },
-  noticeBody: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 18.5,
-    color: colors.ash,
-  },
-  progressCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 8,
-  },
-  progressHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  progressLabel: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 15,
-    color: colors.ink,
-  },
-  progressPct: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14,
-    color: colors.moss,
-    fontVariant: ['tabular-nums'],
-  },
-  progressTrack: {
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(47, 107, 79, 0.14)',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 5,
-    backgroundColor: colors.leaf,
-  },
-  progressHint: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    color: colors.ash,
-  },
-  resultStack: {
-    gap: 12,
-  },
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 10,
-  },
-  cardHeaderRow: {
+  rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  sectionCaps: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-    letterSpacing: 1.1,
-    color: colors.ash,
-  },
-  simPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(47, 107, 79, 0.12)',
-  },
-  simPillText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10.5,
-    color: colors.moss,
-  },
-  mealName: {
-    fontFamily: fonts.displaySoft,
-    fontSize: 19,
-    color: colors.ink,
+    gap: spacing.sm,
   },
   foodRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 3,
+    paddingVertical: spacing.xs,
   },
-  foodDotWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  foodOrb: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  foodTextCol: {
-    flex: 1,
-    gap: 1,
-  },
-  foodName: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14,
-    color: colors.ink,
-  },
-  foodDetail: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    color: colors.ash,
+    backgroundColor: colors.surface.inset,
+    borderWidth: borderWidth.hairline,
+    borderColor: colors.border.subtle,
   },
   summaryGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: spacing.sm,
   },
   summaryCell: {
     width: '47%',
     flexGrow: 1,
-    backgroundColor: colors.card,
-    borderRadius: radii.md,
-    padding: 11,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 2,
-  },
-  summaryVal: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 16,
-    color: colors.moss,
-    fontVariant: ['tabular-nums'],
-  },
-  summaryKey: {
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: colors.ash,
   },
 });

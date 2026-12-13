@@ -1,12 +1,22 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import type {
   BotanicalViewModel,
   FloraStockEntry,
   PondViewModel,
 } from '../../insights/insightsModel';
-import { colors, fonts, radii } from '../../theme/tokens';
+import { colors, spacing, type ToneName } from '../../theme';
 import { SproutCrestIcon, WaterDropIcon } from '../Icons';
+import {
+  AppText,
+  Badge,
+  Card,
+  Meter,
+  Notice,
+  SectionHeading,
+  SectionLabel,
+  StatTile,
+} from '../kit';
 
 type Props = {
   botanical: BotanicalViewModel;
@@ -18,19 +28,21 @@ export function BotanicalPondSection({ botanical, pond, flora }: Props) {
   const showBotanical = botanical.reported || flora.length > 0;
   if (!showBotanical && !pond.reported) return null;
 
-  const oxygenColor =
-    pond.hypoxiaRisk === 'severe'
-      ? colors.lava
-      : pond.hypoxiaRisk === 'moderate'
-        ? colors.earth
-        : colors.water;
+  const oxygenTone: ToneName =
+    pond.hypoxiaRisk === 'severe' ? 'bad' : pond.hypoxiaRisk === 'moderate' ? 'warn' : 'info';
 
-  const pondMetrics = [
+  const pondMetrics: {
+    id: string;
+    label: string;
+    percent: number;
+    tone: ToneName;
+    note: string;
+  }[] = [
     {
       id: 'oxygen',
       label: 'Dissolved O₂',
       percent: pond.dissolvedOxygenPercent,
-      color: oxygenColor,
+      tone: oxygenTone,
       note:
         pond.hypoxiaRisk === 'severe'
           ? 'Critical — fish & tadpoles face hypoxia'
@@ -42,157 +54,126 @@ export function BotanicalPondSection({ botanical, pond, flora }: Props) {
       id: 'cover',
       label: 'Floating Cover',
       percent: pond.floatingCoverPercent,
-      color: colors.leaf,
+      tone: 'good',
       note: 'Lily pads, lotus & duckweed shade share',
     },
     {
       id: 'light',
       label: 'Underwater Light',
       percent: pond.underwaterLightPercent,
-      color: colors.waterDark,
+      tone: 'info',
       note: 'Light reaching submerged oxygenators',
     },
   ];
 
   return (
     <View style={styles.stack}>
-      <Text style={styles.sectionHeading}>Botanical & Pond Health</Text>
+      <SectionHeading>Botanical & Pond Health</SectionHeading>
 
       {botanical.reported ? (
-        <View style={styles.card}>
+        <Card>
           <View style={styles.cardHeader}>
             <View style={styles.headerLeft}>
-              <SproutCrestIcon size={16} color={colors.moss} />
-              <Text style={styles.sectionCaps}>
+              <SproutCrestIcon size={16} color={colors.tone.good.fg} />
+              <SectionLabel>
                 BOTANICAL DIVERSITY ({botanical.catalogSpeciesTotal} CATALOG)
-              </Text>
+              </SectionLabel>
             </View>
-            <View style={styles.vigorPill}>
-              <Text style={styles.vigorPillText}>
-                Vigor {botanical.meanHealthPercent}%
-              </Text>
-            </View>
+            <Badge tone="good" label={`Vigor ${botanical.meanHealthPercent}%`} />
           </View>
 
           <View style={styles.kpiRow}>
-            <View style={styles.kpiCell}>
-              <Text style={styles.kpiNumber}>{botanical.totalStands}</Text>
-              <Text style={styles.kpiLabel}>Active Stands</Text>
-            </View>
-            <View style={styles.kpiCell}>
-              <Text style={styles.kpiNumber}>
-                {botanical.activeSpeciesCount}
-                <Text style={styles.kpiSlash}>
-                  /{botanical.catalogSpeciesTotal}
-                </Text>
-              </Text>
-              <Text style={styles.kpiLabel}>Active Species</Text>
-            </View>
-            <View style={styles.kpiCell}>
-              <Text style={styles.kpiNumber}>
-                {botanical.floweringCount} · {botanical.fruitingCount}
-              </Text>
-              <Text style={styles.kpiLabel}>Bloom · Fruit</Text>
-            </View>
+            <StatTile
+              align="center"
+              compact
+              style={styles.kpiCell}
+              value={botanical.totalStands}
+              label="Active Stands"
+            />
+            <StatTile
+              align="center"
+              compact
+              style={styles.kpiCell}
+              value={`${botanical.activeSpeciesCount}/${botanical.catalogSpeciesTotal}`}
+              label="Active Species"
+            />
+            <StatTile
+              align="center"
+              compact
+              style={styles.kpiCell}
+              value={`${botanical.floweringCount} · ${botanical.fruitingCount}`}
+              label="Bloom · Fruit"
+            />
           </View>
 
           {botanical.groups.length > 0 ? (
             <View style={styles.groupGrid}>
               {botanical.groups.map((grp) => (
-                <View key={grp.id} style={styles.groupCell}>
+                <Card key={grp.id} variant="inset" style={styles.groupCell}>
                   <View style={styles.groupTopRow}>
-                    <Text style={styles.groupCount}>{grp.standCount}</Text>
-                    <Text style={styles.groupSpp}>
+                    <AppText variant="numericLarge">{grp.standCount}</AppText>
+                    <AppText variant="caption" tone="secondary">
                       {grp.catalogCount
                         ? `${grp.speciesCount}/${grp.catalogCount} spp.`
                         : `${grp.speciesCount} spp.`}
-                    </Text>
+                    </AppText>
                   </View>
-                  <Text style={styles.groupLabel} numberOfLines={1}>
+                  <AppText variant="caption" numberOfLines={1}>
                     {grp.label}
-                  </Text>
-                </View>
+                  </AppText>
+                </Card>
               ))}
             </View>
           ) : null}
-        </View>
+        </Card>
       ) : flora.length > 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.sectionCaps}>FLORA & CANOPY BIOMASS</Text>
+        <Card>
+          <SectionLabel>FLORA & CANOPY BIOMASS</SectionLabel>
           <View style={styles.groupGrid}>
             {flora.map((fl) => (
-              <View key={fl.id} style={styles.groupCell}>
-                <Text style={styles.groupCount}>{fl.count}</Text>
-                <Text style={styles.groupLabel}>{fl.label}</Text>
-              </View>
+              <StatTile key={fl.id} style={styles.groupCell} value={fl.count} label={fl.label} />
             ))}
           </View>
-        </View>
+        </Card>
       ) : null}
 
       {pond.reported ? (
-        <View style={styles.card}>
+        <Card>
           <View style={styles.cardHeader}>
             <View style={styles.headerLeft}>
-              <WaterDropIcon size={15} color={colors.water} />
-              <Text style={styles.sectionCaps}>POND OXYGEN & WETLAND LIGHT</Text>
+              <WaterDropIcon size={15} color={colors.tone.info.fg} />
+              <SectionLabel>POND OXYGEN & WETLAND LIGHT</SectionLabel>
             </View>
-            <View
-              style={[
-                styles.statusBadge,
-                { backgroundColor: `${oxygenColor}18` },
-              ]}
-            >
-              <Text style={[styles.statusBadgeText, { color: oxygenColor }]}>
-                {pond.statusLabel}
-              </Text>
-            </View>
+            <Badge tone={oxygenTone} label={pond.statusLabel} />
           </View>
 
           {pond.hypoxiaRisk !== 'none' ? (
-            <View
-              accessibilityRole="alert"
-              style={[
-                styles.hypoxiaBanner,
-                pond.hypoxiaRisk === 'severe' && styles.hypoxiaBannerSevere,
-              ]}
-            >
-              <Text style={styles.hypoxiaTitle}>
-                {pond.hypoxiaRisk === 'severe'
+            <Notice
+              alert
+              tone={pond.hypoxiaRisk === 'severe' ? 'bad' : 'warn'}
+              title={
+                pond.hypoxiaRisk === 'severe'
                   ? 'Hypoxia Risk — Dissolved Oxygen Critically Low'
-                  : 'Low Dissolved Oxygen Watch'}
-              </Text>
-              <Text style={styles.hypoxiaBody}>
-                Dense surface mats or runoff detritus are shading submerged oxygenators and stressing freshwater fish.
-              </Text>
-            </View>
+                  : 'Low Dissolved Oxygen Watch'
+              }
+              body="Dense surface mats or runoff detritus are shading submerged oxygenators and stressing freshwater fish."
+            />
           ) : null}
 
           <View style={styles.metricStack}>
             {pondMetrics.map((m) => (
-              <View key={m.id} style={styles.metricRow}>
-                <View style={styles.metricHeader}>
-                  <Text style={styles.metricLabel}>{m.label}</Text>
-                  <Text style={[styles.metricPct, { color: m.color }]}>
-                    {m.percent}%
-                  </Text>
-                </View>
-                <View style={styles.barTrack}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      {
-                        width: `${Math.max(3, m.percent)}%`,
-                        backgroundColor: m.color,
-                      },
-                    ]}
-                  />
-                </View>
-                <Text style={styles.metricNote}>{m.note}</Text>
-              </View>
+              <Meter
+                key={m.id}
+                label={m.label}
+                valueLabel={`${m.percent}%`}
+                value={m.percent}
+                minVisible={3}
+                tone={m.tone}
+                note={m.note}
+              />
             ))}
           </View>
-        </View>
+        </Card>
       ) : null}
     </View>
   );
@@ -200,183 +181,44 @@ export function BotanicalPondSection({ botanical, pond, flora }: Props) {
 
 const styles = StyleSheet.create({
   stack: {
-    gap: 10,
-  },
-  sectionHeading: {
-    fontFamily: fonts.displaySoft,
-    fontSize: 18,
-    color: colors.ink,
-    marginTop: 4,
-  },
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 10,
+    gap: spacing.md,
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: spacing.sm,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: spacing.xs + 2,
     flex: 1,
-  },
-  sectionCaps: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10.5,
-    letterSpacing: 1.1,
-    color: colors.ash,
-  },
-  vigorPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(47, 107, 79, 0.12)',
-  },
-  vigorPillText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-    color: colors.moss,
-    fontVariant: ['tabular-nums'],
   },
   kpiRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: spacing.sm,
   },
   kpiCell: {
     flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: radii.sm,
-    backgroundColor: colors.mist,
-    alignItems: 'center',
-    gap: 2,
-  },
-  kpiNumber: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 16,
-    color: colors.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  kpiSlash: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12.5,
-    color: colors.ash,
-  },
-  kpiLabel: {
-    fontFamily: fonts.body,
-    fontSize: 11,
-    color: colors.ash,
+    paddingHorizontal: spacing.xs,
   },
   groupGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: spacing.sm,
   },
   groupCell: {
     width: '47%',
     flexGrow: 1,
-    padding: 9,
-    borderRadius: radii.sm,
-    backgroundColor: colors.mist,
-    gap: 2,
   },
   groupTopRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
-    gap: 4,
-  },
-  groupCount: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 15,
-    color: colors.moss,
-    fontVariant: ['tabular-nums'],
-  },
-  groupSpp: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11,
-    color: colors.ash,
-    fontVariant: ['tabular-nums'],
-  },
-  groupLabel: {
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: colors.ink,
-  },
-  statusBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-  },
-  statusBadgeText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-  },
-  hypoxiaBanner: {
-    padding: 10,
-    borderRadius: radii.sm,
-    backgroundColor: 'rgba(139, 106, 74, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(139, 106, 74, 0.32)',
-    gap: 3,
-  },
-  hypoxiaBannerSevere: {
-    backgroundColor: 'rgba(196, 90, 42, 0.12)',
-    borderColor: 'rgba(196, 90, 42, 0.38)',
-  },
-  hypoxiaTitle: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12.5,
-    color: colors.lava,
-  },
-  hypoxiaBody: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.ink,
+    gap: spacing.xs,
   },
   metricStack: {
-    gap: 9,
-  },
-  metricRow: {
-    gap: 3,
-  },
-  metricHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-  },
-  metricLabel: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    color: colors.ink,
-  },
-  metricPct: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13.5,
-    fontVariant: ['tabular-nums'],
-  },
-  barTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(92, 83, 76, 0.12)',
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  metricNote: {
-    fontFamily: fonts.body,
-    fontSize: 11,
-    color: colors.ash,
+    gap: spacing.md,
   },
 });

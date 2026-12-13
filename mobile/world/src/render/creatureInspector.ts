@@ -10,6 +10,7 @@ import {
 import type { AnimalSpeciesId } from '../sim/species';
 import type { AnimalAgent, AnimalSystem } from './animals';
 import type { CameraMode } from './cameraControls';
+import { fontStack, worldTheme } from '../ui/worldTheme';
 import { WORLD } from './palette';
 
 /** Maximum pointer travel in CSS pixels to classify a gesture as a quick tap (`< 10px`). */
@@ -432,6 +433,32 @@ export function buildInspectorViewModel(options: {
 
 const INSPECTOR_STYLE_ID = 'eb-creature-inspector-styles';
 
+const { colors: themeColors, radii: themeRadii, motion: themeMotion } = worldTheme;
+
+/** Bar and status-dot colours: the shell's tone tokens. */
+const STATUS_FILL = {
+  good: themeColors.tone.good.solid,
+  warn: themeColors.tone.warn.solid,
+  bad: themeColors.tone.bad.solid,
+  info: themeColors.tone.info.solid,
+} as const;
+
+/** Selection ring under the inspected creature: bright inner band, darker outer band. */
+const RING_COLOR = {
+  good: {
+    inner: new THREE.Color(themeColors.tone.good.solid),
+    outer: new THREE.Color(themeColors.tone.good.fg),
+  },
+  warn: {
+    inner: new THREE.Color(themeColors.tone.warn.solid),
+    outer: new THREE.Color(themeColors.tone.warn.fg),
+  },
+  bad: {
+    inner: new THREE.Color(themeColors.tone.bad.solid),
+    outer: new THREE.Color(themeColors.tone.bad.fg),
+  },
+} as const;
+
 const INSPECTOR_CSS = `
 .eb-inspector-layer {
   position: absolute;
@@ -439,22 +466,22 @@ const INSPECTOR_CSS = `
   pointer-events: none;
   overflow: hidden;
   z-index: 12;
-  font-family: -apple-system, BlinkMacSystemFont, 'Nunito Sans', 'Segoe UI', sans-serif;
+  font-family: ${fontStack.bodyBold};
 }
 .eb-creature-inspector {
   position: absolute;
   left: 0;
   top: 0;
   width: min(236px, calc(100vw - 24px));
-  padding: 10px 12px 11px;
-  border-radius: 16px;
-  background: rgba(242, 246, 243, 0.94);
-  border: 1.5px solid rgba(47, 107, 79, 0.28);
-  box-shadow: 0 8px 22px rgba(28, 42, 36, 0.22);
-  color: #1c2a24;
+  padding: 10px 12px 12px;
+  border-radius: ${themeRadii.lg}px;
+  background: ${themeColors.surface.card};
+  border: 1.5px solid ${themeColors.border.hud};
+  box-shadow: ${worldTheme.floatingShadow};
+  color: ${themeColors.text.primary};
   pointer-events: none;
   will-change: transform, opacity;
-  transition: opacity 120ms ease-out;
+  transition: opacity ${themeMotion.duration.base}ms ease-out;
 }
 .eb-creature-inspector[data-hidden="true"] {
   opacity: 0;
@@ -465,7 +492,7 @@ const INSPECTOR_CSS = `
   align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
-  margin-bottom: 7px;
+  margin-bottom: 8px;
 }
 .eb-creature-inspector__titles {
   min-width: 0;
@@ -473,29 +500,28 @@ const INSPECTOR_CSS = `
 }
 .eb-creature-inspector__name {
   margin: 0;
-  font-family: Georgia, 'Fraunces', serif;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.18;
-  color: #1c2a24;
-  letter-spacing: -0.01em;
+  font-family: ${fontStack.heading};
+  font-size: 16px;
+  font-weight: normal;
+  line-height: 1.2;
+  color: ${themeColors.text.primary};
 }
 .eb-creature-inspector__sub {
   margin: 2px 0 0;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: #2f6b4f;
+  font-size: 12px;
+  font-weight: normal;
+  line-height: 1.3;
+  color: ${themeColors.tone.good.fg};
   display: flex;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
 }
 .eb-creature-inspector__dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #5fa86b;
+  background: ${STATUS_FILL.good};
   display: inline-block;
   flex-shrink: 0;
 }
@@ -508,9 +534,10 @@ const INSPECTOR_CSS = `
   margin: -10px -10px -10px 0;
   border: none;
   background: transparent;
-  color: #3f5249;
-  font-size: 19px;
-  font-weight: 600;
+  color: ${themeColors.text.secondary};
+  font-family: ${fontStack.heading};
+  font-size: 22px;
+  font-weight: normal;
   line-height: 1;
   display: flex;
   align-items: center;
@@ -520,41 +547,38 @@ const INSPECTOR_CSS = `
   -webkit-tap-highlight-color: transparent;
 }
 .eb-creature-inspector__close:active {
-  background: rgba(47, 107, 79, 0.12);
+  background: ${themeColors.tone.neutral.bg};
 }
 .eb-creature-inspector__metrics {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 .eb-creature-inspector__row-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 11px;
-  line-height: 1.2;
+  font-size: 12px;
+  line-height: 1.25;
   margin-bottom: 3px;
-  font-variant-numeric: tabular-nums;
 }
 .eb-creature-inspector__label {
-  font-weight: 700;
-  color: #33473e;
+  color: ${themeColors.text.secondary};
 }
 .eb-creature-inspector__val {
-  font-weight: 700;
-  color: #1c2a24;
+  color: ${themeColors.text.primary};
 }
 .eb-creature-inspector__track {
   width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(28, 42, 36, 0.12);
+  height: 8px;
+  border-radius: ${themeRadii.pill}px;
+  background: ${themeColors.surface.track};
   overflow: hidden;
 }
 .eb-creature-inspector__fill {
   height: 100%;
-  border-radius: 999px;
-  transition: width 90ms linear, background-color 160ms ease;
+  border-radius: ${themeRadii.pill}px;
+  transition: width ${themeMotion.duration.fast}ms linear, background-color ${themeMotion.duration.base}ms ease;
 }
 .eb-creature-inspector__tail {
   position: absolute;
@@ -563,9 +587,9 @@ const INSPECTOR_CSS = `
   width: 10px;
   height: 10px;
   margin-left: -5px;
-  background: rgba(242, 246, 243, 0.94);
-  border-right: 1.5px solid rgba(47, 107, 79, 0.28);
-  border-bottom: 1.5px solid rgba(47, 107, 79, 0.28);
+  background: ${themeColors.surface.card};
+  border-right: 1.5px solid ${themeColors.border.hud};
+  border-bottom: 1.5px solid ${themeColors.border.hud};
   transform: rotate(45deg);
 }
 `;
@@ -607,7 +631,7 @@ export function createCreatureInspector(options: {
   const innerRingGeo = new THREE.RingGeometry(0.56, 0.72, 32);
   innerRingGeo.rotateX(-Math.PI / 2);
   const innerRingMat = new THREE.MeshBasicMaterial({
-    color: 0x5fa86b,
+    color: RING_COLOR.good.inner,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.88,
@@ -620,7 +644,7 @@ export function createCreatureInspector(options: {
   const outerRingGeo = new THREE.RingGeometry(0.79, 0.86, 32);
   outerRingGeo.rotateX(-Math.PI / 2);
   const outerRingMat = new THREE.MeshBasicMaterial({
-    color: 0x2f6b4f,
+    color: RING_COLOR.good.outer,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.42,
@@ -792,33 +816,33 @@ export function createCreatureInspector(options: {
       subTextEl.textContent = `${vm.behaviorLabel} · ${vm.trophicLabel}`;
     }
 
-    const healthHex =
+    const healthFill =
       vm.healthPercent >= 70
-        ? '#2f6b4f'
+        ? STATUS_FILL.good
         : vm.healthPercent >= 36
-          ? '#c98a35'
-          : '#c45a2a';
-    const satietyHex =
+          ? STATUS_FILL.warn
+          : STATUS_FILL.bad;
+    const satietyFill =
       vm.satietyBand === 'Well-fed'
-        ? '#5fa86b'
+        ? STATUS_FILL.good
         : vm.satietyBand === 'Hungry'
-          ? '#c98a35'
-          : '#c45a2a';
+          ? STATUS_FILL.warn
+          : STATUS_FILL.bad;
 
     if (dotEl) {
       dotEl.style.backgroundColor =
         vm.satietyBand === 'Starving' || vm.healthPercent < 36
-          ? '#c45a2a'
+          ? STATUS_FILL.bad
           : vm.behaviorLabel === 'Hunting' || vm.behaviorLabel === 'Fleeing'
-            ? '#c98a35'
-            : '#5fa86b';
+            ? STATUS_FILL.warn
+            : STATUS_FILL.good;
     }
 
     if (healthValEl) healthValEl.textContent = `${vm.healthPercent}%`;
     if (healthTrackEl) healthTrackEl.setAttribute('aria-valuenow', `${vm.healthPercent}`);
     if (healthFillEl) {
       healthFillEl.style.width = `${vm.healthPercent}%`;
-      healthFillEl.style.backgroundColor = healthHex;
+      healthFillEl.style.backgroundColor = healthFill;
     }
 
     if (satietyValEl) {
@@ -829,13 +853,13 @@ export function createCreatureInspector(options: {
     }
     if (satietyFillEl) {
       satietyFillEl.style.width = `${vm.satietyPercent}%`;
-      satietyFillEl.style.backgroundColor = satietyHex;
+      satietyFillEl.style.backgroundColor = satietyFill;
     }
 
     if (ageValEl) ageValEl.textContent = vm.lifespanSummary;
     if (ageFillEl) {
       ageFillEl.style.width = `${Math.max(3, vm.lifespanProgressPercent)}%`;
-      ageFillEl.style.backgroundColor = '#3a8bb8';
+      ageFillEl.style.backgroundColor = STATUS_FILL.info;
     }
 
     const cardWidth = Math.min(236, Math.max(180, width - 24));
@@ -910,14 +934,14 @@ export function createCreatureInspector(options: {
       ringGroup.scale.setScalar(baseRingScale);
 
       if (vm.satietyBand === 'Starving' || vm.healthPercent < 36) {
-        innerRingMat.color.setHex(0xc45a2a);
-        outerRingMat.color.setHex(0xd94e1f);
+        innerRingMat.color.copy(RING_COLOR.bad.inner);
+        outerRingMat.color.copy(RING_COLOR.bad.outer);
       } else if (vm.satietyBand === 'Hungry' || vm.healthPercent < 70) {
-        innerRingMat.color.setHex(0xd99b4e);
-        outerRingMat.color.setHex(0x8b6a4a);
+        innerRingMat.color.copy(RING_COLOR.warn.inner);
+        outerRingMat.color.copy(RING_COLOR.warn.outer);
       } else {
-        innerRingMat.color.setHex(0x5fa86b);
-        outerRingMat.color.setHex(0x2f6b4f);
+        innerRingMat.color.copy(RING_COLOR.good.inner);
+        outerRingMat.color.copy(RING_COLOR.good.outer);
       }
     }
 

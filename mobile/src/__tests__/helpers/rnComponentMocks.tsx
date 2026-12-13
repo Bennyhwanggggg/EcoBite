@@ -264,5 +264,8 @@ export function buildSvgMockModule() {
     G: mk('g'),
     Line: mk('line'),
     Text: mk('text'),
+    Defs: mk('defs'),
+    LinearGradient: mk('linearGradient'),
+    Stop: mk('stop'),
   };
 }

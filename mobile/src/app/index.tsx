@@ -4,7 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { WorldWebView, type WorldBridgeHandle } from '../bridge/WorldWebView';
 import { useGameController } from '../state/useGameController';
-import { colors } from '../theme/tokens';
+import { colors } from '../theme';
 import { FatalErrorScreen } from '../ui/FatalErrorScreen';
 import { HudChrome } from '../ui/HudChrome';
 import { OnboardingTour } from '../ui/OnboardingTour';
@@ -199,6 +199,6 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.deep,
+    backgroundColor: colors.surface.app,
   },
 });

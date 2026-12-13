@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import {
   buildEventHistorySections,
   type EventHistoryRow,
 } from '../../events/eventHistoryModel';
 import type { EventLog, WorldEventCategory } from '../../events/eventLog';
-import { colors, fonts, radii } from '../../theme/tokens';
+import { spacing, type ToneName } from '../../theme';
 import {
   BellIcon,
   GearIcon,
@@ -18,6 +18,7 @@ import {
   VolcanoIcon,
   WaterDropIcon,
 } from '../Icons';
+import { AppText, Badge, Card, EmptyState, Gem, ListRow, SectionLabel } from '../kit';
 import { BottomSheet } from './BottomSheet';
 
 type Props = {
@@ -28,15 +29,15 @@ type Props = {
   onClose: () => void;
 };
 
-const CATEGORY_TINT: Record<WorldEventCategory, string> = {
-  meal: colors.moss,
-  health: '#B4553D',
-  ecology: colors.mossOlive,
-  wildlife: colors.earth,
-  land: colors.lava,
-  water: colors.waterDark,
-  time: colors.ash,
-  system: colors.ash,
+const CATEGORY_TONE: Record<WorldEventCategory, ToneName> = {
+  meal: 'good',
+  health: 'warn',
+  ecology: 'good',
+  wildlife: 'neutral',
+  land: 'bad',
+  water: 'info',
+  time: 'neutral',
+  system: 'neutral',
 };
 
 function renderCategoryIcon(category: WorldEventCategory, color: string): ReactNode {
@@ -62,32 +63,35 @@ function renderCategoryIcon(category: WorldEventCategory, color: string): ReactN
 }
 
 function EventRow({ row, first }: { row: EventHistoryRow; first: boolean }) {
-  const tint = CATEGORY_TINT[row.category];
+  const tone = CATEGORY_TONE[row.category];
   return (
-    <View
-      style={[styles.row, !first && styles.rowBorder]}
-      accessible
+    <ListRow
+      align="top"
+      divider={!first}
+      style={styles.row}
       accessibilityLabel={row.accessibilityLabel}
+      leading={
+        <Gem tone={tone} size={36}>
+          {(color) => renderCategoryIcon(row.category, color)}
+        </Gem>
+      }
     >
-      <View style={[styles.iconChip, { backgroundColor: `${tint}1A` }]}>
-        {renderCategoryIcon(row.category, tint)}
+      <View style={styles.metaLine}>
+        <AppText variant="captionStrong" tone={tone} numberOfLines={1} style={styles.category}>
+          {row.categoryLabel}
+        </AppText>
+        <AppText variant="caption" tone="secondary">
+          {row.timeLabel}
+        </AppText>
+        {row.isNew ? <Badge label="New" tone="bad" /> : null}
       </View>
-      <View style={styles.rowBody}>
-        <View style={styles.metaLine}>
-          <Text style={[styles.category, { color: tint }]} numberOfLines={1}>
-            {row.categoryLabel}
-          </Text>
-          <Text style={styles.time}>{row.timeLabel}</Text>
-          {row.isNew ? (
-            <View style={styles.newPill}>
-              <Text style={styles.newPillText}>New</Text>
-            </View>
-          ) : null}
-        </View>
-        <Text style={styles.text}>{row.text}</Text>
-        {row.repeatLabel ? <Text style={styles.repeat}>{row.repeatLabel}</Text> : null}
-      </View>
-    </View>
+      <AppText variant="body">{row.text}</AppText>
+      {row.repeatLabel ? (
+        <AppText variant="caption" tone="secondary">
+          {row.repeatLabel}
+        </AppText>
+      ) : null}
+    </ListRow>
   );
 }
 
@@ -102,27 +106,20 @@ export function EventHistorySheet({ visible, eventLog, newSinceSeq, onClose }: P
       onClose={onClose}
     >
       {sections.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <View style={styles.emptyIcon}>
-            <BellIcon size={22} color={colors.moss} />
-          </View>
-          <Text style={styles.emptyTitle}>No events yet</Text>
-          <Text style={styles.emptyBody}>
-            Meal effects, ecology shifts and other changes in your world will collect
-            here as they happen.
-          </Text>
-        </View>
+        <EmptyState
+          icon={BellIcon}
+          title="No events yet"
+          body="Meal effects, ecology shifts and other changes in your world will collect here as they happen."
+        />
       ) : (
         sections.map((section) => (
           <View key={section.key} style={styles.section}>
-            <Text style={styles.dayHeading} accessibilityRole="header">
-              {section.title}
-            </Text>
-            <View style={styles.card}>
+            <SectionLabel>{section.title}</SectionLabel>
+            <Card style={styles.card}>
               {section.rows.map((row, idx) => (
                 <EventRow key={row.id} row={row} first={idx === 0} />
               ))}
-            </View>
+            </Card>
           </View>
         ))
       )}
@@ -132,112 +129,21 @@ export function EventHistorySheet({ visible, eventLog, newSinceSeq, onClose }: P
 
 const styles = StyleSheet.create({
   section: {
-    gap: 6,
-  },
-  dayHeading: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11.5,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    color: colors.ash,
-    paddingHorizontal: 2,
+    gap: spacing.sm,
   },
   card: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    paddingHorizontal: 12,
+    paddingVertical: spacing.xs,
+    gap: 0,
   },
   row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    paddingVertical: 11,
-  },
-  rowBorder: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(47, 107, 79, 0.16)',
-  },
-  iconChip: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 1,
-  },
-  rowBody: {
-    flex: 1,
-    gap: 3,
+    paddingVertical: spacing.md,
   },
   metaLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: spacing.sm,
   },
   category: {
     flexShrink: 1,
-    fontFamily: fonts.bodyBold,
-    fontSize: 12.5,
-  },
-  time: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12,
-    color: colors.ash,
-    fontVariant: ['tabular-nums'],
-  },
-  newPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(224, 122, 95, 0.16)',
-  },
-  newPillText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10.5,
-    color: '#B4553D',
-  },
-  text: {
-    fontFamily: fonts.body,
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: colors.ink,
-  },
-  repeat: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12,
-    color: colors.ash,
-    fontVariant: ['tabular-nums'],
-  },
-  emptyCard: {
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 28,
-    paddingHorizontal: 20,
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-  },
-  emptyIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: 'rgba(47, 107, 79, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 16,
-    color: colors.ink,
-  },
-  emptyBody: {
-    fontFamily: fonts.body,
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: colors.ash,
-    textAlign: 'center',
   },
 });

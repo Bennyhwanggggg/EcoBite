@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import {
   buildEnvironmentSummary,
   buildMealHistoryRows,
 } from '../../meals/mealHistoryModel';
 import type { LegacyBaseline, MealRecord } from '../../meals/types';
-import { colors, fonts, radii, touch } from '../../theme/tokens';
+import { colors, spacing } from '../../theme';
 import {
   CameraShutterIcon,
   PencilNoteIcon,
@@ -14,8 +14,8 @@ import {
   VolcanoIcon,
   WaterDropIcon,
 } from '../Icons';
+import { AppText, Badge, Button, Card, EmptyState, SectionLabel } from '../kit';
 import { ImpactChips } from '../meals/ImpactChips';
-import { PrimaryButton } from '../PrimaryButton';
 import { BottomSheet } from './BottomSheet';
 
 type Props = {
@@ -61,17 +61,17 @@ export function MealHistorySheet({
       disclaimer="Effects are ecological estimates from the kind of food, not nutrition advice. Meals stay on this device."
       footer={
         <View style={styles.addRow}>
-          <PrimaryButton
+          <Button
             label="Scan Photo"
-            leadingIcon={<CameraShutterIcon size={18} color={colors.mist} />}
+            leadingIcon={CameraShutterIcon}
             onPress={onScanMeal}
             style={styles.addButton}
             accessibilityHint="Opens the camera or photo library. Recognition runs on this device."
           />
-          <PrimaryButton
+          <Button
             label="Enter Meal"
             variant="secondary"
-            leadingIcon={<PencilNoteIcon size={18} color={colors.moss} />}
+            leadingIcon={PencilNoteIcon}
             onPress={onEnterMeal}
             style={styles.addButton}
             accessibilityHint="Type what you ate or choose it from the food list."
@@ -79,95 +79,91 @@ export function MealHistorySheet({
         </View>
       }
     >
-      <View style={styles.card}>
-        <Text style={styles.sectionCaps}>YOUR WORLD FROM RECENT MEALS</Text>
+      <Card>
+        <SectionLabel>YOUR WORLD FROM RECENT MEALS</SectionLabel>
         <View style={styles.badgeGrid}>
           {summary.badges.map((badge) => {
-            const toneColor = badge.favorable ? colors.moss : colors.lava;
+            const tone = badge.favorable ? 'good' : 'bad';
+            const iconColor = colors.tone[tone].fg;
             return (
-              <View
+              <Card
                 key={badge.id}
-                style={[
-                  styles.badge,
-                  {
-                    backgroundColor: badge.favorable
-                      ? 'rgba(95, 168, 107, 0.14)'
-                      : 'rgba(196, 90, 42, 0.13)',
-                  },
-                ]}
+                variant="inset"
+                tone={tone}
+                style={styles.badge}
                 accessible
                 accessibilityLabel={`${badge.label}: ${badge.level}, ${badge.scorePct} percent`}
               >
                 <View style={styles.badgeTop}>
                   {badge.id === 'water' ? (
-                    <WaterDropIcon size={13} color={colors.water} />
+                    <WaterDropIcon size={14} color={iconColor} />
                   ) : badge.id === 'lava' ? (
-                    <VolcanoIcon size={13} color={toneColor} />
+                    <VolcanoIcon size={14} color={iconColor} />
                   ) : (
-                    <SproutCrestIcon size={13} color={toneColor} />
+                    <SproutCrestIcon size={14} color={iconColor} />
                   )}
-                  <Text style={styles.badgeLabel}>{badge.label}</Text>
+                  <AppText variant="captionStrong">{badge.label}</AppText>
                 </View>
-                <Text style={[styles.badgeValue, { color: toneColor }]}>
+                <AppText variant="numeric" tone={tone}>
                   {badge.level} · {badge.scorePct}%
-                </Text>
-              </View>
+                </AppText>
+              </Card>
             );
           })}
         </View>
-        <Text style={styles.caption}>{summary.caption}</Text>
+        <AppText variant="caption" tone="secondary">
+          {summary.caption}
+        </AppText>
         {summary.legacyNote ? (
-          <Text style={styles.caption}>{summary.legacyNote}</Text>
+          <AppText variant="caption" tone="secondary">
+            {summary.legacyNote}
+          </AppText>
         ) : null}
-      </View>
+      </Card>
 
-      <Text style={styles.sectionCaps}>MEAL HISTORY</Text>
+      <SectionLabel>MEAL HISTORY</SectionLabel>
 
       {rows.length === 0 ? (
-        <View style={styles.emptyCard} accessibilityLabel="No meals logged yet">
-          <View style={styles.emptyIcon}>
-            <SproutCrestIcon size={26} color={colors.moss} />
-          </View>
-          <Text style={styles.emptyTitle}>No meals yet</Text>
-          <Text style={styles.emptyBody}>
-            Scan a meal photo or enter a meal below. Each one appears here with what it did to
-            your land, water, wildlife, and air.
-          </Text>
-        </View>
+        <EmptyState
+          icon={SproutCrestIcon}
+          title="No meals yet"
+          body="Scan a meal photo or enter a meal below. Each one appears here with what it did to your land, water, wildlife, and air."
+          accessibilityLabel="No meals logged yet"
+        />
       ) : (
         <View style={styles.list}>
           {rows.map((row) => {
             const confirming = pendingRemoveId === row.id;
             return (
-              <View key={row.id} style={styles.mealCard}>
+              <Card key={row.id}>
                 <View accessible accessibilityLabel={row.accessibilityLabel} style={styles.mealMain}>
                   <View style={styles.mealHeader}>
-                    <Text style={styles.mealName} numberOfLines={2}>
+                    <AppText variant="subheading" numberOfLines={2} style={styles.mealName}>
                       {row.name}
-                    </Text>
-                    <View style={styles.sourcePill}>
-                      <Text style={styles.sourcePillText}>{row.sourceLabel}</Text>
-                    </View>
+                    </AppText>
+                    <Badge label={row.sourceLabel} tone="neutral" />
                   </View>
-                  <Text style={styles.mealMeta}>
+                  <AppText variant="caption" tone="secondary">
                     {row.timeLabel}
                     {row.weightPct > 0
                       ? ` · counts ${row.weightPct}% now`
                       : ' · no longer counts'}
-                  </Text>
+                  </AppText>
                   {row.countedAs ? (
-                    <Text style={styles.mealMeta}>
+                    <AppText variant="caption" tone="secondary">
                       Counted as {row.countedAs}
                       {row.isNeutralEstimate ? ' (an average, balanced meal)' : ''}
-                    </Text>
+                    </AppText>
                   ) : null}
                   {row.chips.length > 0 && !row.isNeutralEstimate ? (
-                    <Text style={styles.mealChips}>{row.chips.join(' · ')}</Text>
+                    <AppText variant="captionStrong" tone="good">
+                      {row.chips.join(' · ')}
+                    </AppText>
                   ) : null}
                 </View>
 
                 <View style={styles.impactBlock}>
-                  <Text style={styles.impactCaps}>EFFECT ON YOUR WORLD</Text>
+                  <SectionLabel>EFFECT ON YOUR WORLD</SectionLabel>
                   <ImpactChips
                     badges={row.impactBadges}
                     emptyLabel={
@@ -179,18 +175,23 @@ export function MealHistorySheet({
                 </View>
 
                 <View style={styles.actionsRow}>
-                  <Pressable
+                  <Button
+                    label="Change food"
+                    accessibilityLabel={`Change food for ${row.name}`}
+                    variant="secondary"
+                    size="sm"
                     onPress={() => {
                       setPendingRemoveId(null);
                       onCorrectMeal(row.id);
                     }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Change food for ${row.name}`}
-                    style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.actionText}>Change food</Text>
-                  </Pressable>
-                  <Pressable
+                  />
+                  <Button
+                    label={confirming ? 'Tap again to remove' : 'Remove'}
+                    accessibilityLabel={
+                      confirming ? `Confirm remove ${row.name}` : `Remove ${row.name}`
+                    }
+                    variant={confirming ? 'danger' : 'ghost'}
+                    size="sm"
                     onPress={() => {
                       if (confirming) {
                         setPendingRemoveId(null);
@@ -199,22 +200,9 @@ export function MealHistorySheet({
                         setPendingRemoveId(row.id);
                       }
                     }}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      confirming ? `Confirm remove ${row.name}` : `Remove ${row.name}`
-                    }
-                    style={({ pressed }) => [
-                      styles.actionBtn,
-                      confirming && styles.actionBtnDanger,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={[styles.actionText, confirming && styles.actionTextDanger]}>
-                      {confirming ? 'Tap again to remove' : 'Remove'}
-                    </Text>
-                  </Pressable>
+                  />
                 </View>
-              </View>
+              </Card>
             );
           })}
         </View>
@@ -226,174 +214,47 @@ export function MealHistorySheet({
 const styles = StyleSheet.create({
   addRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: spacing.sm,
   },
   addButton: {
     flex: 1,
-    paddingHorizontal: 10,
-  },
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 8,
-  },
-  sectionCaps: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-    letterSpacing: 1.1,
-    color: colors.ash,
+    paddingHorizontal: spacing.sm,
   },
   badgeGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: spacing.sm,
   },
   badge: {
     width: '48%',
     flexGrow: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: radii.sm,
-    gap: 3,
   },
   badgeTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-  },
-  badgeLabel: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11.5,
-    color: colors.ink,
-  },
-  badgeValue: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
-  },
-  caption: {
-    fontFamily: fonts.body,
-    fontSize: 12.5,
-    lineHeight: 17.5,
-    color: colors.ash,
-  },
-  emptyCard: {
-    alignItems: 'center',
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    paddingVertical: 22,
-    paddingHorizontal: 18,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 8,
-  },
-  emptyIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: 'rgba(95, 168, 107, 0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    fontFamily: fonts.displaySoft,
-    fontSize: 19,
-    color: colors.ink,
-  },
-  emptyBody: {
-    fontFamily: fonts.body,
-    fontSize: 13.5,
-    lineHeight: 19.5,
-    color: colors.ash,
-    textAlign: 'center',
+    gap: spacing.xs,
   },
   list: {
-    gap: 10,
-  },
-  mealCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 9,
+    gap: spacing.md,
   },
   mealMain: {
-    gap: 2,
+    gap: spacing.xxs,
   },
   mealHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: spacing.sm,
   },
   mealName: {
     flex: 1,
-    fontFamily: fonts.bodyBold,
-    fontSize: 15.5,
-    color: colors.ink,
-  },
-  sourcePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(47, 107, 79, 0.12)',
-  },
-  sourcePillText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10.5,
-    color: colors.moss,
-  },
-  mealMeta: {
-    fontFamily: fonts.body,
-    fontSize: 12.5,
-    color: colors.ash,
-  },
-  mealChips: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12,
-    color: colors.mossOlive,
   },
   impactBlock: {
-    gap: 6,
-  },
-  impactCaps: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10,
-    letterSpacing: 1,
-    color: colors.ash,
+    gap: spacing.sm - 2,
   },
   actionsRow: {
     flexDirection: 'row',
-    gap: 8,
-  },
-  actionBtn: {
-    minHeight: touch.min,
-    paddingHorizontal: 12,
-    borderRadius: radii.sm,
-    backgroundColor: colors.mist,
-    borderWidth: 1,
-    borderColor: 'rgba(47, 107, 79, 0.22)',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionBtnDanger: {
-    backgroundColor: 'rgba(224, 122, 95, 0.14)',
-    borderColor: colors.coral,
-  },
-  actionText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    color: colors.moss,
-  },
-  actionTextDanger: {
-    color: colors.lava,
-  },
-  pressed: {
-    opacity: 0.84,
-    transform: [{ scale: 0.97 }],
+    gap: spacing.sm,
   },
 });

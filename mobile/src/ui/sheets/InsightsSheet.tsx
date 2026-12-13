@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import type { InsightsSnapshot } from '../../bridge/messages';
 import {
@@ -10,7 +10,15 @@ import {
   WILDLIFE_ROSTER,
   type HabitatDomainId,
 } from '../../insights/insightsModel';
-import { colors, fonts, radii } from '../../theme/tokens';
+import {
+  borderWidth,
+  colors,
+  habitatColor,
+  radii,
+  spacing,
+  terrainColor,
+  type ToneName,
+} from '../../theme';
 import {
   DomainHabitatIcon,
   MountainIcon,
@@ -18,6 +26,19 @@ import {
   WaterDropIcon,
 } from '../Icons';
 import { SimpleLineChart, type ChartSeries } from '../charts/SimpleLineChart';
+import {
+  AppText,
+  Badge,
+  Card,
+  Chip,
+  EmptyState,
+  Gem,
+  ProgressBar,
+  SectionHeading,
+  SectionLabel,
+  StatTile,
+} from '../kit';
+import { balanceTone } from '../statusTone';
 import { BotanicalPondSection } from './BotanicalPondSection';
 import { BottomSheet } from './BottomSheet';
 
@@ -28,6 +49,13 @@ type Props = {
 };
 
 type ChartFilter = 'all' | HabitatDomainId;
+
+const HABITAT_TONE: Record<HabitatDomainId, ToneName> = {
+  land: 'good',
+  water: 'info',
+  amphibious: 'warn',
+  sky: 'neutral',
+};
 
 export function InsightsSheet({ visible, snapshot, onClose }: Props) {
   const [chartFilter, setChartFilter] = useState<ChartFilter>('all');
@@ -75,12 +103,12 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
       color: string;
       dash?: string;
     }[] = [
-      { id: 'forest', label: 'Forest', color: colors.moss },
-      { id: 'meadow', label: 'Meadow', color: colors.meadow, dash: '6 3' },
-      { id: 'water', label: 'Water', color: colors.water, dash: '4 3' },
-      { id: 'mountain', label: 'Mountain', color: '#6E675F', dash: '8 3' },
-      { id: 'dirt', label: 'Dirt', color: colors.earth, dash: '3 3' },
-      { id: 'lava', label: 'Lava', color: colors.lava, dash: '2 3' },
+      { id: 'forest', label: 'Forest', color: terrainColor.forest },
+      { id: 'meadow', label: 'Meadow', color: terrainColor.meadow, dash: '6 3' },
+      { id: 'water', label: 'Water', color: terrainColor.water, dash: '4 3' },
+      { id: 'mountain', label: 'Mountain', color: terrainColor.mountain, dash: '8 3' },
+      { id: 'dirt', label: 'Dirt', color: terrainColor.dirt, dash: '3 3' },
+      { id: 'lava', label: 'Lava', color: terrainColor.lava, dash: '2 3' },
     ];
 
     return baseChannels
@@ -96,12 +124,7 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
       .filter((s) => s.id !== 'mountain' || s.values.some((v) => v > 0));
   }, [vm.timeSeries]);
 
-  const healthColor =
-    vm.health.status === 'Thriving'
-      ? colors.moss
-      : vm.health.status === 'Balanced'
-        ? colors.earth
-        : colors.lava;
+  const healthTone = balanceTone(vm.health.status);
 
   return (
     <BottomSheet
@@ -112,84 +135,66 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
       disclaimer="Illustrative food-web simulation — world state is the single source of truth; not a personal carbon or clinical advisor."
     >
       {!vm.hasWorldData ? (
-        <View style={styles.waitingCard}>
-          <SproutCrestIcon size={22} color={colors.moss} />
-          <Text style={styles.waitingTitle}>Syncing live biosphere…</Text>
-          <Text style={styles.waitingSub}>
-            Exact counts appear as soon as the 3D world emits its first tick.
-          </Text>
-        </View>
+        <EmptyState
+          icon={SproutCrestIcon}
+          title="Syncing live biosphere…"
+          body="Exact counts appear as soon as the 3D world emits its first tick."
+        />
       ) : (
         <>
           {/* Summary Wildlife & Habitat Overview Card */}
-          <View style={styles.heroCard}>
+          <Card>
             <View style={styles.heroHeaderRow}>
-              <View>
-                <Text style={styles.sectionCaps}>WILDLIFE SUMMARY</Text>
-                <Text style={styles.heroBigNumber}>
+              <View style={styles.heroTitleCol}>
+                <SectionLabel>WILDLIFE SUMMARY</SectionLabel>
+                <AppText variant="display">
                   {vm.totalWildlife}{' '}
-                  <Text style={styles.heroBigUnit}>Total Animals</Text>
-                </Text>
+                  <AppText variant="label" tone="secondary">
+                    Total Animals
+                  </AppText>
+                </AppText>
               </View>
-              <View
-                style={[
-                  styles.healthBadge,
-                  { backgroundColor: `${healthColor}18` },
-                ]}
-              >
-                <Text style={[styles.healthBadgeText, { color: healthColor }]}>
+              <Card variant="inset" tone={healthTone} style={styles.healthBadge}>
+                <AppText variant="numeric" tone={healthTone}>
                   {vm.health.status} · {vm.health.score}%
-                </Text>
-                <Text style={styles.seasonMeta}>
+                </AppText>
+                <AppText variant="caption">
                   {vm.health.season} · Day {vm.health.day}
-                </Text>
-              </View>
+                </AppText>
+              </Card>
             </View>
 
             <View style={styles.domainSummaryGrid}>
               {vm.domains.map((d) => (
-                <View key={d.id} style={styles.domainSummaryCell}>
-                  <DomainHabitatIcon
-                    domain={d.id}
-                    size={16}
-                    color={d.accent}
-                  />
-                  <Text style={styles.domainSummaryCount}>{d.totalCount}</Text>
-                  <Text style={styles.domainSummaryLabel}>{d.label}</Text>
-                </View>
+                <StatTile
+                  key={d.id}
+                  align="center"
+                  compact
+                  style={styles.domainSummaryCell}
+                  leading={<DomainHabitatIcon domain={d.id} size={18} color={d.accent} />}
+                  value={d.totalCount}
+                  label={d.label}
+                />
               ))}
             </View>
-          </View>
+          </Card>
 
           {/* 14-Species Roster Grouped by Habitat Domain */}
-          <Text style={styles.sectionHeading}>Wildlife by Habitat (14 Species)</Text>
-          <View style={styles.domainsStack}>
+          <SectionHeading>Wildlife by Habitat (14 Species)</SectionHeading>
+          <View style={styles.stack}>
             {vm.domains.map((domain) => (
-              <View key={domain.id} style={styles.domainCard}>
+              <Card key={domain.id}>
                 <View style={styles.domainCardHeader}>
-                  <View
-                    style={[
-                      styles.domainIconOrb,
-                      { backgroundColor: `${domain.accent}16` },
-                    ]}
-                  >
-                    <DomainHabitatIcon
-                      domain={domain.id}
-                      size={17}
-                      color={domain.accent}
-                    />
-                  </View>
+                  <Gem tone={HABITAT_TONE[domain.id]} size={40}>
+                    {(color) => <DomainHabitatIcon domain={domain.id} size={18} color={color} />}
+                  </Gem>
                   <View style={styles.domainTitleCol}>
-                    <Text style={styles.domainTitle}>{domain.label}</Text>
-                    <Text style={styles.domainSubtitle}>{domain.subtitle}</Text>
+                    <AppText variant="subheading">{domain.label}</AppText>
+                    <AppText variant="caption" tone="secondary">
+                      {domain.subtitle}
+                    </AppText>
                   </View>
-                  <View style={styles.domainTotalPill}>
-                    <Text
-                      style={[styles.domainTotalText, { color: domain.accent }]}
-                    >
-                      {domain.totalCount}
-                    </Text>
-                  </View>
+                  <AppText variant="numericLarge">{domain.totalCount}</AppText>
                 </View>
 
                 <View style={styles.speciesList}>
@@ -200,56 +205,39 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
                         : 0;
                     return (
                       <View key={sp.id} style={styles.speciesRow}>
-                        <View
-                          style={[
-                            styles.speciesDot,
-                            { backgroundColor: sp.color },
-                          ]}
-                        />
+                        <View style={[styles.swatch, { backgroundColor: sp.color }]} />
                         <View style={styles.speciesInfo}>
                           <View style={styles.speciesTopLine}>
-                            <Text style={styles.speciesName}>{sp.label}</Text>
-                            <Text style={styles.speciesRole}>
+                            <AppText variant="label">{sp.label}</AppText>
+                            <AppText variant="caption" tone="secondary" style={styles.speciesRole}>
                               {sp.reportedByWorld ? sp.role : `${sp.role} · 0 in patch`}
-                            </Text>
+                            </AppText>
                           </View>
-                          <View style={styles.speciesBarTrack}>
-                            <View
-                              style={[
-                                styles.speciesBarFill,
-                                {
-                                  width: `${barPct}%`,
-                                  backgroundColor: sp.color,
-                                },
-                              ]}
-                            />
-                          </View>
+                          <ProgressBar value={barPct} color={sp.color} size="sm" />
                         </View>
-                        <Text
-                          style={[
-                            styles.speciesCount,
-                            sp.count === 0 && styles.speciesCountZero,
-                          ]}
+                        <AppText
+                          variant="numeric"
+                          tone={sp.count === 0 ? 'secondary' : 'primary'}
+                          align="right"
+                          style={styles.speciesCount}
                         >
                           {sp.count}
-                        </Text>
+                        </AppText>
                       </View>
                     );
                   })}
                 </View>
-              </View>
+              </Card>
             ))}
           </View>
 
           {/* Land & Water Cover Breakdown (Forest, Meadow/Grass, Water, Mountain, Dirt, Lava) */}
-          <Text style={styles.sectionHeading}>Land & Water Breakdown</Text>
-          <View style={styles.terrainCard}>
+          <SectionHeading>Land & Water Breakdown</SectionHeading>
+          <Card>
             <View style={styles.terrainHeader}>
-              <View style={styles.terrainHeaderIcons}>
-                <MountainIcon size={16} color={colors.moss} />
-                <WaterDropIcon size={15} color={colors.water} />
-              </View>
-              <Text style={styles.sectionCaps}>SURFACE COVER SHARES</Text>
+              <MountainIcon size={16} color={habitatColor.land} />
+              <WaterDropIcon size={15} color={habitatColor.water} />
+              <SectionLabel>SURFACE COVER SHARES</SectionLabel>
             </View>
 
             {/* Stacked proportional bar */}
@@ -270,23 +258,18 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
 
             <View style={styles.terrainGrid}>
               {vm.terrain.map((t) => (
-                <View key={t.id} style={styles.terrainCell}>
+                <Card key={t.id} variant="inset" style={styles.terrainCell}>
                   <View style={styles.terrainCellTop}>
-                    <View
-                      style={[
-                        styles.terrainSwatch,
-                        { backgroundColor: t.color },
-                      ]}
-                    />
-                    <Text style={styles.terrainLabel}>{t.label}</Text>
+                    <View style={[styles.swatch, { backgroundColor: t.color }]} />
+                    <AppText variant="captionStrong" numberOfLines={1} style={styles.terrainLabel}>
+                      {t.label}
+                    </AppText>
                   </View>
-                  <Text style={[styles.terrainPct, { color: t.color }]}>
-                    {t.percent}%
-                  </Text>
-                </View>
+                  <AppText variant="numericLarge">{t.percent}%</AppText>
+                </Card>
               ))}
             </View>
-          </View>
+          </Card>
 
           {/* Botanical Diversity (45 Catalog Species) & Pond Oxygen Health */}
           <BotanicalPondSection
@@ -297,12 +280,8 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
 
           {/* Impact Over Time — Multi-Series Growth Charts */}
           <View style={styles.chartsHeaderRow}>
-            <Text style={styles.sectionHeading}>Impact Over Time</Text>
-            <View style={styles.timePill}>
-              <Text style={styles.timePillText}>
-                t = {Math.round(vm.simTime)}s
-              </Text>
-            </View>
+            <SectionHeading>Impact Over Time</SectionHeading>
+            <Badge tone="neutral" label={`t = ${Math.round(vm.simTime)}s`} />
           </View>
 
           <View style={styles.filterRow}>
@@ -311,35 +290,19 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
                 { id: 'all', label: 'Top Active' },
                 ...HABITAT_DOMAINS.map((d) => ({ id: d.id, label: d.label })),
               ] as { id: ChartFilter; label: string }[]
-            ).map((tab) => {
-              const selected = chartFilter === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => setChartFilter(tab.id)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={`Filter population chart by ${tab.label}`}
-                  style={[
-                    styles.filterChip,
-                    selected && styles.filterChipActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      selected && styles.filterChipTextActive,
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            ).map((tab) => (
+              <Chip
+                key={tab.id}
+                label={tab.label}
+                selected={chartFilter === tab.id}
+                onPress={() => setChartFilter(tab.id)}
+                accessibilityLabel={`Filter population chart by ${tab.label}`}
+              />
+            ))}
           </View>
 
           {vm.timeSeries.length > 1 ? (
-            <View style={styles.chartsStack}>
+            <View style={styles.stack}>
               <SimpleLineChart
                 label="Wildlife Populations"
                 subtitle="Exact headcount trajectory over simulation time"
@@ -353,23 +316,23 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
               />
             </View>
           ) : (
-            <View style={styles.waitingCard}>
-              <Text style={styles.waitingSub}>
+            <Card>
+              <AppText variant="body" tone="secondary" align="center">
                 Growth charts populate after the first few simulation samples.
-              </Text>
-            </View>
+              </AppText>
+            </Card>
           )}
 
           {/* Recent Causes Cascade Card */}
-          <Text style={styles.sectionHeading}>Recent Causes</Text>
-          <View style={styles.causesCard}>
+          <SectionHeading>Recent Causes</SectionHeading>
+          <Card>
             {vm.callouts.length === 0 ? (
               <View style={styles.causeRow}>
-                <SproutCrestIcon size={18} color={colors.leaf} />
-                <Text style={styles.causeEmpty}>
+                <SproutCrestIcon size={18} color={colors.tone.good.fg} />
+                <AppText variant="body" tone="secondary" style={styles.causeEmpty}>
                   Adjust your diet or apply meal/exercise attributes to watch
                   ecological cascades unfold here.
-                </Text>
+                </AppText>
               </View>
             ) : (
               [...vm.callouts]
@@ -384,16 +347,16 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
                     ]}
                   >
                     <View style={styles.causeBadgeRow}>
-                      <SproutCrestIcon size={14} color={colors.moss} />
-                      <Text style={styles.causeTime}>
+                      <SproutCrestIcon size={14} color={colors.tone.good.fg} />
+                      <AppText variant="captionStrong" tone="info">
                         t = {Math.round(c.at)}s
-                      </Text>
+                      </AppText>
                     </View>
-                    <Text style={styles.causeText}>{c.text}</Text>
+                    <AppText variant="body">{c.text}</AppText>
                   </View>
                 ))
             )}
-          </View>
+          </Card>
         </>
       )}
     </BottomSheet>
@@ -401,355 +364,131 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
-  waitingCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    alignItems: 'center',
-    gap: 6,
-  },
-  waitingTitle: {
-    fontFamily: fonts.displaySoft,
-    fontSize: 17,
-    color: colors.ink,
-  },
-  waitingSub: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    color: colors.ash,
-    textAlign: 'center',
-  },
-  heroCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 12,
+  stack: {
+    gap: spacing.md,
   },
   heroHeaderRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: spacing.sm,
   },
-  sectionCaps: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10.5,
-    letterSpacing: 1.1,
-    color: colors.ash,
-  },
-  heroBigNumber: {
-    fontFamily: fonts.display,
-    fontSize: 30,
-    color: colors.ink,
-    fontVariant: ['tabular-nums'],
-    marginTop: 2,
-  },
-  heroBigUnit: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 14,
-    color: colors.ash,
+  heroTitleCol: {
+    flexShrink: 1,
   },
   healthBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.md,
     alignItems: 'flex-end',
-    gap: 2,
-  },
-  healthBadgeText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12.5,
-    fontVariant: ['tabular-nums'],
-  },
-  seasonMeta: {
-    fontFamily: fonts.body,
-    fontSize: 11,
-    color: colors.ash,
+    paddingVertical: spacing.sm,
   },
   domainSummaryGrid: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: spacing.xs + 2,
   },
   domainSummaryCell: {
     flex: 1,
-    alignItems: 'center',
-    paddingVertical: 9,
-    borderRadius: radii.md,
-    backgroundColor: colors.mist,
-    gap: 2,
-  },
-  domainSummaryCount: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 17,
-    color: colors.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  domainSummaryLabel: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11,
-    color: colors.ash,
-  },
-  sectionHeading: {
-    fontFamily: fonts.displaySoft,
-    fontSize: 18,
-    color: colors.ink,
-    marginTop: 4,
-  },
-  domainsStack: {
-    gap: 10,
-  },
-  domainCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 10,
+    paddingHorizontal: spacing.xxs,
   },
   domainCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-  },
-  domainIconOrb: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: spacing.md,
   },
   domainTitleCol: {
     flex: 1,
-    gap: 1,
-  },
-  domainTitle: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 15,
-    color: colors.ink,
-  },
-  domainSubtitle: {
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: colors.ash,
-  },
-  domainTotalPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: colors.mist,
-  },
-  domainTotalText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14,
-    fontVariant: ['tabular-nums'],
+    gap: spacing.xxs,
   },
   speciesList: {
-    gap: 8,
+    gap: spacing.sm + 2,
   },
   speciesRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: spacing.sm + 2,
   },
-  speciesDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
+  swatch: {
+    width: 10,
+    height: 10,
+    borderRadius: 3,
+    borderWidth: borderWidth.hairline,
+    borderColor: colors.border.strong,
   },
   speciesInfo: {
     flex: 1,
-    gap: 4,
+    gap: spacing.xs,
   },
   speciesTopLine: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'baseline',
-  },
-  speciesName: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13.5,
-    color: colors.ink,
+    gap: spacing.sm,
   },
   speciesRole: {
-    fontFamily: fonts.body,
-    fontSize: 11,
-    color: colors.ash,
-  },
-  speciesBarTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(92, 83, 76, 0.12)',
-    overflow: 'hidden',
-  },
-  speciesBarFill: {
-    height: '100%',
-    borderRadius: 3,
+    flexShrink: 1,
   },
   speciesCount: {
-    minWidth: 30,
-    textAlign: 'right',
-    fontFamily: fonts.bodyBold,
-    fontSize: 15,
-    color: colors.deep,
-    fontVariant: ['tabular-nums'],
-  },
-  speciesCountZero: {
-    color: colors.ash,
-    opacity: 0.65,
-  },
-  terrainCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 10,
+    minWidth: 32,
   },
   terrainHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-  },
-  terrainHeaderIcons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
+    gap: spacing.xs,
   },
   stackedBar: {
-    height: 12,
-    borderRadius: 6,
+    height: 14,
+    borderRadius: radii.pill,
     flexDirection: 'row',
     overflow: 'hidden',
-    backgroundColor: 'rgba(92, 83, 76, 0.14)',
+    backgroundColor: colors.surface.track,
   },
   terrainGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: spacing.sm,
   },
   terrainCell: {
     width: '30%',
     minWidth: 92,
     flexGrow: 1,
-    padding: 9,
-    borderRadius: radii.sm,
-    backgroundColor: colors.mist,
-    gap: 3,
   },
   terrainCellTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-  },
-  terrainSwatch: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    gap: spacing.xs + 1,
   },
   terrainLabel: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11.5,
-    color: colors.ink,
-  },
-  terrainPct: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 16,
-    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   chartsHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  timePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(47, 107, 79, 0.12)',
-  },
-  timePillText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11.5,
-    color: colors.moss,
-    fontVariant: ['tabular-nums'],
-  },
   filterRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
-  },
-  filterChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-  },
-  filterChipActive: {
-    backgroundColor: colors.moss,
-    borderColor: colors.moss,
-  },
-  filterChipText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12,
-    color: colors.moss,
-  },
-  filterChipTextActive: {
-    color: colors.mist,
-  },
-  chartsStack: {
-    gap: 10,
-  },
-  causesCard: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 8,
+    gap: spacing.sm,
   },
   causeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: spacing.md,
   },
   causeEmpty: {
     flex: 1,
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.ash,
   },
   causeItem: {
-    gap: 4,
-    paddingVertical: 4,
+    gap: spacing.xs,
+    paddingVertical: spacing.xs,
   },
   causeItemBorder: {
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(47, 107, 79, 0.16)',
+    paddingTop: spacing.md,
+    borderTopWidth: borderWidth.hairline,
+    borderTopColor: colors.border.subtle,
   },
   causeBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-  },
-  causeTime: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-    color: colors.water,
-    fontVariant: ['tabular-nums'],
-  },
-  causeText: {
-    fontFamily: fonts.body,
-    fontSize: 13.5,
-    lineHeight: 19.5,
-    color: colors.ink,
+    gap: spacing.xs + 1,
   },
 });

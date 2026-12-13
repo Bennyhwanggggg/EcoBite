@@ -49,6 +49,7 @@ import {
   type GameSession,
   type SerializedGameSession,
 } from './sim';
+import { installWorldTheme } from './ui/fontFaces';
 import { setHudText } from './ui/overlay';
 
 const PREVIEW_SHOWCASE_ATTRIBUTES: AttributeVector = {
@@ -149,6 +150,8 @@ function start(): void {
     postToShell({ type: 'world:error', message: 'Missing #app root' });
     return;
   }
+
+  installWorldTheme(document);
 
   const { mode: initialMode, debug, perf } = parseInitialParams();
   if (debug) {

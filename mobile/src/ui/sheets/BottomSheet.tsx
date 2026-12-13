@@ -1,33 +1,39 @@
 import type { ReactNode } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, fonts, radii, spacing, touch } from '../../theme/tokens';
+import {
+  borderWidth,
+  colors,
+  elevation,
+  radii,
+  spacing,
+  type ToneName,
+} from '../../theme';
 import { SproutCrestIcon } from '../Icons';
+import { AppText, Button, Card, Gem } from '../kit';
 
 type Props = {
   visible: boolean;
   title: string;
   subtitle?: string;
-  accentColor?: string;
+  /** Colour of the header emblem. */
+  tone?: ToneName;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   disclaimer?: string;
 };
 
+/**
+ * The paper sheet every secondary screen opens in: emblem, title, a Done
+ * button, scrolling content, and an optional pinned footer for the main action.
+ */
 export function BottomSheet({
   visible,
   title,
   subtitle,
-  accentColor = colors.moss,
+  tone = 'good',
   onClose,
   children,
   footer,
@@ -53,36 +59,32 @@ export function BottomSheet({
         <View
           style={[
             styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, spacing.md) },
+            { paddingBottom: Math.max(insets.bottom, spacing.lg) },
           ]}
           accessibilityViewIsModal
         >
           <View style={styles.handle} />
           <View style={styles.header}>
-            <View
-              style={[
-                styles.emblem,
-                { backgroundColor: `${accentColor}18`, borderColor: `${accentColor}38` },
-              ]}
-            >
-              <SproutCrestIcon size={18} color={accentColor} />
-            </View>
+            <Gem tone={tone} size={44}>
+              {(color) => <SproutCrestIcon size={20} color={color} />}
+            </Gem>
             <View style={styles.headerText}>
-              <Text style={styles.title}>{title}</Text>
-              {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+              <AppText variant="title" accessibilityRole="header">
+                {title}
+              </AppText>
+              {subtitle ? (
+                <AppText variant="body" tone="secondary">
+                  {subtitle}
+                </AppText>
+              ) : null}
             </View>
-            <Pressable
-              onPress={onClose}
-              style={({ pressed }) => [
-                styles.closePill,
-                pressed && { opacity: 0.8 },
-              ]}
-              accessibilityRole="button"
+            <Button
+              label="Done"
               accessibilityLabel="Close"
-              hitSlop={8}
-            >
-              <Text style={[styles.closeText, { color: accentColor }]}>Done</Text>
-            </Pressable>
+              variant="secondary"
+              size="sm"
+              onPress={onClose}
+            />
           </View>
 
           <ScrollView
@@ -93,9 +95,11 @@ export function BottomSheet({
           >
             {children}
             {disclaimer ? (
-              <View style={styles.disclaimerBox}>
-                <Text style={styles.disclaimer}>{disclaimer}</Text>
-              </View>
+              <Card variant="inset">
+                <AppText variant="caption" tone="secondary">
+                  {disclaimer}
+                </AppText>
+              </Card>
             ) : null}
           </ScrollView>
 
@@ -113,70 +117,36 @@ const styles = StyleSheet.create({
   },
   scrim: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: colors.scrim,
+    backgroundColor: colors.surface.scrim,
   },
   sheet: {
     maxHeight: '89%',
-    backgroundColor: colors.mist,
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: colors.surface.sheet,
+    borderTopLeftRadius: radii.xl,
+    borderTopRightRadius: radii.xl,
     paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderColor: 'rgba(47, 107, 79, 0.18)',
+    borderTopWidth: borderWidth.regular,
+    borderColor: colors.surface.card,
+    ...elevation.overlay,
   },
   handle: {
     alignSelf: 'center',
-    width: 42,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.ash,
-    opacity: 0.3,
+    width: 44,
+    height: 5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.border.strong,
     marginBottom: spacing.sm,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.sm,
-    gap: 12,
-  },
-  emblem: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
+    paddingBottom: spacing.md,
+    gap: spacing.md,
   },
   headerText: {
     flex: 1,
-    gap: 3,
-  },
-  title: {
-    fontFamily: fonts.display,
-    fontSize: 25,
-    lineHeight: 30,
-    color: colors.ink,
-  },
-  subtitle: {
-    fontFamily: fonts.body,
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: colors.ash,
-  },
-  closePill: {
-    minHeight: touch.min,
-    minWidth: touch.min,
-    paddingHorizontal: 12,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(47, 107, 79, 0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14,
+    gap: spacing.xxs,
   },
   body: {
     flexGrow: 0,
@@ -184,26 +154,14 @@ const styles = StyleSheet.create({
   bodyContent: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.xs,
-    paddingBottom: spacing.md,
-    gap: 12,
+    paddingBottom: spacing.lg,
+    gap: spacing.md,
   },
   footer: {
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(47, 107, 79, 0.14)',
+    paddingTop: spacing.md,
+    borderTopWidth: borderWidth.hairline,
+    borderTopColor: colors.border.subtle,
     gap: spacing.sm,
-  },
-  disclaimerBox: {
-    marginTop: 4,
-    padding: 10,
-    borderRadius: radii.sm,
-    backgroundColor: 'rgba(92, 83, 76, 0.07)',
-  },
-  disclaimer: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.ash,
   },
 });
