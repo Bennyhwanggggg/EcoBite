@@ -30,6 +30,7 @@ Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stac
 - **An environment is generated once per game instance.** Only the confirmed reset in settings draws a new seed. A change to the ecology rules is a new generator version, never an edit to a shipped one.
 - Separate **render loop** (`requestAnimationFrame` / Three.js) from **simulation tick** so UI jank does not stall ecology logic (and vice versa).
 - Camera: touch orbit/pan/zoom around the sphere; clamp extremes so players cannot lose the world or clip through it.
+- **The camera moves only because of a gesture or a camera control.** A drag keeps the grabbed ground under the finger at every zoom; a tap, a selection, a resume or a world update never moves it; any glide comes from the finger's own release speed and ends quickly. Tuning lives in one file, `mobile/world/src/render/cameraTuning.ts`.
 - Never block the JS/UI thread on long simulation steps — chunk work or use workers when the shell allows.
 - Pause or throttle the renderer when the app backgrounds; dispose geometries/materials/textures on teardown paths that will not resume soon.
 
