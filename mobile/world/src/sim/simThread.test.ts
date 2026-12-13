@@ -92,4 +92,42 @@ describe('sim thread commands', () => {
     const perTrim = trimBytes / animals.length;
     expect(Math.round(perTrim * herd)).toBeLessThan(Math.round(perFull * herd));
   });
+
+  it('a kill is in the picture, and fields the renderer does not read are left behind', () => {
+    const state = fresh();
+    const created = runSimCommand(state, {
+      op: 'create',
+      seed: 11,
+      stamp: { nowMs: 1_000, localHour: 11 },
+    });
+    (created.session.state as unknown as { carcasses: Record<string, unknown>[] }).carcasses = [
+      {
+        id: 'kill-1',
+        speciesId: 'frog',
+        x: 1,
+        y: 2,
+        z: 3,
+        heading: 0.4,
+        scale: 0.8,
+        ttl: 6,
+        duration: 12,
+        secretTimer: 99,
+      },
+    ];
+    state.lastBucket = -1;
+    const snap = runSimCommand(state, { op: 'pull' }, { forceSnapshot: true }).snapshot;
+    expect(snap?.carcasses).toEqual([
+      {
+        id: 'kill-1',
+        speciesId: 'frog',
+        x: 1,
+        y: 2,
+        z: 3,
+        heading: 0.4,
+        scale: 0.8,
+        ttl: 6,
+        duration: 12,
+      },
+    ]);
+  });
 });

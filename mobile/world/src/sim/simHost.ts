@@ -298,6 +298,22 @@ export function createSimHost(
 }
 
 function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisualSnapshot | null): GameSession {
+  const state: GameSession['state'] & { carcasses?: NonNullable<WorldVisualSnapshot['carcasses']> } = {
+    ...session.state,
+    effectiveAttributes: carry.effectiveAttributes,
+    rngState: carry.rngState,
+    nextEntitySeq: carry.nextEntitySeq,
+    nextFloraSeq: carry.nextFloraSeq,
+    pendingImpulse: carry.pendingImpulse,
+    migrationTimers: carry.migrationTimers,
+    landCover: carry.landCover,
+    entities: patchAnimals(session.state.entities, snapshot?.entities),
+    terrain: snapshot?.terrain ?? session.state.terrain,
+    floraStands: snapshot?.floraStands ?? session.state.floraStands,
+    pondState: snapshot?.pondState ?? session.state.pondState,
+    marineState: snapshot?.marineState ?? session.state.marineState,
+  };
+  if (snapshot?.carcasses && snapshot.carcasses.length > 0) state.carcasses = snapshot.carcasses;
   return {
     ...session,
     simTime: carry.simTime,
@@ -306,21 +322,7 @@ function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisual
     attributes: carry.attributes,
     effectiveAttributes: carry.effectiveAttributes,
     timeAccumulator: carry.timeAccumulator,
-    state: {
-      ...session.state,
-      effectiveAttributes: carry.effectiveAttributes,
-      rngState: carry.rngState,
-      nextEntitySeq: carry.nextEntitySeq,
-      nextFloraSeq: carry.nextFloraSeq,
-      pendingImpulse: carry.pendingImpulse,
-      migrationTimers: carry.migrationTimers,
-      landCover: carry.landCover,
-      entities: patchAnimals(session.state.entities, snapshot?.entities),
-      terrain: snapshot?.terrain ?? session.state.terrain,
-      floraStands: snapshot?.floraStands ?? session.state.floraStands,
-      pondState: snapshot?.pondState ?? session.state.pondState,
-      marineState: snapshot?.marineState ?? session.state.marineState,
-    },
+    state,
   };
 }
 

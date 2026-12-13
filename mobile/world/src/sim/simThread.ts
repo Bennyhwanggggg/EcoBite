@@ -7,7 +7,11 @@
  */
 import type { AttributeVector } from '../attributes/types';
 import { readStandingConditions, type StandingConditions } from '../insights/standingNotices';
-import { gameSessionToVisualSnapshot, type WorldVisualSnapshot } from '../render/simAdapter';
+import {
+  gameSessionToVisualSnapshot,
+  type VisualCarcass,
+  type WorldVisualSnapshot,
+} from '../render/simAdapter';
 import {
   advanceSessionToWallClock,
   applyDiet,
@@ -169,6 +173,44 @@ function viewOf(session: GameSession): SimView {
   };
 }
 
+/**
+ * The posted picture. This is the only place that chooses which animal fields and which
+ * carcass fields the renderer and the inspector receive. Add a field here when one of
+ * those starts reading it. Do not spread the whole entity or the whole carcass.
+ */
+export function visualPicture(session: GameSession, snap: WorldVisualSnapshot): WorldVisualSnapshot {
+  if (snap.entities) {
+    snap.entities = snap.entities.map((entity) => visualAnimal(entity) as AnimalEntity);
+  }
+  const carcasses = visualCarcasses(session);
+  if (carcasses.length > 0) snap.carcasses = carcasses;
+  return snap;
+}
+
+function visualCarcasses(session: GameSession): VisualCarcass[] {
+  const list = (session.state as { carcasses?: readonly Record<string, unknown>[] }).carcasses;
+  if (!list || list.length === 0) return [];
+  return list.map(visualCarcass);
+}
+
+function visualCarcass(raw: Record<string, unknown>): VisualCarcass {
+  return {
+    id: typeof raw.id === 'string' ? raw.id : '',
+    speciesId: typeof raw.speciesId === 'string' ? raw.speciesId : '',
+    x: numberOrZero(raw.x),
+    y: numberOrZero(raw.y),
+    z: numberOrZero(raw.z),
+    heading: numberOrZero(raw.heading),
+    scale: numberOrZero(raw.scale),
+    ttl: numberOrZero(raw.ttl),
+    duration: numberOrZero(raw.duration),
+  };
+}
+
+function numberOrZero(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
 export function visualAnimal(entity: AnimalEntity): VisualAnimal {
   const activity = (entity as { activity?: unknown }).activity;
   return {
@@ -225,9 +267,7 @@ function takeSnapshot(
   const bucket = Math.floor(session.simTime * 10);
   if (!force && bucket === state.lastBucket) return null;
   state.lastBucket = bucket;
-  const snap = gameSessionToVisualSnapshot(session, { immediate });
-  snap.entities = snap.entities?.map((entity) => visualAnimal(entity) as AnimalEntity);
-  return snap;
+  return visualPicture(session, gameSessionToVisualSnapshot(session, { immediate }));
 }
 
 function requireSession(state: SimWorkerState): GameSession {
