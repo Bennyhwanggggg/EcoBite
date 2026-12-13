@@ -632,11 +632,22 @@ export function createWorld(
       syncSphericalSkyAndLights();
     },
     selectCreature: (entityId: string | null) => inspector.selectEntity(entityId),
+    /**
+     * How an animal is drawn now, or what is left of a kill (`carcass-<animal id>`).
+     * Null when nothing is drawn for that id.
+     */
+    drawnAnimal: (entityId: string) => {
+      const agent = animals.getAgentById(entityId);
+      return agent ? { speciesId: agent.speciesId, action: agent.actionState } : null;
+    },
     tapCreatureAt: (clientX: number, clientY: number) =>
       inspector.tapAtClientPoint(clientX, clientY),
     getSelectedCreature: () => inspector.getSelectedViewModel(),
     /** Colour of the selection ring's inner band, as `rrggbb`. */
     selectionRingColor: () => inspector.getRingColorHex(),
+    /** Where the selected creature's card lands if the creature were at this screen point. */
+    inspectorCardBoxAt: (clientX: number, clientY: number) =>
+      inspector.layoutCardAt(clientX, clientY),
     speciesCounts: () => {
       const out: Record<string, number> = {};
       for (const s of RENDER_ANIMAL_SPECIES) {

@@ -26,6 +26,7 @@ import {
   FoodScanIcon,
   GearIcon,
   HeartLeafIcon,
+  JournalIcon,
   LeafPairIcon,
   MoonCrescentIcon,
   PawIcon,
@@ -33,8 +34,14 @@ import {
 } from './Icons';
 import {
   buildHudTopStatusModel,
+  HUD_DOCK_ITEMS,
+  HUD_DOCK_LABEL_INSET,
+  HUD_DOCK_LABEL_MIN_SCALE,
+  HUD_DOCK_MARGIN,
+  HUD_DOCK_PADDING,
   HUD_ZOOM_CONTROLS,
   resolveHudTopBarDensity,
+  type HudDockItemId,
 } from './hudModel';
 import {
   AppText,
@@ -55,7 +62,11 @@ export type SheetId =
   | 'health'
   | 'insights'
   | 'settings'
-  | 'events';
+  | 'events'
+  | 'journal'
+  | 'milestones'
+  | 'field-guide'
+  | 'unlocks';
 
 type Props = {
   insights: InsightsSnapshot | null;
@@ -64,17 +75,13 @@ type Props = {
   onOpen: (sheet: SheetId) => void;
 };
 
-const DOCK_ITEMS: {
-  id: SheetId;
-  label: string;
-  icon: IconComponent;
-  tone: ToneName;
-}[] = [
-  { id: 'meals', label: 'Meals', icon: LeafPairIcon, tone: 'good' },
-  { id: 'food', label: 'Food Scan', icon: FoodScanIcon, tone: 'warn' },
-  { id: 'health', label: 'Health Sync', icon: HeartLeafIcon, tone: 'info' },
-  { id: 'insights', label: 'Insights', icon: ChartBarsIcon, tone: 'neutral' },
-];
+const DOCK_ART: Record<HudDockItemId, { icon: IconComponent; tone: ToneName }> = {
+  meals: { icon: LeafPairIcon, tone: 'good' },
+  food: { icon: FoodScanIcon, tone: 'warn' },
+  health: { icon: HeartLeafIcon, tone: 'info' },
+  insights: { icon: ChartBarsIcon, tone: 'neutral' },
+  journal: { icon: JournalIcon, tone: 'warn' },
+};
 
 /**
  * Minimal in-world HUD overlay.
@@ -225,7 +232,7 @@ export function HudChrome({
         </View>
       </View>
 
-      {/* Bottom dock: the four places a player can go */}
+      {/* Bottom dock: the five places a player can go */}
       <View
         pointerEvents="box-none"
         style={[
@@ -234,23 +241,27 @@ export function HudChrome({
         ]}
       >
         <View style={styles.dock}>
-          {DOCK_ITEMS.map((item) => {
-            const Icon = item.icon;
+          {HUD_DOCK_ITEMS.map((item) => {
+            const { icon: Icon, tone } = DOCK_ART[item.id];
             return (
               <Pressable
                 key={item.id}
                 onPress={() => onOpen(item.id)}
                 style={({ pressed }) => [styles.dockItem, pressed && styles.pressed]}
                 accessibilityRole="button"
-                accessibilityLabel={item.label}
+                accessibilityLabel={item.accessibilityLabel}
               >
-                <Gem tone={item.tone} size={touch.min}>
+                <Gem tone={tone} size={touch.min}>
                   {(color) => <Icon size={21} color={color} />}
                 </Gem>
+                {/* A label is never cut off: at a large system font it shrinks to fit its slot. */}
                 <AppText
                   variant="captionStrong"
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={HUD_DOCK_LABEL_MIN_SCALE}
                   maxFontSizeMultiplier={fontScaleLimit.hud}
+                  style={styles.dockLabel}
                 >
                   {item.label}
                 </AppText>
@@ -312,15 +323,15 @@ const useStyles = themedStyles((colors) =>
     },
     bottomArea: {
       position: 'absolute',
-      left: spacing.md,
-      right: spacing.md,
+      left: HUD_DOCK_MARGIN,
+      right: HUD_DOCK_MARGIN,
       bottom: 0,
     },
     dock: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: spacing.sm,
+      paddingHorizontal: HUD_DOCK_PADDING,
       paddingVertical: spacing.sm,
       borderRadius: radii.xl,
       backgroundColor: colors.surface.hud,
@@ -334,6 +345,11 @@ const useStyles = themedStyles((colors) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: spacing.xs,
+    },
+    dockLabel: {
+      alignSelf: 'stretch',
+      textAlign: 'center',
+      paddingHorizontal: HUD_DOCK_LABEL_INSET,
     },
     pressed: {
       opacity: motion.press.opacity,

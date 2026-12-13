@@ -42,9 +42,19 @@ vi.mock('react-native-webview', () => buildMockWebViewComponent(createMockWebVie
 
 const { createEmptyShellSave, flushAutosaveQueue, loadShellSave, resetAutosaveStateForTests, SAVE_KEY } =
   await import('../persistence/autosave');
+const { resetProgressionStoreForTests } = await import('../persistence/progressionStore');
 const { useGameController } = await import('./useGameController');
 
 type Controller = ReturnType<typeof useGameController>;
+
+/**
+ * Rows about meals and the world. The Journal files a row of its own when a meal
+ * earns something (the first meal always does); `journalController.test.tsx`
+ * covers those.
+ */
+function worldRows(log: EventLog) {
+  return log.events.filter((e) => e.category !== 'journal');
+}
 
 const LAVA = 'Lava scars are spreading — pollution and extractive pressure are stressing habitat.';
 const POLLUTION_UP = 'Pollution rose — flowers fade and lava scars can expand.';
@@ -165,6 +175,7 @@ describe('game controller event log', () => {
     storage.reset();
     appState.reset();
     resetAutosaveStateForTests();
+    resetProgressionStoreForTests();
     bridgeDown = false;
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 6, 9, 0, 0));
@@ -290,7 +301,7 @@ describe('game controller event log', () => {
       ctrl.logMeal({ ...mealWith({}), name: 'Plain rice', source: 'photo' });
     });
 
-    const rows = ctrl.eventLog.events;
+    const rows = worldRows(ctrl.eventLog);
     expect(rows.map((e) => e.category)).toEqual(['meal', 'meal', 'meal']);
     expect(rows.map((e) => e.count)).toEqual([1, 1, 1]);
     expect(rows.map((e) => e.ref)).toEqual(ctrl.meals.map((m) => `meal:${m.id}`));
@@ -298,7 +309,9 @@ describe('game controller event log', () => {
     expect(rows[1]!.text).toMatch(/^Test meal \(manual entry\): Carbon \/ Lava \+\d+\.$/);
     expect(rows[2]!.text).toMatch(/^Plain rice \(photo scan\): Carbon \/ Lava −\d+\.$/);
     expect(rows[0]!.at).toBe(ctrl.meals[0]!.at);
-    expect(countUnreadEvents(ctrl.eventLog)).toBe(3);
+    // The three meals, and two Journal rows: one for the first meal, and one for
+    // the first photo scan after a manual entry ("Both ways").
+    expect(countUnreadEvents(ctrl.eventLog)).toBe(5);
 
     // The row says what the Meals sheet says for that meal.
     const impacts = computeMealImpacts(ctrl.meals, ctrl.legacyBaseline);
@@ -308,7 +321,7 @@ describe('game controller event log', () => {
     }
 
     await flushAutosaveQueue();
-    expect((await loadShellSave())?.eventLog.events.map((e) => e.ref)).toEqual(
+    expect(worldRows((await loadShellSave())!.eventLog).map((e) => e.ref)).toEqual(
       rows.map((e) => e.ref),
     );
   });
@@ -319,7 +332,7 @@ describe('game controller event log', () => {
     await act(async () => {
       ctrl.logMeal({ ...mealWith({}), name: 'Mystery stew', match: 'neutral' });
     });
-    expect(ctrl.eventLog.events.map((e) => e.text)).toEqual([
+    expect(worldRows(ctrl.eventLog).map((e) => e.text)).toEqual([
       'Mystery stew (manual entry): no noticeable change to your world.',
     ]);
   });
@@ -335,7 +348,7 @@ describe('game controller event log', () => {
       ctrl.logMeal({ ...mealWith({ pollution: 0 }), name: 'Garden salad' });
     });
     const [grill, salad] = ctrl.meals;
-    const saladBefore = ctrl.eventLog.events[1]!.text;
+    const saladBefore = worldRows(ctrl.eventLog)[1]!.text;
     await act(async () => {
       ctrl.setSheet('events');
       ctrl.setSheet(null);
@@ -345,9 +358,9 @@ describe('game controller event log', () => {
       expect(ctrl.removeMeal(grill!.id)).toBe(true);
     });
 
-    expect(ctrl.eventLog.events.map((e) => e.ref)).toEqual([`meal:${salad!.id}`]);
+    expect(worldRows(ctrl.eventLog).map((e) => e.ref)).toEqual([`meal:${salad!.id}`]);
     // The salad is now measured against a world without the grill.
-    const saladAfter = ctrl.eventLog.events[0]!.text;
+    const saladAfter = worldRows(ctrl.eventLog)[0]!.text;
     expect(saladAfter).not.toBe(saladBefore);
     expect(saladAfter).toBe(
       describeMealEvent(salad!, computeMealImpacts(ctrl.meals, null).get(salad!.id)!.badges),
@@ -376,7 +389,7 @@ describe('game controller event log', () => {
     });
 
     const after = ctrl.eventLog.events[0]!;
-    expect(ctrl.eventLog.events.map((e) => e.category)).toEqual(['meal', 'land']);
+    expect(worldRows(ctrl.eventLog).map((e) => e.category)).toEqual(['meal', 'land']);
     expect(after).toMatchObject({ id: before.id, at: before.at, seq: before.seq, ref: before.ref });
     expect(after.text).not.toContain('no noticeable change');
     expect(after.text).toBe(
@@ -402,13 +415,13 @@ describe('game controller event log', () => {
     await act(async () => {
       ctrl.logMeal(mealWith({ pollution: NEUTRAL_ATTRIBUTES.pollution + 0.05 }));
     });
-    expect(ctrl.eventLog.events.map((e) => e.category)).toEqual(['meal']);
+    expect(worldRows(ctrl.eventLog).map((e) => e.category)).toEqual(['meal']);
 
     lavaWorld.callouts = [{ id: 'lava-101', at: 101, text: LAVA }];
     await act(async () => {
       ctrl.onWorldMessage({ type: 'world:insights', snapshot: { ...lavaWorld, simTime: 101 } });
     });
-    expect(ctrl.eventLog.events.map((e) => [e.category, e.count])).toEqual([
+    expect(worldRows(ctrl.eventLog).map((e) => [e.category, e.count])).toEqual([
       ['meal', 1],
       ['land', 1],
     ]);
@@ -473,7 +486,7 @@ describe('game controller event log', () => {
       expect(ctrl.eventLog).toEqual(firstPlay);
       expect(countUnreadEvents(ctrl.eventLog)).toBe(1);
     }
-    expect(storage.getItemCalls).toBe(4);
+    expect(storage.getItemCallsFor(SAVE_KEY)).toBe(4);
 
     // What reaches the save is the same history too.
     await act(async () => {
@@ -486,7 +499,7 @@ describe('game controller event log', () => {
   it('reads the save once per launch: play, background, resume and reset never read it again', async () => {
     storeSaveWithLog(threeRowLog());
     await mountController();
-    expect(storage.getItemCalls).toBe(1);
+    expect(storage.getItemCallsFor(SAVE_KEY)).toBe(1);
 
     await enterPlay();
     await act(async () => {
@@ -512,7 +525,7 @@ describe('game controller event log', () => {
     });
     await flushAutosaveQueue();
     expect(ctrl.eventLog.events).toEqual([]);
-    expect(storage.getItemCalls).toBe(1);
+    expect(storage.getItemCallsFor(SAVE_KEY)).toBe(1);
 
     // The OS can rebuild the screen in the same JS session. It starts with an empty
     // log of its own, so the one read it does brings back the saved history once.
@@ -520,7 +533,7 @@ describe('game controller event log', () => {
     harness = null;
     storeSaveWithLog(threeRowLog());
     await mountController();
-    expect(storage.getItemCalls).toBe(2);
+    expect(storage.getItemCallsFor(SAVE_KEY)).toBe(2);
     expect(ctrl.eventLog).toEqual(threeRowLog());
   });
 

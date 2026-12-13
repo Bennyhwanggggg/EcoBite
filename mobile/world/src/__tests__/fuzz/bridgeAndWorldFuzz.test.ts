@@ -103,6 +103,7 @@ function assertFiniteCamera(
 }
 
 describe('Fuzz Suite 3B: 3D Spherical World Simulation, Camera & Creature Inspector Fuzzing', () => {
+  // Usually about 20s. A busy runner has been seen at 35s, past the 30s default.
   it('fuzzes 2,500+ ecological simulation ticks, starvation/predation extremes & 24h–365d offline catch-up with 0 NaNs', () => {
     const rng = createSeededRng(0xec0_572e55);
     let session = createSession(20261130);
@@ -195,7 +196,7 @@ describe('Fuzz Suite 3B: 3D Spherical World Simulation, Camera & Creature Inspec
         expect(Number.isFinite(e.position.z)).toBe(true);
       }
     }
-  });
+  }, 120_000);
 
   it('fuzzes 1,050+ randomized mobile touch/swipe/pinch/pointercancel/creature-tap gestures across 360°, ±90° poles, and 180° antipode', () => {
     const rng = createSeededRng(0x360_910be);

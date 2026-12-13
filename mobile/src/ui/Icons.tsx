@@ -422,3 +422,52 @@ export function MinusIcon({ size = 18, color }: IconProps) {
     </Svg>
   );
 }
+
+/** An open notebook with a sprig on the page: the Journal. */
+export function JournalIcon({ size = 20, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 6.4C10.2 5.2 7.6 4.8 4 5.2V18.2C7.6 17.8 10.2 18.2 12 19.4C13.8 18.2 16.4 17.8 20 18.2V5.2C16.4 4.8 13.8 5.2 12 6.4Z"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+      />
+      <Path d="M12 6.4V19.4" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Path
+        d="M14.6 14.2C14.6 11.8 15.9 10.3 17.6 9.9C17.7 12.1 16.6 13.8 14.6 14.2Z"
+        fill={color}
+        fillOpacity={0.3}
+        stroke={color}
+        strokeWidth={1.3}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+/** Growth rings in a cut trunk: what the Journal counts progress in. */
+export function RingsIcon({ size = 18, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={1.8} />
+      <Circle cx={12} cy={12} r={5.4} stroke={color} strokeWidth={1.5} />
+      <Circle cx={12} cy={12} r={1.9} fill={color} />
+    </Svg>
+  );
+}
+
+/** A padlock, for something not yet earned. */
+export function LockIcon({ size = 16, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={5.5} y={10.5} width={13} height={9.5} rx={2.4} stroke={color} strokeWidth={1.8} />
+      <Path
+        d="M8.5 10.5V8C8.5 6.07 10.07 4.5 12 4.5C13.93 4.5 15.5 6.07 15.5 8V10.5"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}

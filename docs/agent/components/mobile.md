@@ -34,16 +34,16 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Run the ecosystem step on a worker that keeps the session (14 files) (PR #71). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
+- **2026-12-13** — Pan the frame gate once around an aged globe (1 files) (PR #66). Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
+- **2026-12-13** — Draw a herd with one instanced mesh per shared part (3 files) (PR #68). Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
+- **2026-12-13** — Keep the creature inspector card whole on screen at every edge (5 files) (PR #64). Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
+- **2026-12-13** — Add the Journal: weekly goals, milestones, ranks and a field guide (45 files) (PR #73). Touched components: mobile. Top path buckets: mobile (41), docs (3), AGENTS.md (1). Re-read AGENTS.md index + component notes before follow-up work.
+- **2026-12-13** — Give the 2,500-tick fuzz test two minutes (2 files) (PR #74). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Stream the APK bundle when checking the perf-log marker (2 files) (PR #70). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Show tree crowns on the title preview while the world is in winter. (7 files) (PR #60). Touched components: mobile. Top path buckets: mobile (6), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Make a drag move the ground the finger covers, and stop the camera moving on its own (16 files) (PR #61). Touched components: mobile. Top path buckets: mobile (15), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Invalidate the Android release bundle when the perf flag changes (9 files) (PR #62). Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Stop the event history from being added to itself, and repair saves where it was (10 files) (PR #63). Touched components: mobile. Top path buckets: mobile (9), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Spread flora updates across three frames (3 files) (PR #58). Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Add a dark theme and a Light, Dark or system choice in Settings (71 files) (PR #57). Touched components: mobile. Top path buckets: mobile (60), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Log frame times from a release build when the perf env is set (2 files) (PR #56). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Draw each animal with one mesh per joint and pose only the rigs on screen (12 files) (PR #55). Touched components: mobile. Top path buckets: mobile (11), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Remove the "Living Biosphere" badge and the drag-and-pinch hint from the title screen (2 files) (PR #54). Touched components: mobile. Top path buckets: docs (1), mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Give EcoBite a game-like design system and adopt it across the app (84 files) (PR #53). Touched components: mobile. Top path buckets: mobile (73), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-10** — Regenerate the embedded world bundle after #51 (1 files) (PR #52). Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

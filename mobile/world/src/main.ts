@@ -23,30 +23,19 @@ import {
   STANDING_NOTICE_ID_PREFIX,
   STANDING_NOTICE_TEXT,
   nextStandingNotice,
-  readStandingConditions,
   type StandingConditions,
 } from './insights/standingNotices';
 import type { CameraMode } from './render/cameraControls';
 import { createWorld } from './render/createWorld';
 import { RENDER_HORIZONTAL_SCALE } from './render/palette';
-import { gameSessionToVisualSnapshot } from './render/simAdapter';
 import type { BiomeFocusTarget } from './render/terrain';
 import {
-  advanceSessionToWallClock,
-  applyDiet,
-  applyFood,
-  applyHealth,
-  createSession,
-  deserializeSession,
   MIN_OFFLINE_CATCHUP_SEC,
-  populationCounts,
   RealTimeSimClock,
   serializeSession,
-  setAttributes,
   stageForaging,
   stageHunt,
   terrainEnvironmentIdentity,
-  tick,
   type StagedForaging,
   type StagedHunt,
   type DayCycleState,
@@ -54,6 +43,8 @@ import {
   type GameSession,
   type SerializedGameSession,
 } from './sim';
+import { createSimHost } from './sim/simHost';
+import type { CatchUpStats } from './sim/simThread';
 import { applyWorldScheme, installWorldTheme } from './ui/fontFaces';
 import { setHudText } from './ui/overlay';
 import { normalizeScheme, type ColorScheme } from './ui/worldTheme';
@@ -79,6 +70,9 @@ declare global {
       setEnabled: (enabled: boolean) => void;
     };
     __ecobiteHandlesCamera?: boolean;
+    /** `worker` when the sim step runs off the main thread. */
+    __ecobiteSimThread?: 'worker' | 'main';
+    __ecobiteSimThreadReason?: string;
     __ecobiteDebug?: {
       getSession: () => GameSession;
       /**
@@ -91,22 +85,31 @@ declare global {
         worldsGenerated: number;
       };
       getDayCycle: () => DayCycleState;
-      setLocalHourOverride: (hour: number | null) => void;
-      simulateOfflineSeconds: (seconds: number) => {
-        elapsedWallSec: number;
-        cpuDurationMs: number;
-        integratedSubsteps: number;
-      };
-      applyDiet: (attrs: AttributeVector) => void;
-      applyFood: (attrs: Partial<AttributeVector>) => void;
-      applyHealth: (attrs: Partial<AttributeVector>) => void;
-      advanceSeconds: (seconds: number) => void;
-      /** Sets up a hunt from animals already in the world and points the camera at it. */
-      stageHunt: (options?: Parameters<typeof stageHunt>[1]) => Omit<StagedHunt, 'session'> | null;
+      /** Resolves when shell messages and sim commands already queued have finished. */
+      idle: () => Promise<void>;
+      setLocalHourOverride: (hour: number | null) => Promise<void>;
+      /**
+       * Install a session built on this thread (a staged hunt or forage) into the worker.
+       * Resolves with the session the worker is now running.
+       */
+      replaceSession: (session: GameSession) => Promise<GameSession>;
+      simulateOfflineSeconds: (seconds: number) => Promise<CatchUpStats>;
+      applyDiet: (attrs: AttributeVector) => Promise<void>;
+      applyFood: (attrs: Partial<AttributeVector>) => Promise<void>;
+      applyHealth: (attrs: Partial<AttributeVector>) => Promise<void>;
+      advanceSeconds: (seconds: number) => Promise<void>;
+      /**
+       * Sets up a hunt from animals already in the world and points the camera at it.
+       * Resolves once the sim thread is running the staged world, or with null if no hunt
+       * could be staged.
+       */
+      stageHunt: (
+        options?: Parameters<typeof stageHunt>[1],
+      ) => Promise<Omit<StagedHunt, 'session'> | null>;
       /** Sets up a plant eater beside a plant in fruit and points the camera at it. */
       stageForaging: (
         options?: Parameters<typeof stageForaging>[1],
-      ) => Omit<StagedForaging, 'session'> | null;
+      ) => Promise<Omit<StagedForaging, 'session'> | null>;
     };
   }
 }
@@ -210,51 +213,72 @@ function start(): void {
   const simClock = new RealTimeSimClock(Date.now());
   let loadedFromSavedSession = false;
 
-  const stampSessionClock = (s: GameSession, nowMs: number): GameSession => {
+  /** Counts resets. Nothing else may start a new game instance. */
+  let instanceEpoch = 0;
+  /** Counts worlds generated from a seed since boot, as opposed to restored from a save. */
+  let worldsGenerated = 0;
+  let lastSave = 0;
+  let lastInsights = 0;
+  let prevAttrs: AttributeVector | null = null;
+  /** When true, sim tick + interval autosave/insights stop (PRD: pause when backgrounded). */
+  let simPaused = false;
+  let lastHandledRaw: unknown = null;
+  const callouts: InsightCallout[] = [];
+  /** Shell messages and debug commands hold the live step so a diet is still frame-0 when it is read. */
+  let shellChain: Promise<unknown> = Promise.resolve();
+
+  const currentStamp = (nowMs: number) => {
     const cycle = simClock.getDayCycle({
       nowMs,
       previewShowcase:
         world.getMode() === 'preview' && simClock.getOverrideLocalHour() === null,
     });
-    return {
-      ...s,
-      lastSimulatedAtMs: nowMs,
-      localHour: cycle.localHour,
-    };
+    return { nowMs, localHour: cycle.localHour };
   };
 
-  let session: GameSession = stampSessionClock(
-    initialMode === 'preview'
-      ? createSession(world.seed, PREVIEW_SHOWCASE_ATTRIBUTES)
-      : createSession(world.seed),
-    simClock.getLastSimulatedAtMs(),
-  );
-  world.applySnapshot(gameSessionToVisualSnapshot(session, { immediate: true }));
+  // The worker keeps the session. A frame sends dt and gets a picture back only when the
+  // 10 Hz visual bucket changes, not a copy of the session.
+  const host = createSimHost({
+    onSnapshot: (snapshot) => {
+      const snapStart = performance.now();
+      world.applySnapshot(snapshot);
+      window.__ecobiteSnapMs = performance.now() - snapStart;
+    },
+    onStep: (tickMs) => {
+      window.__ecobiteSimMs = tickMs;
+    },
+    onThread: (mode, reason) => {
+      window.__ecobiteSimThread = mode;
+      window.__ecobiteSimThreadReason = reason;
+      console.info(`EcoBitePerf sim thread=${mode} reason=${reason}`);
+      postToShell({ type: 'world:simThread', simThread: mode, reason });
+    },
+  });
 
-  /** Counts resets. Nothing else may start a new game instance. */
-  let instanceEpoch = 0;
-  /** Counts worlds generated from a seed since boot, as opposed to restored from a save. */
-  let worldsGenerated = 0;
-  const generateSession = (seed: number, attrs?: AttributeVector): GameSession => {
+  const sessionNow = (): GameSession => host.getSession();
+
+  const generateOwned = async (seed: number, attrs: AttributeVector | undefined, nowMs: number) => {
     worldsGenerated += 1;
-    return createSession(seed, attrs);
-  };
-  let lastSave = 0;
-  let lastInsights = 0;
-  let lastVisualBucket = -1;
-  let prevAttrs: AttributeVector | null = { ...session.attributes };
-  /** When true, sim tick + interval autosave/insights stop (PRD: pause when backgrounded). */
-  let simPaused = false;
-  let lastHandledRaw: unknown = null;
-  const callouts: InsightCallout[] = [];
-
-  const syncVisual = (opts?: { immediate?: boolean }) => {
-    world.applySnapshot(gameSessionToVisualSnapshot(session, opts));
-    lastVisualBucket = Math.floor(session.simTime * 10);
+    const reply = await host.dispatch({
+      op: 'create',
+      seed,
+      attrs,
+      stamp: currentStamp(nowMs),
+      includeSession: true,
+    });
+    return reply.session ?? sessionNow();
   };
 
-  const emitAutosave = (nowMs = Date.now()) => {
-    session = stampSessionClock(session, nowMs);
+  const emitAutosave = async (nowMs = Date.now()) => {
+    const reply = await host.dispatch({
+      op: 'stamp',
+      stamp: currentStamp(nowMs),
+      includeSession: true,
+    });
+    // The stamp runs after any step already in flight and returns that session.
+    // Never serialize the picture of the world, which has dropped the animals' timers.
+    const session = reply.session;
+    if (!session) return;
     const blob = serializeSession(session, { nowMs });
     cacheSessionLocally(session);
     postToShell({
@@ -263,11 +287,11 @@ function start(): void {
     });
   };
 
-  const maybePushCallout = (id: string, text: string): boolean => {
+  const maybePushCallout = (id: string, text: string, simTime: number): boolean => {
     const last = callouts[callouts.length - 1];
-    const cooled = !last || session.simTime - last.at >= 12;
+    const cooled = !last || simTime - last.at >= 12;
     if (!cooled) return false;
-    callouts.push({ id, at: session.simTime, text });
+    callouts.push({ id, at: simTime, text });
     if (callouts.length > 20) callouts.shift();
     return true;
   };
@@ -278,9 +302,10 @@ function start(): void {
    */
   const noteTimeAway = (elapsedSec: number) => {
     if (!isReportableAbsence(elapsedSec)) return;
+    const simTime = sessionNow().simTime;
     callouts.push({
-      id: `${AWAY_NOTICE_ID_PREFIX}-${Math.floor(session.simTime)}`,
-      at: session.simTime,
+      id: `${AWAY_NOTICE_ID_PREFIX}-${Math.floor(simTime)}`,
+      at: simTime,
       text: AWAY_NOTICE_TEXT,
     });
     if (callouts.length > 20) callouts.shift();
@@ -289,7 +314,11 @@ function start(): void {
   /** State notices already raised. They are raised again only after the state has ended. */
   let announced: StandingConditions = { ...NO_STANDING_CONDITIONS };
 
-  const emitInsights = () => {
+  const emitInsights = async (known?: GameSession) => {
+    const session =
+      known ??
+      (await host.dispatch({ op: 'pull', includeSession: true })).session ??
+      sessionNow();
     const baseline = prevAttrs;
     if (baseline) {
       const deltas: { key: keyof AttributeVector; delta: number }[] = (
@@ -326,6 +355,7 @@ function start(): void {
         maybePushCallout(
           `${top.key}-${Math.floor(session.simTime * 10)}`,
           textByKey[top.key],
+          session.simTime,
         );
       } else {
         const notice = nextStandingNotice(session, announced);
@@ -334,6 +364,7 @@ function start(): void {
           maybePushCallout(
             `${STANDING_NOTICE_ID_PREFIX[notice]}-${Math.floor(session.simTime)}`,
             STANDING_NOTICE_TEXT[notice],
+            session.simTime,
           )
         ) {
           announced[notice] = true;
@@ -351,7 +382,7 @@ function start(): void {
     });
   };
 
-  const onShellMessage = (event: Event) => {
+  const onShellMessage = async (event: Event) => {
     try {
       const msgEvent = event as MessageEvent;
       if (
@@ -404,49 +435,46 @@ function start(): void {
 
         // With no saved session the shell still names the instance's environment, so a
         // session that was lost or discarded comes back on the same planet.
-        const environmentSeed = sanitizeSeed(message.environment?.seed) ?? session.worldSeed;
+        const environmentSeed = sanitizeSeed(message.environment?.seed) ?? sessionNow().worldSeed;
+        let loaded: GameSession;
         if (message.session == null) {
           loadedFromSavedSession = false;
           announced = { ...NO_STANDING_CONDITIONS };
           ensureWorldForSeed(environmentSeed, simPaused);
-          session = stampSessionClock(
-            generateSession(
-              environmentSeed,
-              startingAttributes(message.attributes) ??
-                (world.getMode() === 'preview' ? PREVIEW_SHOWCASE_ATTRIBUTES : undefined),
-            ),
+          loaded = await generateOwned(
+            environmentSeed,
+            startingAttributes(message.attributes) ??
+              (world.getMode() === 'preview' ? PREVIEW_SHOWCASE_ATTRIBUTES : undefined),
             nowMs,
           );
         } else {
           loadedFromSavedSession = true;
-          let restored = deserializeSession(message.session);
-          // A state the world was already in when it was saved has been reported before.
-          announced = readStandingConditions(restored);
-          ensureWorldForSeed(restored.worldSeed, simPaused);
           const savedAnchorMs =
-            restored.lastSimulatedAtMs ??
+            message.session.lastSimulatedAtMs ??
             (typeof message.savedAtMs === 'number' && Number.isFinite(message.savedAtMs)
               ? message.savedAtMs
               : undefined);
-
-          if (world.getMode() === 'play' && savedAnchorMs !== undefined) {
-            const catchUp = advanceSessionToWallClock(restored, {
-              lastSimulatedAtMs: savedAnchorMs,
-              nowMs,
-            });
-            restored = catchUp.session;
-            caughtUpSec = catchUp.elapsedWallSec;
-          }
-          session = stampSessionClock(restored, nowMs);
+          ensureWorldForSeed(message.session.worldSeed, simPaused);
+          const reply = await host.dispatch({
+            op: 'restore',
+            serialized: message.session,
+            catchUp: world.getMode() === 'play' && savedAnchorMs !== undefined,
+            savedAnchorMs,
+            stamp: currentStamp(nowMs),
+            includeSession: true,
+          });
+          // Conditions already true in the save were reported before the catch-up.
+          if (reply.announced) announced = reply.announced;
+          caughtUpSec = reply.catchUp?.elapsedWallSec ?? 0;
+          loaded = reply.session ?? sessionNow();
         }
 
         simClock.syncAnchor(nowMs);
-        prevAttrs = { ...session.attributes };
+        prevAttrs = { ...loaded.attributes };
         noteTimeAway(caughtUpSec);
-        syncVisual({ immediate: true });
-        emitInsights();
+        await emitInsights(loaded);
         if (world.getMode() === 'play' && caughtUpSec >= 10) {
-          emitAutosave(nowMs);
+          await emitAutosave(nowMs);
         }
       }
 
@@ -456,44 +484,65 @@ function start(): void {
         typeof message.attributes === 'object' &&
         !Array.isArray(message.attributes)
       ) {
+        const current = sessionNow();
         const safeAttrs = clampAttributeVector({
-          ...session.attributes,
+          ...current.attributes,
           ...message.attributes,
         });
         const immediate =
           Boolean(message.immediate) ||
           (world.getMode() === 'preview' && !loadedFromSavedSession && !message.source);
 
-        if (immediate && !loadedFromSavedSession && session.simTime < 0.25) {
+        let next = current;
+        if (immediate && !loadedFromSavedSession && current.simTime < 0.25) {
           // A world that has not started yet opens already settled on its first diet. The seed
           // is kept, so this is the same environment, and it is skipped when nothing differs.
-          if (!sameAttributes(session.attributes, safeAttrs)) {
-            session = generateSession(session.worldSeed, safeAttrs);
-            prevAttrs = { ...session.attributes };
-            syncVisual({ immediate: true });
+          if (!sameAttributes(current.attributes, safeAttrs)) {
+            next = await generateOwned(current.worldSeed, safeAttrs, Date.now());
+            prevAttrs = { ...next.attributes };
           }
         } else if (message.source === 'food') {
-          session = applyFood(session, safeAttrs, { immediate });
-          syncVisual();
+          const reply = await host.dispatch({
+            op: 'applyFood',
+            attrs: safeAttrs,
+            immediate,
+            includeSession: true,
+          });
+          next = reply.session ?? sessionNow();
         } else if (message.source === 'health') {
-          session = applyHealth(session, safeAttrs, { immediate });
-          syncVisual();
+          const reply = await host.dispatch({
+            op: 'applyHealth',
+            attrs: safeAttrs,
+            immediate,
+            includeSession: true,
+          });
+          next = reply.session ?? sessionNow();
         } else if (message.source === 'diet') {
-          session = applyDiet(session, safeAttrs, { immediate });
-          syncVisual();
+          const reply = await host.dispatch({
+            op: 'applyDiet',
+            attrs: safeAttrs,
+            immediate,
+            includeSession: true,
+          });
+          next = reply.session ?? sessionNow();
         } else {
-          session = setAttributes(session, safeAttrs, { immediate });
-          syncVisual(immediate ? { immediate: true } : undefined);
+          const reply = await host.dispatch({
+            op: 'setAttributes',
+            attrs: safeAttrs,
+            immediate,
+            includeSession: true,
+          });
+          next = reply.session ?? sessionNow();
         }
 
-        emitInsights();
+        await emitInsights(next);
         if (world.getMode() === 'play') {
-          emitAutosave();
+          await emitAutosave();
         }
       }
 
       if (message.type === 'shell:requestAutosave') {
-        emitAutosave();
+        await emitAutosave();
       }
 
       if (message.type === 'shell:reset') {
@@ -501,20 +550,15 @@ function start(): void {
         const nowMs = Date.now();
         loadedFromSavedSession = false;
         announced = { ...NO_STANDING_CONDITIONS };
-        const nextSeed =
-          sanitizeSeed(message.seed) ?? pickFreshSeed(session.worldSeed, nowMs);
+        const nextSeed = sanitizeSeed(message.seed) ?? pickFreshSeed(sessionNow().worldSeed, nowMs);
         ensureWorldForSeed(nextSeed, simPaused);
-        session = stampSessionClock(
-          generateSession(nextSeed, startingAttributes(message.attributes)),
-          nowMs,
-        );
+        const created = await generateOwned(nextSeed, startingAttributes(message.attributes), nowMs);
         instanceEpoch += 1;
         simClock.syncAnchor(nowMs);
         callouts.length = 0;
-        prevAttrs = { ...session.attributes };
-        syncVisual({ immediate: true });
-        emitInsights();
-        emitAutosave(nowMs);
+        prevAttrs = { ...created.attributes };
+        await emitInsights(created);
+        await emitAutosave(nowMs);
       }
 
       if (
@@ -561,16 +605,16 @@ function start(): void {
           catchUpBackgroundTime: world.getMode() === 'play',
         });
         if (world.getMode() === 'play' && elapsedOfflineSec >= MIN_OFFLINE_CATCHUP_SEC) {
-          const catchUp = advanceSessionToWallClock(session, {
+          const reply = await host.dispatch({
+            op: 'catchUp',
             lastSimulatedAtMs: simClock.getLastSimulatedAtMs(),
-            nowMs,
+            stamp: currentStamp(nowMs),
+            includeSession: true,
           });
-          session = stampSessionClock(catchUp.session, nowMs);
           simClock.syncAnchor(nowMs);
-          noteTimeAway(catchUp.elapsedWallSec);
-          syncVisual({ immediate: elapsedOfflineSec >= 8 });
-          emitInsights();
-          emitAutosave(nowMs);
+          noteTimeAway(reply.catchUp?.elapsedWallSec ?? 0);
+          await emitInsights(reply.session);
+          await emitAutosave(nowMs);
         } else {
           simClock.syncAnchor(nowMs);
         }
@@ -582,150 +626,214 @@ function start(): void {
     }
   };
 
-  window.addEventListener('message', onShellMessage);
-  document.addEventListener('message', onShellMessage);
+  const enqueueShell = (event: Event) => {
+    shellChain = shellChain.then(() => host.holdDuring(() => onShellMessage(event))).catch(() => {});
+  };
 
   const loop = () => {
     requestAnimationFrame(loop);
-
     if (simPaused) return;
 
-    const simStart = performance.now();
-    let snapMs = 0;
     const wallNowMs = Date.now();
+    if (host.framesHeld()) {
+      const held = simClock.consumeFrameDelta(wallNowMs);
+      if (held.needsCatchUp) simClock.syncAnchor(wallNowMs);
+      return;
+    }
+
     const frameDelta = simClock.consumeFrameDelta(wallNowMs);
     if (frameDelta.needsCatchUp) {
       if (world.getMode() === 'play') {
-        const catchUp = advanceSessionToWallClock(session, {
-          lastSimulatedAtMs: frameDelta.previousSimulatedAtMs,
-          nowMs: wallNowMs,
-        });
-        session = stampSessionClock(catchUp.session, wallNowMs);
-        noteTimeAway(catchUp.elapsedWallSec);
+        void host
+          .dispatch({
+            op: 'catchUp',
+            lastSimulatedAtMs: frameDelta.previousSimulatedAtMs,
+            stamp: currentStamp(wallNowMs),
+            includeSession: true,
+          })
+          .then((reply) => {
+            noteTimeAway(reply.catchUp?.elapsedWallSec ?? 0);
+          })
+          .catch(() => {});
       } else {
-        session = stampSessionClock(session, wallNowMs);
+        void host
+          .dispatch({ op: 'stamp', stamp: currentStamp(wallNowMs), includeSession: false })
+          .catch(() => {});
       }
       simClock.syncAnchor(wallNowMs);
     } else if (frameDelta.liveDtSec > 0) {
-      session = tick(stampSessionClock(session, wallNowMs), frameDelta.liveDtSec);
+      void host
+        .dispatch({
+          op: 'tick',
+          dt: frameDelta.liveDtSec,
+          stamp: currentStamp(wallNowMs),
+          includeSession: false,
+        })
+        .catch(() => {});
     }
 
-    const tickMs = performance.now() - simStart;
-    const visualBucket = Math.floor(session.simTime * 10);
-    if (visualBucket !== lastVisualBucket) {
-      lastVisualBucket = visualBucket;
-      const snapStart = performance.now();
-      world.applySnapshot(gameSessionToVisualSnapshot(session));
-      snapMs = performance.now() - snapStart;
-    }
-
-    const counts = populationCounts(session);
-    const rabbits = counts.rabbit ?? 0;
+    const view = host.getView();
     const cycle = world.getDayCycleState();
-    setHudText(
-      `${world.greyboxLabel} · ${world.getMode()} · ${cycle.formattedClock} (${cycle.phaseLabel}) · t ${session.simTime.toFixed(0)}s · entities ${session.state.entities.length} · flora ${session.state.floraStands.length} · rabbits ${rabbits}`,
-    );
+    if (view) {
+      setHudText(
+        `${world.greyboxLabel} · ${world.getMode()} · ${cycle.formattedClock} (${cycle.phaseLabel}) · t ${view.simTime.toFixed(0)}s · entities ${view.entityCount} · flora ${view.floraCount} · rabbits ${view.rabbitCount}`,
+      );
+    }
 
     const now = performance.now();
     if (now - lastInsights > 1000) {
       lastInsights = now;
-      emitInsights();
+      void emitInsights().catch(() => {});
     }
     if (now - lastSave > 5000 && world.getMode() === 'play') {
       lastSave = now;
-      emitAutosave(wallNowMs);
+      void emitAutosave(wallNowMs).catch(() => {});
     }
-    window.__ecobiteSimMs = tickMs;
-    window.__ecobiteSnapMs = snapMs;
-  };
-  loop();
-
-  /** Centres the camera on a point of the home patch, given in simulation units. */
-  const lookAtPatchPoint = (x: number, z: number) => {
-    world.controls.setPose({ panX: x * RENDER_HORIZONTAL_SCALE, panZ: z * RENDER_HORIZONTAL_SCALE });
   };
 
-  window.__ecobiteDebug = {
-    getSession: () => session,
-    getEnvironment: () => ({
-      ...terrainEnvironmentIdentity(session.worldSeed, session.state.terrain),
-      instanceEpoch,
-      worldsGenerated,
-    }),
-    getDayCycle: () => world.getDayCycleState(),
-    setLocalHourOverride: (hour) => {
-      hourOverride = hour;
-      simClock.setOverrideLocalHour(hour);
-      world.setLocalHourOverride(hour);
-      session = stampSessionClock(session, Date.now());
-      syncVisual({ immediate: true });
-      emitInsights();
-    },
-    simulateOfflineSeconds: (seconds) => {
-      const safeSec = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-      const anchorMs = Date.now();
-      const futureMs = anchorMs + safeSec * 1000;
-      const res = advanceSessionToWallClock(session, {
-        lastSimulatedAtMs: anchorMs,
-        nowMs: futureMs,
+  const replaceSession = (session: GameSession): Promise<GameSession> =>
+    host.holdDuring(async () => {
+      const reply = await host.dispatch({
+        op: 'replace',
+        session,
+        includeSession: true,
+        forceSnapshot: true,
+        visualImmediate: true,
       });
-      session = stampSessionClock(res.session, Date.now());
-      simClock.syncAnchor(Date.now());
-      syncVisual({ immediate: true });
-      emitInsights();
-      return {
-        elapsedWallSec: res.elapsedWallSec,
-        cpuDurationMs: res.cpuDurationMs,
-        integratedSubsteps: res.integratedSubsteps,
-      };
-    },
-    applyDiet: (attrs) => {
-      session = applyDiet(session, clampAttributeVector({ ...session.attributes, ...attrs }));
-      syncVisual();
-      emitInsights();
-    },
-    applyFood: (attrs) => {
-      session = applyFood(session, attrs);
-      syncVisual();
-      emitInsights();
-    },
-    applyHealth: (attrs) => {
-      session = applyHealth(session, attrs);
-      syncVisual();
-      emitInsights();
-    },
-    stageHunt: (options) => {
-      const staged = stageHunt(session, options);
-      if (!staged) return null;
-      session = staged.session;
-      lookAtPatchPoint(staged.x, staged.z);
-      syncVisual({ immediate: true });
-      const { session: _unused, ...where } = staged;
-      void _unused;
-      return where;
-    },
-    stageForaging: (options) => {
-      const staged = stageForaging(session, options);
-      if (!staged) return null;
-      session = staged.session;
-      lookAtPatchPoint(staged.x, staged.z);
-      syncVisual({ immediate: true });
-      const { session: _unused, ...where } = staged;
-      void _unused;
-      return where;
-    },
-    advanceSeconds: (seconds: number) => {
-      const safeSec = Number.isFinite(seconds) ? Math.min(3600, Math.max(0, seconds)) : 0;
-      const steps = Math.max(0, Math.round(safeSec / (1 / 30)));
-      for (let i = 0; i < steps; i += 1) {
-        session = tick(session, 1 / 30);
-      }
-      syncVisual();
-      emitInsights();
-    },
-  };
+      const installed = reply.session ?? sessionNow();
+      await emitInsights(installed);
+      return installed;
+    });
 
-  postToShell({ type: 'world:ready' });
+  /**
+   * Builds a staged scene from the session the sim thread is running, hands it back to
+   * that thread, and centres the camera on it. The build reads the sim thread's own copy,
+   * taken after any step in flight: this thread's copy carries the animals' timers and
+   * target ids only as of the last full reply.
+   */
+  const stageScene = <T extends { session: GameSession; x: number; z: number }>(
+    build: (session: GameSession) => T | null,
+  ): Promise<Omit<T, 'session'> | null> =>
+    host.holdDuring(async () => {
+      const pulled = await host.dispatch({ op: 'pull', includeSession: true });
+      const staged = build(pulled.session ?? sessionNow());
+      if (!staged) return null;
+      await replaceSession(staged.session);
+      world.controls.setPose({
+        panX: staged.x * RENDER_HORIZONTAL_SCALE,
+        panZ: staged.z * RENDER_HORIZONTAL_SCALE,
+      });
+      const { session: _unused, ...where } = staged;
+      void _unused;
+      return where;
+    });
+
+  const boot = host
+    .dispatch({
+      op: 'create',
+      seed: world.seed,
+      attrs: initialMode === 'preview' ? PREVIEW_SHOWCASE_ATTRIBUTES : undefined,
+      stamp: currentStamp(simClock.getLastSimulatedAtMs()),
+      includeSession: true,
+    })
+    .then((reply) => {
+      prevAttrs = { ...(reply.session ?? sessionNow()).attributes };
+      window.__ecobiteSimThread = host.thread();
+      window.__ecobiteDebug = {
+        getSession: () => sessionNow(),
+        getEnvironment: () => {
+          const session = sessionNow();
+          return {
+            ...terrainEnvironmentIdentity(session.worldSeed, session.state.terrain),
+            instanceEpoch,
+            worldsGenerated,
+          };
+        },
+        getDayCycle: () => world.getDayCycleState(),
+        idle: () => shellChain.then(() => host.idle()),
+        setLocalHourOverride: (hour) =>
+          host.holdDuring(async () => {
+            hourOverride = hour;
+            simClock.setOverrideLocalHour(hour);
+            world.setLocalHourOverride(hour);
+            const reply = await host.dispatch({
+              op: 'stamp',
+              stamp: currentStamp(Date.now()),
+              includeSession: true,
+              forceSnapshot: true,
+              visualImmediate: true,
+            });
+            await emitInsights(reply.session);
+          }),
+        simulateOfflineSeconds: (seconds) =>
+          host.holdDuring(async () => {
+            const nowMs = Date.now();
+            const reply = await host.dispatch({
+              op: 'offline',
+              seconds,
+              stamp: currentStamp(nowMs),
+              includeSession: true,
+            });
+            simClock.syncAnchor(Date.now());
+            await emitInsights(reply.session);
+            return (
+              reply.catchUp ?? { elapsedWallSec: 0, cpuDurationMs: 0, integratedSubsteps: 0 }
+            );
+          }),
+        applyDiet: (attrs) =>
+          host.holdDuring(async () => {
+            const reply = await host.dispatch({
+              op: 'applyDiet',
+              attrs: clampAttributeVector({ ...sessionNow().attributes, ...attrs }),
+              includeSession: true,
+            });
+            await emitInsights(reply.session);
+          }),
+        applyFood: (attrs) =>
+          host.holdDuring(async () => {
+            const reply = await host.dispatch({
+              op: 'applyFood',
+              attrs,
+              includeSession: true,
+            });
+            await emitInsights(reply.session);
+          }),
+        applyHealth: (attrs) =>
+          host.holdDuring(async () => {
+            const reply = await host.dispatch({
+              op: 'applyHealth',
+              attrs,
+              includeSession: true,
+            });
+            await emitInsights(reply.session);
+          }),
+        advanceSeconds: (seconds) =>
+          host.holdDuring(async () => {
+            const reply = await host.dispatch({ op: 'advance', seconds, includeSession: true });
+            await emitInsights(reply.session);
+          }),
+        replaceSession,
+        stageHunt: (options) => stageScene((session) => stageHunt(session, options)),
+        stageForaging: (options) => stageScene((session) => stageForaging(session, options)),
+      };
+      postToShell({
+        type: 'world:ready',
+        simThread: host.thread(),
+        simThreadReason: host.reason() ?? undefined,
+      });
+      loop();
+    });
+  shellChain = boot.then(
+    () => undefined,
+    (err: unknown) => {
+      postToShell({
+        type: 'world:error',
+        message: err instanceof Error ? err.message : 'sim failed to start',
+      });
+    },
+  );
+  window.addEventListener('message', enqueueShell);
+  document.addEventListener('message', enqueueShell);
 }
 
 start();

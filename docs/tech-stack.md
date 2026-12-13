@@ -43,6 +43,7 @@ The shell is [`mobile/src/app/index.tsx`](../mobile/src/app/index.tsx). It keeps
 | World | `mobile/world` | Vite bundle inlined into `mobile/src/bridge/generatedWorldHtml.ts` |
 | Simulation | `mobile/world/src/sim` | Fixed-step ecosystem on a sphere patch |
 | Save | `mobile/src/persistence/autosave.ts` | One AsyncStorage slot, key `ecobite:single-autosave` |
+| Journal | `mobile/src/progression`, `mobile/src/persistence/progressionStore.ts` | Weekly goals, milestones, ranks and the field guide, under their own key `ecobite:progression`. See [`rewards-and-journal.md`](rewards-and-journal.md) |
 
 The world is driven by an `AttributeVector` (`landIntensity`, `waterDemand`, `trophicPressure`, `pollution`, `recovery`, `energy`). The player cannot set those values. They log meals, by photo or by hand, and the shell derives the vector from the meal history (see [Meal history and the environment](#meal-history-and-the-environment)). The shell posts the derived target as `shell:setAttributes` with source `diet`. A health event is posted with source `health` and is followed by the derived target again, so it is a short lift and not a new resting point. The world eases toward the target, keeps simulating, and posts `world:insights` and `world:autosave` back. The shell draws insights and writes the autosave.
 
@@ -108,6 +109,7 @@ Sheets:
 | Health | Player taps Apply to Today → `applyHealthBoost` |
 | Insights | Reads the latest `world:insights` snapshot |
 | Settings | `audioEnabled`, `reduceMotion` (forwarded as `shell:reduceMotion`), tour replay, world reset |
+| Journal (`JournalSheet`), with `MilestonesSheet`, `FieldGuideSheet` and `UnlocksSheet` opening from it | Read-only. Steward rank and rings, this week's three goals, milestones, a page per species recorded in the world, and what each rank has unlocked. Nothing here sets an attribute |
 
 Every meal change (`logMeal`, `correctMeal`, `removeMeal`) goes through `applyEnvironment` in `useGameController`, which re-derives the attributes from the history, posts them with source `diet`, and writes the save. Nothing else in the shell sets the world's target.
 
@@ -230,6 +232,8 @@ A save that exists but cannot be opened is not treated as a fresh start. `readSh
 
 Failures do not throw. Out-of-space errors (`Code=640`, `ENOSPC`, `QuotaExceededError`, `SQLITE_FULL`, and the same family) and other I/O errors set a storage warning. Retry backoff starts at 2 seconds and doubles up to 60 seconds. The shell also asks for an autosave every 5 seconds during play and tour, and again when the app backgrounds.
 
+The Journal is not in that blob. It is stored under `ecobite:progression` and written only when it changes, a few times a day. A world reset keeps what the player earned and starts the Journal's record of the world again. A journal that is missing or cannot be used is rebuilt from the save's meals and world, so it can never hold a blocking screen. Details: [`rewards-and-journal.md`](rewards-and-journal.md#storage).
+
 On each world autosave, `main.ts` also writes `localStorage` key `ecobite:world-autosave-cache`. Boot does not read that key. The session that comes back after a restart is the AsyncStorage blob, sent in with `shell:load`.
 
 ## Simulation and gameplay boundaries
@@ -342,6 +346,7 @@ The scaffold does not declare a backend, database, object store, function, domai
 | Doc | Use it for |
 | --- | --- |
 | [`development.md`](./development.md) | Commands to install, run, and test |
+| [`rewards-and-journal.md`](./rewards-and-journal.md) | Goals, milestones, ranks, the field guide, and how they are stored and tested |
 | [`../mobile/README.md`](../mobile/README.md) | Why the world sits in a WebView, and the folder map |
 | [`operations/cloud-resources.md`](./operations/cloud-resources.md) | What cloud resources the repo does and does not declare |
 | [`../infra/terraform/README.md`](../infra/terraform/README.md) | How to validate the Terraform root without applying it |

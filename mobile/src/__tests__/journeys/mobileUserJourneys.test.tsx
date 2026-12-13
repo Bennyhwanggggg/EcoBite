@@ -62,6 +62,9 @@ const {
   resetAutosaveStateForTests,
   SAVE_KEY,
 } = await import('../../persistence/autosave');
+const { flushProgressionStore, PROGRESSION_KEY, resetProgressionStoreForTests } = await import(
+  '../../persistence/progressionStore'
+);
 const { default: HomeScreen } = await import('../../app/index');
 const { ThemeProvider } = await import('../../theme/ThemeProvider');
 const { THEME_PREFERENCE_KEY } = await import('../../persistence/themePreference');
@@ -218,6 +221,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     appearance.reset();
     webViewCtrl.reset();
     resetAutosaveStateForTests();
+    resetProgressionStoreForTests();
     unhandledRejections = [];
     onUnhandled = (reason: unknown) => {
       unhandledRejections.push(reason);
@@ -228,6 +232,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
   });
 
   afterEach(async () => {
+    await flushProgressionStore();
     await flushAutosaveQueue();
     if (onUnhandled) {
       process.off('unhandledRejection', onUnhandled);
@@ -1278,14 +1283,15 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
         .findAllByLabel(/Meal effect, /)
         .map((el) => el.getAttribute('aria-label') ?? '');
 
-    // 1. A meal picked from the list: one unread row, and nothing over the world.
+    // 1. A meal picked from the list: one unread Meal effect row, and nothing over the
+    // world. It is this player's first meal, so the Journal files one row beside it.
     expect(await app.pressByLabel('Meals')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'steak')).toBe(true);
     expect(await app.pressByLabel('Choose Steak')).toBe(true);
     expect(await app.pressByLabel('Add Meal')).toBe(true);
     expect(await app.pressByLabel('Close')).toBe(true);
-    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(app.findByLabel('Notifications, 2 unread events')).not.toBeNull();
     expect(app.getTextContent()).not.toContain('steak (manual entry)');
 
     expect(await app.pressByLabel(/^Notifications/)).toBe(true);
@@ -1347,7 +1353,12 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await flushAutosaveQueue();
     const saved = await loadShellSave();
     expect(saved?.meals).toHaveLength(1);
-    expect(saved?.eventLog.events.map((e) => e.ref)).toEqual([`meal:${saved!.meals[0]!.id}`]);
+    // The one meal left has its row. The Journal's row for the first meal stays: removing
+    // the steak took the meal back, not the milestone.
+    expect(saved?.eventLog.events.map((e) => e.ref)).toEqual([
+      'journal:milestone:first-meal',
+      `meal:${saved!.meals[0]!.id}`,
+    ]);
 
     await app.unmount();
   });
@@ -1741,6 +1752,173 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(saved?.eventLog.readSeq).toBe(saved?.eventLog.seq);
 
     await app.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+  it('Journey 14: The Journal (empty for a new player -> first meal earns a rank, told in Meals and behind the bell -> the week, milestones, field guide and unlocks -> light and dark -> kept across a relaunch and a world reset)', async () => {
+    // Wednesday 9 Dec 2026, mid-morning.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 9, 10, 0, 0));
+    const launch = () =>
+      mountMobileElement(React.createElement(ThemeProvider, null, React.createElement(HomeScreen)));
+    const startWorld = async () => {
+      await act(async () => {
+        webViewCtrl.triggerLoadEnd();
+        webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+      });
+    };
+    const sheetFill = (target: Awaited<ReturnType<typeof launch>>) =>
+      (target.container.querySelector('[data-modal="true"]')?.querySelector(
+        `[data-bg="${themes.light.surface.sheet}"], [data-bg="${themes.dark.surface.sheet}"]`,
+      ) as HTMLElement | null)?.getAttribute('data-bg');
+    const storedJournal = () => JSON.parse(storage.data.get(PROGRESSION_KEY) ?? 'null');
+
+    const app = await launch();
+    await startWorld();
+    expect(await app.pressByLabel('Enter Ecosystem')).toBe(true);
+    expect(await app.pressByLabel('Skip tour')).toBe(true);
+
+    // 1. The Journal is the fifth place in the dock, and opens empty for a new player.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    let text = app.getTextContent();
+    expect(text).toContain('Your journal starts with your first meal');
+    expect(text).toContain('Visitor');
+    expect(text).toContain('2 more rings to Seed Sower');
+    expect(app.findByLabel('Wednesday, today: no meal logged')).not.toBeNull();
+    expect(sheetFill(app)).toBe(themes.light.surface.sheet);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+
+    // 2. The first meal. What it earned is said in the Meals sheet the player lands on.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'greek salad')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    text = app.getTextContent();
+    expect(text).toContain('You are now a Seed Sower');
+    expect(text).toContain('Milestone: First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.');
+    expect(text.indexOf('You are now a Seed Sower')).toBeLessThan(text.indexOf('MEAL HISTORY'));
+    expect(await app.pressByLabel('Close')).toBe(true);
+    // Nothing is left over the world: the note went with the sheet.
+    expect(app.getTextContent()).not.toContain('Seed Sower');
+
+    // 3. Behind the bell: the meal's row and one Journal row.
+    expect(app.findByLabel('Notifications, 2 unread events')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    const journalRow = app.findByLabel(/^New, Journal, /);
+    expect(journalRow).not.toBeNull();
+    expect(journalRow!.getAttribute('aria-label')).toMatch(
+      /Milestone: First meal\. \+2 rings\. You are now a Seed Sower\. New in your Journal: Wildflower patch and Stone cairn\.$/,
+    );
+    expect(app.findAllByLabel(/^New, Meal effect, /)).toHaveLength(1);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 4. The world reports in. Its 103 animals are recorded in the field guide and are
+    // short of the 115 a lively world has, so the Journal adds nothing behind the bell.
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({
+        type: 'world:insights',
+        snapshot: buildMatureInsightsSnapshot(2 * 86_400 + 600),
+      });
+    });
+    // One row: the world's own callout.
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(app.findAllByLabel(/^New, /)).toHaveLength(1);
+    expect(app.findAllByLabel(/^New, Journal, /)).toHaveLength(0);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 5. The Journal now: rank, rings, today ticked, the week's goals moving.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    text = app.getTextContent();
+    expect(text).not.toContain('Your journal starts with your first meal');
+    expect(app.findByLabel(/^Steward rank Seed Sower, 2 rings\. 4 more rings to Path Finder/)).not.toBeNull();
+    expect(app.findByLabel('Wednesday, today: meal logged')).not.toBeNull();
+    expect(app.findByLabel('Monday: no meal logged')).not.toBeNull();
+    expect(app.findByLabel('Sunday: still to come')).not.toBeNull();
+    expect(app.findByLabel(/^Steady week: 1 of 4 days\./)).not.toBeNull();
+    expect(app.findByLabel('Field guide, 16 species recorded, 0 settled')).not.toBeNull();
+
+    // 6. Milestones: the first meal is earned, dated and flagged as new.
+    expect(await app.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
+    expect(app.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
+    expect(app.findByLabel(/^10 meals, not yet earned, 1 of 10\./)).not.toBeNull();
+    expect(app.findByLabel(/^Lively world, not yet earned, 103 of 115\./)).not.toBeNull();
+    expect(app.getTextContent().match(/New/g)).toHaveLength(1);
+    // Done goes back to the Journal, not to the world.
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.getTextContent()).toContain('THIS WEEK');
+
+    // 7. The field guide and what the rank unlocked.
+    expect(await app.pressByLabel(/^Field guide, /)).toBe(true);
+    expect(app.findByLabel('Rabbit, Herbivore: Recorded. 1 of 7 days to settle')).not.toBeNull();
+    expect(app.findAllByLabel(/: Recorded\. 1 of 7 days to settle$/)).toHaveLength(16);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel(/^Earned for your world, 2 of 14 unlocked$/)).toBe(true);
+    expect(app.findByLabel(/^Wildflower patch, Planting, earned\./)).not.toBeNull();
+    expect(app.findByLabel(/^Stone cairn, Structure, earned\./)).not.toBeNull();
+    expect(app.findByLabel(/^Birch sapling, Planting, locked until Path Finder, 6 rings\./)).not.toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 8. Dark theme: the Journal follows it like every other sheet.
+    expect(await app.pressByLabel('Settings')).toBe(true);
+    expect(await app.pressByLabel('Dark theme')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+    expect(app.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
+    // Opened a second time, nothing is new any more.
+    expect(await app.pressByLabel(/^Milestones, /)).toBe(true);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+    expect(app.getTextContent().match(/New/g)).toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 9. The journal is on disk under its own key, and the save does not hold it.
+    await act(async () => {
+      await flushProgressionStore();
+      await flushAutosaveQueue();
+    });
+    expect(storedJournal().milestones['first-meal']).toBeTruthy();
+    expect(storedJournal().unseen).toEqual([]);
+    expect(JSON.parse(storage.data.get(SAVE_KEY)!).progression).toBeUndefined();
+    expect(Object.keys(JSON.parse(storage.data.get(SAVE_KEY)!)).sort()).not.toContain('milestones');
+
+    // 10. A relaunch the next day: everything kept, no second credit, no new rows.
+    await app.unmount();
+    resetAutosaveStateForTests();
+    resetProgressionStoreForTests();
+    webViewCtrl.reset();
+    vi.setSystemTime(new Date(2026, 11, 10, 8, 0, 0));
+    const reopened = await launch();
+    await startWorld();
+    expect(await reopened.pressByLabel('Continue World')).toBe(true);
+    expect(reopened.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await reopened.pressByLabel('Journal')).toBe(true);
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
+    expect(reopened.findByLabel('Wednesday: meal logged')).not.toBeNull();
+    expect(reopened.findByLabel('Thursday, today: no meal logged')).not.toBeNull();
+    expect(await reopened.pressByLabel('Close')).toBe(true);
+
+    // 11. A world reset is a new world, not a new player: the rank stays.
+    expect(await reopened.pressByLabel('Settings')).toBe(true);
+    expect(await reopened.pressByLabel('Reset World & Autosave')).toBe(true);
+    expect(await reopened.pressByLabel('Confirm Reset')).toBe(true);
+    await act(async () => {
+      await flushProgressionStore();
+      await flushAutosaveQueue();
+    });
+    expect(await reopened.pressByLabel('Journal')).toBe(true);
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
+    expect(reopened.findByLabel('Field guide, 0 species recorded, 0 settled')).not.toBeNull();
+    // The meal went with the old world, so this week's dot is open again. Its milestone is kept.
+    expect(reopened.findByLabel('Wednesday: no meal logged')).not.toBeNull();
+    expect(await reopened.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
+    expect(reopened.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
+    // What the old world showed is not carried into the new one: its count starts again.
+    expect(reopened.findByLabel(/^Lively world, not yet earned, 0 of 115\./)).not.toBeNull();
+
+    await reopened.unmount();
     expect(appState.listenerCount).toBe(0);
   });
 });

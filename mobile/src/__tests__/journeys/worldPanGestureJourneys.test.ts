@@ -10,7 +10,20 @@ import {
   type TouchPoint,
 } from '../helpers/embeddedWorldPage';
 
-const JOURNEY_TIMEOUT_MS = process.env.CI ? 150_000 : 90_000;
+// Nothing below waits on the wall clock, so these only bound a run that has stalled.
+const JOURNEY_TIMEOUT_MS = process.env.CI ? 300_000 : 120_000;
+const BOOT_TIMEOUT_MS = 120_000;
+
+/**
+ * How long the camera is watched for movement it should not make, counted on the page's own
+ * frame clock: at least this many rendered frames, and at least this much camera time. The
+ * world advances its camera by the frame time, capped at 50ms a frame, so a slow software
+ * renderer takes longer on the wall clock to show the same thing and no less of it.
+ */
+const WATCH_FRAMES = 6;
+const WATCH_CAMERA_MS = 250;
+/** A stalled glide would loop forever; the glide limit is under a second of camera time. */
+const REST_FRAME_LIMIT = 2000;
 
 /** CSS size and pixel density of the phones the pan report came from. */
 const PHONES = [
@@ -41,7 +54,6 @@ type WorldHooks = {
 type WorldWindow = {
   __ecobiteWorld: WorldHooks;
   __ecobiteDebug: { getSession: () => { attributes: Record<string, number>; state: { entities: { id: string }[] } } };
-  __watch?: { poses: Pose[] } | null;
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -75,27 +87,47 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
       return { anchor: s.anchorNormal, height: s.height, yaw: s.yaw, eye: w.cameraPos };
     });
 
-  /** Watch the camera on every frame for a while and report the most it moved from where it was. */
-  const watch = async (ms: number) => {
-    await world.page.evaluate(() => {
-      const win = window as unknown as WorldWindow;
-      const rec: { poses: Pose[] } = { poses: [] };
-      win.__watch = rec;
-      const tick = () => {
-        if (win.__watch !== rec) return;
-        const s = win.__ecobiteWorld.getCameraState();
-        rec.poses.push({ anchor: s.anchorNormal, height: s.height, yaw: s.yaw, eye: win.__ecobiteWorld.cameraPos });
-        requestAnimationFrame(tick);
-      };
-      tick();
-    });
-    await sleep(ms);
-    const poses = await world.page.evaluate(() => {
-      const win = window as unknown as WorldWindow;
-      const rec = win.__watch!;
-      win.__watch = null;
-      return rec.poses;
-    });
+  /** Let the page render this many frames. */
+  const renderFrames = (count: number) =>
+    world.page.evaluate(
+      (frames) =>
+        new Promise<void>((resolve) => {
+          let seen = 0;
+          const tick = () => {
+            seen += 1;
+            if (seen > frames) resolve();
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+      count,
+    );
+
+  /**
+   * Watch the camera on every rendered frame and report the most it moved from where it was.
+   * It watches by frames and camera time, never by the wall clock.
+   */
+  const watch = async () => {
+    const poses = await world.page.evaluate(
+      ({ minFrames, minCameraMs }) =>
+        new Promise<Pose[]>((resolve) => {
+          const w = (window as unknown as WorldWindow).__ecobiteWorld;
+          const seen: Pose[] = [];
+          let cameraMs = 0;
+          let last = performance.now();
+          const tick = () => {
+            const now = performance.now();
+            cameraMs += Math.min(now - last, 50);
+            last = now;
+            const s = w.getCameraState();
+            seen.push({ anchor: s.anchorNormal, height: s.height, yaw: s.yaw, eye: w.cameraPos });
+            if (seen.length > minFrames && cameraMs >= minCameraMs) resolve(seen);
+            else requestAnimationFrame(tick);
+          };
+          tick();
+        }),
+      { minFrames: WATCH_FRAMES, minCameraMs: WATCH_CAMERA_MS },
+    );
     const worst = { ...STILL };
     for (const p of poses) {
       const change = poseChange(poses[0]!, p);
@@ -104,7 +136,7 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
       worst.height = Math.max(worst.height, change.height);
       worst.yaw = Math.max(worst.yaw, change.yaw);
     }
-    return { frames: poses.length, worst };
+    return worst;
   };
 
   /** Put the camera over open water, where the ground is level, at a zoom. */
@@ -115,18 +147,28 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
       // Setting the pose ends the eased move to the ocean, so the camera is at rest at once.
       w.setPose({ height: h, yaw: 0, pitch: 0.54 });
     }, height);
-    await sleep(300);
+    await renderFrames(2);
   };
 
-  /** Wait for any glide to end, however slow the headless frame clock is. */
-  const comeToRest = async () => {
-    await expect
-      .poll(() => world.page.evaluate(() => (window as unknown as WorldWindow).__ecobiteWorld.isGliding()), {
-        timeout: 20_000,
-        interval: 100,
-      })
-      .toBe(false);
-  };
+  /** Let any glide run out, frame by frame. Resolves false only if it never ends. */
+  const comeToRest = () =>
+    world.page.evaluate(
+      (frameLimit) =>
+        new Promise<boolean>((resolve) => {
+          const w = (window as unknown as WorldWindow).__ecobiteWorld;
+          let seen = 0;
+          const tick = () => {
+            if (!w.isGliding()) resolve(true);
+            else if (seen >= frameLimit) resolve(false);
+            else {
+              seen += 1;
+              requestAnimationFrame(tick);
+            }
+          };
+          tick();
+        }),
+      REST_FRAME_LIMIT,
+    );
 
   const groundAt = (p: TouchPoint) =>
     world.page.evaluate(
@@ -145,8 +187,8 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
     await world.postFromShell({ type: 'shell:mode', mode: 'play' });
     await world.postFromShell({ type: 'shell:load', session: null, environment: { seed: 4242 }, nowMs: Date.now() });
     await world.postFromShell({ type: 'shell:resume' });
-    await sleep(800);
-  }, 60_000);
+    await renderFrames(3);
+  }, BOOT_TIMEOUT_MS);
 
   afterAll(async () => {
     await world?.close();
@@ -154,19 +196,9 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
   }, 30_000);
 
   it('a tap that rolls a few pixels inspects the animal and leaves the camera exactly where it was', async () => {
-    // Find an animal that is on screen from one of a few vantage points.
-    let target: { id: string; x: number; y: number } | null = null;
-    for (const place of ['default', 'forest', 'lake', 'ocean']) {
-      await world.page.evaluate(
-        ({ p, height }) => {
-          const w = (window as unknown as WorldWindow).__ecobiteWorld;
-          w.handleCameraCommand(p);
-          w.setPose({ height, pitch: 0.54 });
-        },
-        { p: place, height: WORLD.cameraHeight },
-      );
-      await sleep(400);
-      target = await world.page.evaluate(
+    /** An animal drawn well inside the screen right now, and where. */
+    const findAnimalOnScreen = () =>
+      world.page.evaluate(
         ({ width, height }) => {
           const win = window as unknown as WorldWindow;
           const w = win.__ecobiteWorld;
@@ -190,39 +222,105 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
         },
         { width: phone.width, height: phone.height },
       );
+
+    // Find an animal that is on screen from one of a few vantage points.
+    let target: { id: string; x: number; y: number } | null = null;
+    for (const place of ['default', 'forest', 'lake', 'ocean']) {
+      await world.page.evaluate(
+        ({ p, height }) => {
+          const w = (window as unknown as WorldWindow).__ecobiteWorld;
+          w.handleCameraCommand(p);
+          w.setPose({ height, pitch: 0.54 });
+        },
+        { p: place, height: WORLD.cameraHeight },
+      );
+      // The animals around a new vantage point are placed over the next few frames.
+      for (let round = 0; round < 4 && !target; round += 1) {
+        await renderFrames(3);
+        target = await findAnimalOnScreen();
+      }
       if (target) break;
     }
     expect(target, 'an animal on screen to tap').not.toBeNull();
     const { x, y } = target!;
 
+    // 1. A real touch through the browser's input pipeline, with a few pixels of finger roll.
+    // Whether it counts as a tap depends on how long the browser took to deliver it, so this
+    // part asserts only what must hold however long that was: the camera does not move.
     const before = await pose();
-    // Sent back to back: a tap is over in a few frames, however slow the headless frame clock is.
     await Promise.all([
       world.touch('touchStart', [{ x, y }]),
       world.touch('touchMove', [{ x: x + 4, y: y + 3 }]),
       world.touch('touchEnd', []),
     ]);
+    expect(poseChange(before, await pose())).toEqual(STILL);
+    expect(await watch()).toEqual(STILL);
 
-    const selected = await world.page.evaluate(
-      () => (window as unknown as WorldWindow).__ecobiteWorld.getSelectedCreature()?.entityId ?? null,
-    );
-    expect(selected).not.toBeNull();
+    // 2. The same tap delivered in one go, so it is a tap by any clock: it opens the inspector.
+    // The simulation runs on real time, so the animals are looked up again at the moment of
+    // the tap rather than trusted to be where they were.
+    const tapAnAnimal = () =>
+      world.page.evaluate(
+        ({ width, height }) => {
+          const win = window as unknown as WorldWindow;
+          const w = win.__ecobiteWorld;
+          const canvas = document.querySelector('canvas')!;
+          const send = (type: string, px: number, py: number, down: boolean) => {
+            const touch = new Touch({ identifier: 7, target: canvas, clientX: px, clientY: py, pageX: px, pageY: py });
+            canvas.dispatchEvent(
+              new TouchEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                touches: down ? [touch] : [],
+                targetTouches: down ? [touch] : [],
+                changedTouches: [touch],
+              }),
+            );
+          };
+          for (const e of win.__ecobiteDebug.getSession().state.entities) {
+            const vm = w.selectCreature(e.id);
+            w.selectCreature(null);
+            if (
+              !vm ||
+              !vm.visibleOnScreen ||
+              vm.occludedBehindGlobe ||
+              vm.screenX < 40 ||
+              vm.screenX > width - 40 ||
+              vm.screenY < 140 ||
+              vm.screenY > height - 160
+            ) {
+              continue;
+            }
+            send('touchstart', vm.screenX, vm.screenY, true);
+            send('touchmove', vm.screenX + 4, vm.screenY + 3, true);
+            send('touchend', vm.screenX + 4, vm.screenY + 3, false);
+            const selected = w.getSelectedCreature()?.entityId ?? null;
+            if (selected) return selected;
+          }
+          return null;
+        },
+        { width: phone.width, height: phone.height },
+      );
+    let selected: string | null = null;
+    for (let round = 0; round < 4 && !selected; round += 1) {
+      selected = await tapAnAnimal();
+      if (!selected) await renderFrames(3);
+    }
+    expect(selected, 'a tap on an animal opens its inspector').not.toBeNull();
     expect(poseChange(before, await pose())).toEqual(STILL);
 
-    // The inspector stays open, and the camera neither follows the animal nor drifts.
-    const after = await watch(2000);
-    expect(after.frames).toBeGreaterThan(3);
-    expect(after.worst).toEqual(STILL);
+    // With the inspector open, the camera neither follows the animal nor drifts.
+    expect(await watch()).toEqual(STILL);
     expect(poseChange(before, await pose())).toEqual(STILL);
 
-    // Tapping empty ground dismisses the inspector, again without moving the camera.
+    // Tapping empty ground, again without moving the camera.
     await world.page.evaluate(() => (window as unknown as WorldWindow).__ecobiteWorld.selectCreature(null));
     await Promise.all([
       world.touch('touchStart', [{ x: 30, y: phone.height - 60 }]),
       world.touch('touchMove', [{ x: 34, y: phone.height - 57 }]),
       world.touch('touchEnd', []),
     ]);
-    expect((await watch(800)).worst).toEqual(STILL);
+    expect(await watch()).toEqual(STILL);
     expect(poseChange(before, await pose())).toEqual(STILL);
   }, JOURNEY_TIMEOUT_MS);
 
@@ -269,10 +367,13 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
         }
 
         // The finger stops, then lifts: the camera must stay exactly where the drag left it.
-        await sleep(250);
+        // The pause is the gesture itself, a finger at rest before it lifts. It only has to be
+        // longer than the 40ms the camera allows, and a slow runner can only make it longer.
         const stopped = await pose();
+        await sleep(250);
+        expect(poseChange(stopped, await pose())).toEqual(STILL);
         await world.touch('touchEnd', []);
-        expect((await watch(900)).worst).toEqual(STILL);
+        expect(await watch()).toEqual(STILL);
         expect(poseChange(stopped, await pose())).toEqual(STILL);
 
         if (drag.expectRate) {
@@ -307,10 +408,10 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
     }
     await world.touch('touchEnd', []);
     const atLift = await pose();
-    await comeToRest();
+    expect(await comeToRest(), 'the glide ends').toBe(true);
     const rested = await pose();
     expect(groundBetween(atLift, rested)).toBeLessThanOrEqual(ceilingRu);
-    expect((await watch(900)).worst).toEqual(STILL);
+    expect(await watch()).toEqual(STILL);
 
     await world.touch('touchStart', [{ x: centre.x + 110, y: centre.y }]);
     for (let i = 1; i <= 6; i += 1) {
@@ -318,7 +419,7 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
     }
     await world.touch('touchCancel', []);
     const atCancel = await pose();
-    expect((await watch(1200)).worst).toEqual(STILL);
+    expect(await watch()).toEqual(STILL);
     expect(poseChange(atCancel, await pose())).toEqual(STILL);
   }, JOURNEY_TIMEOUT_MS);
 
@@ -339,7 +440,6 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
       const drawn = await drawnAt(held!);
       expect(Math.hypot(drawn.x - mid.x, drawn.y - mid.y)).toBeLessThan(1);
     }
-    await sleep(200);
     const pinched = await pose();
     expect(pinched.height).toBeLessThan(WORLD.cameraHeight * 0.6);
 
@@ -351,7 +451,7 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
     await world.touch('touchMove', [{ ...stay!, x: stay!.x + 6, y: stay!.y + 4 }]);
     expect(poseChange(pinched, await pose())).toEqual(STILL);
     await world.touch('touchEnd', []);
-    expect((await watch(1500)).worst).toEqual(STILL);
+    expect(await watch()).toEqual(STILL);
     expect(poseChange(pinched, await pose())).toEqual(STILL);
   }, JOURNEY_TIMEOUT_MS);
 
@@ -370,9 +470,7 @@ describe.each(PHONES)('Journey 11: pan, tap and pinch on a $name screen', (phone
       source: 'diet',
     });
     await world.postFromShell({ type: 'shell:requestAutosave' });
-    const idle = await watch(2000);
-    expect(idle.frames).toBeGreaterThan(3);
-    expect(idle.worst).toEqual(STILL);
+    expect(await watch()).toEqual(STILL);
     expect(poseChange(before, await pose())).toEqual(STILL);
 
     expect(world.consoleErrors).toEqual([]);

@@ -15,7 +15,7 @@ import {
   VolcanoIcon,
   WaterDropIcon,
 } from '../Icons';
-import { AppText, Badge, Button, Card, EmptyState, SectionLabel } from '../kit';
+import { AppText, Badge, Button, Card, EmptyState, Notice, SectionLabel } from '../kit';
 import { ImpactChips } from '../meals/ImpactChips';
 import { BottomSheet } from './BottomSheet';
 
@@ -23,6 +23,8 @@ type Props = {
   visible: boolean;
   meals: readonly MealRecord[];
   legacyBaseline: LegacyBaseline | null;
+  /** What the meal just logged earned in the Journal, shown once at the top. */
+  journalNotice?: { title: string; body: string } | null;
   /** Injected in tests; defaults to the device clock. */
   nowMs?: number;
   onClose: () => void;
@@ -40,6 +42,7 @@ export function MealHistorySheet({
   visible,
   meals,
   legacyBaseline,
+  journalNotice,
   nowMs,
   onClose,
   onScanMeal,
@@ -81,6 +84,10 @@ export function MealHistorySheet({
         </View>
       }
     >
+      {journalNotice ? (
+        <Notice tone="good" title={journalNotice.title} body={journalNotice.body} />
+      ) : null}
+
       <Card>
         <SectionLabel>YOUR WORLD FROM RECENT MEALS</SectionLabel>
         <View style={styles.badgeGrid}>

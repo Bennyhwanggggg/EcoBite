@@ -6,6 +6,42 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Run the ecosystem step on a worker that keeps the session (14 files) (PR #71)
+
+- **What:** Run the ecosystem step on a worker that keeps the session (14 files)
+- **Why:** Copying the whole session onto a worker and back on every step costs about as much as the step. The worker keeps the session. The page is inlined HTML inside a WebView, where a blob worker is not guaranteed to start, so the step has to keep
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
+
+## 2026-12-13 — Pan the frame gate once around an aged globe (1 files) (PR #66)
+
+- **What:** Pan the frame gate once around an aged globe (1 files)
+- **Why:** The frame gate's pan stayed on a short arc, so its draw-call p95 never saw the views a player reaches by crossing the globe. This keeps the per-frame step from #61 and repeats it until the camera has gone once around. The run still fails if
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
+
+## 2026-12-13 — Draw a herd with one instanced mesh per shared part (3 files) (PR #68)
+
+- **What:** Draw a herd with one instanced mesh per shared part (3 files)
+- **Why:** The globe-crossing gate (#66) fails the pan draw-call ceiling of 520, and that ceiling stays. On that run the tail is animals, not flora or the six-day catch-up.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
+
+## 2026-12-13 — Keep the creature inspector card whole on screen at every edge (5 files) (PR #64)
+
+- **What:** Keep the creature inspector card whole on screen at every edge (5 files)
+- **Why:** What changes for the player
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
+
+## 2026-12-13 — Add the Journal: weekly goals, milestones, ranks and a field guide (45 files) (PR #73)
+
+- **What:** Add the Journal: weekly goals, milestones, ranks and a field guide (45 files)
+- **Why:** Players log meals and watch the world respond, and have nothing to aim at, no record of progress and no reason to open the app tomorrow. This is phase 1 of the rewards work: the Journal, in the app shell only.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (41), docs (3), AGENTS.md (1). Re-read AGENTS.md index + component notes before follow-up work.
+
+## 2026-12-13 — Give the 2,500-tick fuzz test two minutes (2 files) (PR #74)
+
+- **What:** Give the 2,500-tick fuzz test two minutes (2 files)
+- **Why:** `Fuzz Suite 3B`'s 2,500-tick test hit vitest's 30s default at 35s on [run 49086501514](https://github.com/Bennyhwanggggg/EcoBite/actions/runs/49086501514). The assertions had already run. Other runs of the same test finish in about 19 to 25
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Stream the APK bundle when checking the perf-log marker (2 files) (PR #70)
 
 - **What:** Stream the APK bundle when checking the perf-log marker (2 files)
@@ -269,40 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Calibrate realistic species locomotion kinematics and real-world simulation time (22 files)
 - **Why:** Replaces EcoBite's uniform greybox animal velocities, continuous sliding motion, and fixed `1/60` frame counter with **biologically calibrated multi-tier species locomotion kinematics** across all EcoBite fauna (`11` inland terrestrial/fres
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files) (PR #16)
-
-- **What:** Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files)
-- **Why:** Updates EcoBite's spatial ecosystem simulation and Three.js spherical world renderer so player actions (**Diet**, **Food / Meal scans**, and **Health / Exercise events**) unfold **gradually over ~20–60s of live play** rather than snapping o
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (21). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files) (PR #15)
-
-- **What:** Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files)
-- **Why:** Integrates EcoBite's 45-species procedural low-poly botanical catalog (`mobile/world/src/flora/`) and multi-axis flora + pond simulation (`mobile/world/src/sim/flora.ts`, `floraProfiles.ts`) end-to-end into the 3D spherical world renderer, 
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Add botanical metadata catalog and procedural low-poly 3D flora models (7 files) (PR #14)
-
-- **What:** Add botanical metadata catalog and procedural low-poly 3D flora models (7 files)
-- **Why:** Adds EcoBite's botanical metadata catalog (`FLORA_CATALOG`) and procedural faceted low-poly Three.js model builders (`buildFloraMesh`, `updateFloraMeshState`, `disposeFloraMesh`) in `mobile/world/src/flora/` matching `sim/flora.ts` 1:1 acro
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (7). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files) (PR #13)
-
-- **What:** Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files)
-- **Why:** Add EcoBite's canonical multi-axis botanical simulation across all 11 groups (`FLORA_SPECIES_IDS` / `FLORA_SPECIES_SPECS` in `mobile/world/src/sim/floraProfiles.ts` & `mobile/world/src/sim/flora.ts`), matching the 3D botanical catalog 1:1 w
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (10). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files) (PR #12)
-
-- **What:** Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files)
-- **Why:** Upgrades EcoBite's Three.js world renderer (`mobile/world/`), spherical multi-biome mountain terrain, 14-species articulated low-poly animal models & animations, and mobile WebView touch camera controls — wired directly to PR #10's Ecosyste
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files) (PR #11)
-
-- **What:** Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files)
-- **Why:** Redesigns and polishes EcoBite's Expo React Native UI (`mobile/src/**`) to match the Visual Design Pack across all screens and bottom sheets, adds a persistent live multi-animal Homescreen diorama preview, ensures WebView single-finger drag
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (24). Re-read AGENTS.md index + component notes before follow-up work.
 

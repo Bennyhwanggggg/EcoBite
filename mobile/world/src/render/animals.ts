@@ -13,7 +13,7 @@ import {
 } from '../sim/locomotion';
 import { SPECIES_BEHAVIOUR, type AnimalActivity } from '../sim/behaviour';
 import { ANIMAL_SPECIES, SPECIES_DEFS, type AnimalSpeciesId } from '../sim/species';
-import type { AnimalEntity, Carcass } from '../sim/types';
+import type { AnimalEntity } from '../sim/types';
 import {
   RENDER_ELEVATION_SCALE,
   RENDER_HORIZONTAL_SCALE,
@@ -43,6 +43,7 @@ import {
   type RenderAnimalSpeciesId,
   type RigPosture,
 } from './speciesModels';
+import type { VisualCarcass } from './simAdapter';
 import { createTerrainField, type TerrainField } from './terrain';
 
 export {
@@ -210,7 +211,7 @@ export type AnimalSystem = {
   /** Sync 1:1 with `session.state.entities` (`AnimalEntity[]`) + horizon-streamed 360° global fauna when enabled. */
   syncEntities: (
     entities: readonly RenderEntityInput[],
-    options?: { immediate?: boolean; carcasses?: readonly Carcass[] },
+    options?: { immediate?: boolean; carcasses?: readonly VisualCarcass[] },
   ) => void;
   /** Update camera look-anchor unit direction in `localRoot` space for 360° horizon streaming. */
   setViewAnchorNormal: (ux: number, uy: number, uz: number) => void;
@@ -302,6 +303,95 @@ export function createAnimalSystem(options?: {
 
   const group = new THREE.Group();
   group.name = 'animals';
+
+  /**
+   * One instanced mesh per shared part of a species. The rig still poses each
+   * animal, then those matrices are copied here, so a herd draws once per part
+   * instead of once per animal. The source meshes stay on layer 1, which the
+   * camera does not draw.
+   */
+  const PART_LAYER = 1;
+  /** First buffer. A herd that needs more instances gets a larger mesh, not a silent drop. */
+  const BATCH_CAPACITY = 256;
+  type AnimalBatch = { mesh: THREE.InstancedMesh; cursor: number };
+  const animalBatches = new Map<string, AnimalBatch>();
+  const batchInverse = new THREE.Matrix4();
+  const batchInstance = new THREE.Matrix4();
+
+  function markRigUndrawn(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.layers.set(PART_LAYER);
+    });
+  }
+
+  function ensureAnimalBatch(species: string, source: THREE.Mesh): AnimalBatch {
+    const key = `${species}|${source.geometry.uuid}`;
+    const existing = animalBatches.get(key);
+    if (existing) return existing;
+    const material = source.material;
+    if (Array.isArray(material)) {
+      throw new Error(`Animal part ${source.name} has more than one material`);
+    }
+    const mesh = new THREE.InstancedMesh(source.geometry, material, BATCH_CAPACITY);
+    mesh.name = `animal-batch:${species}`;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.identity();
+    mesh.updateMatrixWorld(true);
+    group.add(mesh);
+    const batch = { mesh, cursor: 0 };
+    animalBatches.set(key, batch);
+    return batch;
+  }
+
+  function growAnimalBatch(batch: AnimalBatch, source: THREE.Mesh): void {
+    const material = source.material;
+    if (Array.isArray(material)) {
+      throw new Error(`Animal part ${source.name} has more than one material`);
+    }
+    const nextCapacity = batch.mesh.instanceMatrix.count * 2;
+    const mesh = new THREE.InstancedMesh(source.geometry, material, nextCapacity);
+    mesh.name = batch.mesh.name;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.identity();
+    group.add(mesh);
+    mesh.updateMatrixWorld(true);
+    for (let i = 0; i < batch.cursor; i += 1) {
+      batch.mesh.getMatrixAt(i, batchInstance);
+      mesh.setMatrixAt(i, batchInstance);
+    }
+    group.remove(batch.mesh);
+    batch.mesh = mesh;
+  }
+
+  function publishAnimalDraws(): void {
+    for (const batch of animalBatches.values()) batch.cursor = 0;
+    group.updateMatrixWorld(true);
+    for (const agent of agents) {
+      if (!agent.root.visible || !agentIsDrawn(agent)) continue;
+      agent.root.updateWorldMatrix(true, true);
+      agent.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+        if (!mesh.layers.isEnabled(PART_LAYER)) return;
+        const batch = ensureAnimalBatch(agent.speciesId, mesh);
+        if (batch.cursor >= batch.mesh.instanceMatrix.count) growAnimalBatch(batch, mesh);
+        batchInverse.copy(batch.mesh.matrixWorld).invert();
+        batchInstance.multiplyMatrices(batchInverse, mesh.matrixWorld);
+        batch.mesh.setMatrixAt(batch.cursor, batchInstance);
+        batch.cursor += 1;
+      });
+    }
+    for (const batch of animalBatches.values()) {
+      batch.mesh.count = batch.cursor;
+      batch.mesh.visible = batch.cursor > 0;
+      if (batch.cursor > 0) batch.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
 
   const pool = new ModelResourcePool();
   const agents: AnimalAgent[] = [];
@@ -813,6 +903,7 @@ export function createAnimalSystem(options?: {
 
     const idx = spawnCounter++;
     const rig = buildAnimalRig(species, pool, seed + idx);
+    markRigUndrawn(rig.root);
     const clips = buildRigAnimationClips(rig);
     const mixer = new THREE.AnimationMixer(rig.root);
     const idleAction = mixer.clipAction(clips.idle);
@@ -1902,6 +1993,7 @@ export function createAnimalSystem(options?: {
         );
       }
     }
+    publishAnimalDraws();
   };
 
   const getVisibleCount = (speciesId?: string): number => {
@@ -1942,6 +2034,7 @@ export function createAnimalSystem(options?: {
       agent.mixer.stopAllAction();
     }
     agents.length = 0;
+    animalBatches.clear();
     activeByEntityId.clear();
     activeGlobalById.clear();
     inactiveBySpecies.clear();

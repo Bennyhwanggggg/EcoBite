@@ -31,13 +31,20 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const worldMessages: WorldToShellMessage[] = [];
-  /** Loads the embedded world into a fresh JS context, as a cold app start does. */
-  let bootWorldPage: () => Promise<void> = async () => undefined;
+  /**
+   * Loads the embedded world into a fresh JS context, as a cold app start does. With
+   * `noWorker` the page has no `Worker`, as on a WebView that cannot start one, so the
+   * simulation stays on the main thread.
+   */
+  let bootWorldPage: (options?: { noWorker?: boolean }) => Promise<void> = async () => undefined;
 
   const postFromShell = async (msg: ShellToWorldMessage): Promise<void> => {
     await page.evaluate((script) => {
       // Matches `WorldWebView.injectJavaScript` behavior 1:1.
       (0, eval)(script);
+      const debug = (window as unknown as { __ecobiteDebug?: { idle?: () => Promise<void> } })
+        .__ecobiteDebug;
+      return debug?.idle?.();
     }, buildShellDispatchScript(msg));
   };
 
@@ -91,10 +98,17 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       `<head><script>${beforeContentLoadedScript}</script>`,
     );
 
-    bootWorldPage = async () => {
+    const htmlWithoutWorker = htmlWithNativeBridge.replace(
+      '<head>',
+      '<head><script>window.Worker = undefined;</script>',
+    );
+
+    bootWorldPage = async (options) => {
       // Navigating away first discards the window, so nothing survives from a previous boot.
       await page.goto('about:blank');
-      await page.setContent(htmlWithNativeBridge, { waitUntil: 'load' });
+      await page.setContent(options?.noWorker ? htmlWithoutWorker : htmlWithNativeBridge, {
+        waitUntil: 'load',
+      });
       await page.waitForFunction(
         () =>
           Boolean(
@@ -117,6 +131,16 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
 
   it('boots embedded 3D diorama cleanly at 430x932 with gl.getError() === 0, emits world:ready, and transitions into Play + 24h catch-up + gradual diet inertia', async () => {
     expect(worldMessages.some((m) => m.type === 'world:ready')).toBe(true);
+    await page.waitForFunction(
+      () => (window as unknown as { __ecobiteSimThread?: string }).__ecobiteSimThread === 'worker',
+      undefined,
+      { timeout: 20_000 },
+    );
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __ecobiteSimThreadReason?: string }).__ecobiteSimThreadReason,
+      ),
+    ).toBe('started');
 
     // 1. Preview diorama mode check
     await postFromShell({ type: 'shell:mode', mode: 'preview' });
@@ -153,21 +177,21 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     // 2. Enter Play mode. Offline catch-up pace is the median of several 24h
     // resumes against the same 80ms ceiling, plus the substep cap.
     await postFromShell({ type: 'shell:mode', mode: 'play' });
-    const catchUpSamples = await page.evaluate((repeats) => {
+    const catchUpSamples = await page.evaluate(async (repeats) => {
       const dbg = (
         window as unknown as {
           __ecobiteDebug: {
-            simulateOfflineSeconds: (s: number) => {
+            simulateOfflineSeconds: (s: number) => Promise<{
               elapsedWallSec: number;
               cpuDurationMs: number;
               integratedSubsteps: number;
-            };
+            }>;
           };
         }
       ).__ecobiteDebug;
       const samples = [];
       for (let repeat = 0; repeat < repeats; repeat += 1) {
-        samples.push(dbg.simulateOfflineSeconds(86_400));
+        samples.push(await dbg.simulateOfflineSeconds(86_400));
       }
       return samples;
     }, CATCH_UP_PACE_REPEATS);
@@ -186,7 +210,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       source: 'diet',
     });
 
-    const inertiaDiag = await page.evaluate((script) => {
+    const inertiaDiag = await page.evaluate(async (script) => {
       const dbg = (
         window as unknown as {
           __ecobiteDebug: {
@@ -195,24 +219,27 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
               effectiveAttributes: { pollution: number };
               state: { landCover: { lavaArea: number } };
             };
-            advanceSeconds: (s: number) => void;
+            advanceSeconds: (s: number) => Promise<void>;
+            idle: () => Promise<void>;
           };
         }
       ).__ecobiteDebug;
 
+      await dbg.idle();
       const before = dbg.getSession();
       const beforePollution = before.effectiveAttributes.pollution;
       const beforeLava = before.state.landCover.lavaArea;
 
-      // Dispatch `shell:setAttributes` and inspect frame-0 state synchronously (zero IPC lag).
+      // The diet is applied before any later step, so frame 0 is the state the shell just set.
       (0, eval)(script);
+      await dbg.idle();
 
       const s0 = dbg.getSession();
       const frame0Pollution = s0.effectiveAttributes.pollution;
       const frame0Target = s0.attributes.pollution;
       const frame0Lava = s0.state.landCover.lavaArea;
 
-      dbg.advanceSeconds(18);
+      await dbg.advanceSeconds(18);
       const s18 = dbg.getSession();
       return {
         beforePollution,
@@ -922,7 +949,100 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);
 
-  it('Journey 12: a hunt, a kill and a meal at a bush, as the inspect card and the world show them', async () => {
+  it('Journey 12: the inspector card stays whole on screen with the animal at every edge and corner, 360 to 430 wide, in both themes and with larger text', async () => {
+    type CardBox = { left: number; top: number; right: number; bottom: number };
+    type CardWindow = {
+      __ecobiteDebug: {
+        getSession: () => { state: { entities: { id: string }[] } };
+      };
+      __ecobiteWorld: {
+        selectCreature: (id: string | null) => unknown;
+        inspectorCardBoxAt: (clientX: number, clientY: number) => CardBox | null;
+      };
+    };
+    const SIDE_MARGIN = 12;
+    const TOP_BAR = 74;
+    const DOCK = 108;
+
+    await bootWorldPage();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({ type: 'shell:load', session: null, nowMs: Date.now() });
+
+    // What an Android WebView does to the card at the largest system font: the same box, bigger type.
+    await page.addStyleTag({
+      content: `
+        html[data-test-text="large"] .eb-creature-inspector__name { font-size: 26px !important; }
+        html[data-test-text="large"] .eb-creature-inspector__sub,
+        html[data-test-text="large"] .eb-creature-inspector__row-head { font-size: 20px !important; }
+      `,
+    });
+
+    const measure = () =>
+      page.evaluate(() => {
+        const w = window as unknown as CardWindow;
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        // Any animal will do: the card is then laid out as if it stood at each point.
+        const selected = w.__ecobiteDebug
+          .getSession()
+          .state.entities.some((entity) => w.__ecobiteWorld.selectCreature(entity.id) !== null);
+        const xs = [-40, 0, 24, width / 2, width - 24, width, width + 40];
+        const ys = [-40, 0, 90, height / 2, height - 60, height, height + 40];
+        const card = document.querySelector('.eb-creature-inspector') as HTMLElement;
+        const boxes: (CardBox & { x: number; y: number })[] = [];
+        let spills = 0;
+        for (const x of xs) {
+          for (const y of ys) {
+            const box = w.__ecobiteWorld.inspectorCardBoxAt(x, y);
+            if (box) boxes.push({ x, y, ...box });
+            // Nothing inside the card may stick out of it either.
+            if (card.scrollWidth > card.clientWidth) spills += 1;
+          }
+        }
+        return { selected, width, height, boxes, spills, points: xs.length * ys.length };
+      });
+
+    for (const width of [360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const scheme of ['light', 'dark'] as const) {
+        await postFromShell({ type: 'shell:theme', scheme });
+        for (const text of ['default', 'large'] as const) {
+          await page.evaluate(
+            (value) => document.documentElement.setAttribute('data-test-text', value),
+            text,
+          );
+          // Let the canvas take its new size before the card is placed against it.
+          await page.evaluate(
+            () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+          );
+          const result = await measure();
+          const at = `${width} wide, ${scheme}, ${text} text`;
+          expect(result.selected, at).toBe(true);
+          expect(result.width, at).toBe(width);
+          expect(result.boxes, at).toHaveLength(result.points);
+          expect(result.spills, at).toBe(0);
+          for (const box of result.boxes) {
+            const where = `${at}, animal at (${box.x}, ${box.y})`;
+            expect(box.left, where).toBeGreaterThanOrEqual(SIDE_MARGIN);
+            expect(box.right, where).toBeLessThanOrEqual(width - SIDE_MARGIN);
+            expect(box.top, where).toBeGreaterThanOrEqual(TOP_BAR);
+            expect(box.bottom, where).toBeLessThanOrEqual(result.height - DOCK);
+          }
+        }
+      }
+    }
+
+    await page.evaluate(() => document.documentElement.removeAttribute('data-test-text'));
+    await postFromShell({ type: 'shell:theme', scheme: 'light' });
+    await page.setViewportSize({ width: 430, height: 932 });
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it.each([
+    ['on the sim worker', 'worker'],
+    ['on the main thread, where no worker can start', 'main'],
+  ] as const)('Journey 13: a hunt, a kill and a meal at a bush, as the inspect card and the world show them, %s', async (_where, simThread) => {
     type Entity = {
       id: string;
       speciesId: string;
@@ -943,21 +1063,31 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
             floraStands: { id: string; speciesId: string; fruiting: number }[];
           };
         };
-        advanceSeconds: (s: number) => void;
-        setLocalHourOverride: (hour: number | null) => void;
-        stageHunt: (o?: { predator?: string; prey?: string; gapSim?: number }) => {
+        advanceSeconds: (s: number) => Promise<void>;
+        setLocalHourOverride: (hour: number | null) => Promise<void>;
+        stageHunt: (o?: { predator?: string; prey?: string; gapSim?: number }) => Promise<{
           predatorId: string;
           preyId: string;
-        } | null;
-        stageForaging: (o?: { animal?: string }) => { animalId: string; standId: string } | null;
+        } | null>;
+        stageForaging: (o?: { animal?: string }) => Promise<{ animalId: string; standId: string } | null>;
       };
       __ecobiteWorld: {
         selectCreature: (id: string | null) => Card;
+        drawnAnimal: (id: string) => { speciesId: string; action: string } | null;
         zoomBy: (scale: number) => void;
       };
+      __ecobiteSimThread?: string;
+      __ecobiteSimThreadReason?: string;
     };
 
-    await bootWorldPage();
+    await bootWorldPage({ noWorker: simThread === 'main' });
+    // The step runs where this case says it does, before anything is staged.
+    await page.waitForFunction(
+      (reason) => (window as unknown as HuntWindow).__ecobiteSimThreadReason === reason,
+      simThread === 'worker' ? 'started' : 'unavailable',
+      { timeout: 20_000 },
+    );
+    expect(await page.evaluate(() => (window as unknown as HuntWindow).__ecobiteSimThread)).toBe(simThread);
     // The page's wall clock is held still, so the world moves only when this test passes
     // time. A slow runner then cannot let animals breed, be eaten or be caught up as time
     // away between two steps of the journey. Frames are still drawn.
@@ -974,14 +1104,22 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     /** What the card and the simulation say about one animal, after `seconds` more of play. */
     const watch = (id: string, seconds: number) =>
       page.evaluate(
-        ({ id: entityId, seconds: sec }) => {
+        async ({ id: entityId, seconds: sec }) => {
           const w = window as unknown as HuntWindow;
-          if (sec > 0) w.__ecobiteDebug.advanceSeconds(sec);
+          if (sec > 0) await w.__ecobiteDebug.advanceSeconds(sec);
           const state = w.__ecobiteDebug.getSession().state;
           const entity = state.entities.find((e) => e.id === entityId) ?? null;
           const card = entity ? w.__ecobiteWorld.selectCreature(entityId) : null;
           const cardText = document.querySelector('.eb-creature-inspector')?.textContent ?? '';
-          return { entity, card, cardText, carcasses: (state.carcasses ?? []).map((c) => c.id) };
+          const carcasses = (state.carcasses ?? []).map((c) => c.id);
+          return {
+            entity,
+            card,
+            cardText,
+            carcasses,
+            // What the scene draws for each kill, which reaches it only in the posted picture.
+            drawnCarcasses: carcasses.map((carcassId) => w.__ecobiteWorld.drawnAnimal(carcassId)),
+          };
         },
         { id, seconds },
       );
@@ -1021,6 +1159,8 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(eating!.card?.behaviorLabel).toBe('Eating');
     expect(eating!.cardText).toContain('Eating');
     expect(eating!.carcasses).toContain(`carcass-${kill!.preyId}`);
+    // The kill is drawn, lying where it fell.
+    expect(eating!.drawnCarcasses).toEqual([{ speciesId: 'frog', action: 'dying' }]);
     const frogGone = await watch(kill!.preyId, 0);
     expect(frogGone.entity).toBeNull();
     // Satiety climbs through the meal, and the carcass is gone when it is finished. Time is
@@ -1033,6 +1173,12 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       highestSatiety = Math.max(highestSatiety, done.card?.satietyPercent ?? 0);
     }
     expect(done.carcasses).not.toContain(`carcass-${kill!.preyId}`);
+    expect(
+      await page.evaluate(
+        (carcassId) => (window as unknown as HuntWindow).__ecobiteWorld.drawnAnimal(carcassId),
+        `carcass-${kill!.preyId}`,
+      ),
+    ).toBeNull();
     expect(highestSatiety).toBeGreaterThan(eating!.card!.satietyPercent + 30);
     expect(highestSatiety).toBeGreaterThan(75);
     expect(done.entity!.state).not.toBe('hunt');

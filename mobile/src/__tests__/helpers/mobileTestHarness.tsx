@@ -37,6 +37,7 @@ export class FaultInjectingAsyncStorage {
   readDelayMs = 0;
   setItemCalls = 0;
   getItemCalls = 0;
+  readKeys: string[] = [];
   removeItemCalls = 0;
   customWriteInterceptor: ((key: string, value: string) => Promise<void> | void) | null =
     null;
@@ -48,12 +49,19 @@ export class FaultInjectingAsyncStorage {
     this.readDelayMs = 0;
     this.setItemCalls = 0;
     this.getItemCalls = 0;
+    this.readKeys = [];
     this.removeItemCalls = 0;
     this.customWriteInterceptor = null;
   }
 
+  /** How many times one key was read: the save and the journal are separate keys. */
+  getItemCallsFor(key: string): number {
+    return this.readKeys.filter((read) => read === key).length;
+  }
+
   getItem = async (key: string): Promise<string | null> => {
     this.getItemCalls += 1;
+    this.readKeys.push(key);
     if (this.readDelayMs > 0) {
       await new Promise<void>((r) => setTimeout(r, this.readDelayMs));
     }
