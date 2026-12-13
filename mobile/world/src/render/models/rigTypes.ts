@@ -141,6 +141,8 @@ export type RigDraft = Omit<
 export class ModelResourcePool {
   private readonly materials = new Map<number, THREE.MeshStandardMaterial>();
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
+  private readonly owned = new Set<THREE.Material>();
+  private merged: THREE.MeshStandardMaterial | null = null;
 
   mat(hex: number, roughness = 0.84): THREE.MeshStandardMaterial {
     const key = hex * 1000 + Math.round(roughness * 100);
@@ -148,8 +150,42 @@ export class ModelResourcePool {
     if (!m) {
       m = new THREE.MeshStandardMaterial({ color: hex, flatShading: true, roughness, metalness: 0.02 });
       this.materials.set(key, m);
+      this.owned.add(m);
     }
     return m;
+  }
+
+  /** True for a material made by {@link mat}, which a merged mesh can stand in for. */
+  owns(material: THREE.Material): boolean {
+    return this.owned.has(material);
+  }
+
+  /**
+   * The one material every merged rig mesh shares. It shades like {@link mat}, reading
+   * the colour and the roughness of each baked part from the vertices.
+   */
+  mergedMaterial(): THREE.MeshStandardMaterial {
+    if (!this.merged) {
+      const material = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        flatShading: true,
+        roughness: 0.84,
+        metalness: 0.02,
+      });
+      material.onBeforeCompile = (shader) => {
+        shader.vertexShader = `attribute float aRough;\nvarying float vRough;\n${shader.vertexShader}`.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n\tvRough = aRough;',
+        );
+        shader.fragmentShader = `varying float vRough;\n${shader.fragmentShader}`.replace(
+          '#include <roughnessmap_fragment>',
+          'float roughnessFactor = vRough;',
+        );
+      };
+      this.merged = material;
+    }
+    return this.merged;
   }
 
   geo(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {
@@ -164,8 +200,11 @@ export class ModelResourcePool {
   dispose(): void {
     this.geometries.forEach((g) => g.dispose());
     this.materials.forEach((m) => m.dispose());
+    this.merged?.dispose();
+    this.merged = null;
     this.geometries.clear();
     this.materials.clear();
+    this.owned.clear();
   }
 }
 

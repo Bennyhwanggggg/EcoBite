@@ -316,6 +316,8 @@ export function createWorld(
   const lastPaintedSkyHorizon = new THREE.Color(-1, -1, -1);
 
   const currentSunBasePos = targetAtmosphere.sunPosition.clone();
+  const viewFrustum = new THREE.Frustum();
+  const viewProjection = new THREE.Matrix4();
   const frameSyncQuat = new THREE.Quaternion();
   const anchorNormScratch = new THREE.Vector3();
 
@@ -701,6 +703,11 @@ export function createWorld(
     const floraMs = mark() - cursor;
     cursor = mark();
     animals.setPinnedEntityId(inspector.getSelectedEntityId());
+    camera.updateMatrixWorld();
+    viewProjection
+      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      .multiply(localRoot.matrixWorld);
+    animals.setViewFrustum(viewFrustum.setFromProjectionMatrix(viewProjection));
     animals.update(dt, reduceMotion);
     const animalMs = mark() - cursor;
     cursor = mark();
