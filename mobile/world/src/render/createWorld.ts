@@ -11,7 +11,11 @@ import {
   createCreatureInspector,
   type CreatureInspectorHandle,
 } from './creatureInspector';
-import { createFloraSystem, type FloraRenderSystem } from './floraSystem';
+import {
+  createFloraSystem,
+  showcaseFloraSeason,
+  type FloraRenderSystem,
+} from './floraSystem';
 import { Palette, WORLD } from './palette';
 import type { SimSnapshotConsumer, WorldVisualSnapshot } from './simAdapter';
 import { createMockVisualSnapshot } from './simAdapter';
@@ -446,6 +450,17 @@ export function createWorld(
     animals.syncCounts(counts);
   };
 
+  const syncFlora = (snapshot: WorldVisualSnapshot, immediate: boolean) => {
+    if (snapshot.floraStands === undefined) return;
+    flora.syncStands(snapshot.floraStands, {
+      season:
+        mode === 'preview' && snapshot.season
+          ? showcaseFloraSeason(snapshot.season)
+          : snapshot.season,
+      immediate,
+    });
+  };
+
   const applySnapshot = (snapshot: WorldVisualSnapshot) => {
     lastSnapshot = snapshot;
     const immediate =
@@ -469,12 +484,7 @@ export function createWorld(
       { immediate, marineState: snapshot.marineState },
     );
     const floraT = performance.now();
-    if (snapshot.floraStands !== undefined) {
-      flora.syncStands(snapshot.floraStands, {
-        season: snapshot.season,
-        immediate,
-      });
-    }
+    syncFlora(snapshot, immediate);
     const animalT = performance.now();
     syncAnimals(snapshot, immediate);
     (window as Window & { __ecobiteSnapParts?: { land: number; flora: number; animals: number } }).__ecobiteSnapParts = {
@@ -487,8 +497,11 @@ export function createWorld(
   applySnapshot({ ...lastSnapshot, immediate: true });
 
   const setMode = (nextMode: CameraMode) => {
+    const modeChanged = mode !== nextMode;
     mode = nextMode;
     controls.setMode(nextMode, reduceMotion);
+    // The preview and Play draw winter differently, so the plants follow the mode at once.
+    if (modeChanged) syncFlora(lastSnapshot, false);
     targetAtmosphere = computeAtmosphereTargets(lastSnapshot, {
       previewShowcase: mode === 'preview' && localHourOverride === null,
       nowMs: Date.now(),
@@ -504,8 +517,10 @@ export function createWorld(
   };
 
   const handleCameraCommand = (action: string, targetBiome?: BiomeFocusTarget) => {
+    const leftPreview = mode !== 'play';
     mode = 'play';
     controls.handleCameraCommand(action, targetBiome, reduceMotion);
+    if (leftPreview) syncFlora(lastSnapshot, false);
   };
 
   (window as unknown as { __ecobiteHandlesCamera?: boolean }).__ecobiteHandlesCamera = true;
@@ -538,6 +553,46 @@ export function createWorld(
     },
     get floraSpeciesCount() {
       return flora.getActiveSpeciesIds().length;
+    },
+    /**
+     * Parts drawn for each plant, and whether the plant is in the camera's view:
+     * inside the frame and not behind the curve of the globe. Hills are ignored,
+     * so a plant hidden only by terrain still counts as in view.
+     */
+    floraDrawnParts: () => {
+      localRoot.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+      const globeCenter = localRoot.localToWorld(new THREE.Vector3(0, -sphereRadius, 0));
+      const eye = camera.getWorldPosition(new THREE.Vector3());
+      const point = new THREE.Vector3();
+      const sight = new THREE.Vector3();
+      const toCenter = new THREE.Vector3();
+      const seen = (local: THREE.Vector3): boolean => {
+        point.copy(local);
+        flora.group.localToWorld(point);
+        sight.subVectors(point, eye);
+        const along = THREE.MathUtils.clamp(
+          toCenter.subVectors(globeCenter, eye).dot(sight) / sight.lengthSq(),
+          0,
+          1,
+        );
+        const nearest = toCenter.copy(eye).addScaledVector(sight, along).distanceTo(globeCenter);
+        if (nearest < sphereRadius - 0.5) return false;
+        point.project(camera);
+        return Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1;
+      };
+      return flora.getDrawnParts().map((parts) => {
+        const placement = flora.getStandPlacement(parts.id);
+        const inView = placement
+          ? seen(placement.worldPos) ||
+            seen(
+              placement.worldPos
+                .clone()
+                .addScaledVector(placement.radialNormal, placement.scaledHeight),
+            )
+          : false;
+        return { ...parts, inView };
+      });
     },
     atmosphereState: () => getAtmosphereState(),
     dayCycleState: () => getDayCycleState(),
