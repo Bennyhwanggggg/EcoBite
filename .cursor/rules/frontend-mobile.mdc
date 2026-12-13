@@ -19,7 +19,7 @@ alwaysApply: false
 Follow `principles/frontend.md`.
 
 - Touch-first, safe-area aware; no hover-only UX.
-- Style with the design system only (`docs/design-system.md`): tokens from `mobile/src/theme`, components from `mobile/src/ui/kit`. No raw hex, font family or font size in screens or world overlays.
+- Style with the design system only (`docs/design-system.md`): tokens from `mobile/src/theme`, components from `mobile/src/ui/kit`. No raw hex, font family or font size in screens or world overlays. Read colours with `useTheme()` / `themedStyles()` so light and dark both apply.
 - Three.js sphere world stays primary; the meal history (photo scan or manual entry) drives visible ecosystem change. No sliders or inputs that set diet or attributes directly.
 - Low-poly animated glTF assets; protect mid-tier WebGL performance (frame pacing, draw calls, background throttle).
 - Accessibility: labels, Reduce Motion, non-color status cues.
