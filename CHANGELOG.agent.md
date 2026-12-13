@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Show what is new in the Journal, end the tour on it, and keep Recovery for what the player ate (19 files) (PR #78)
+
+- **What:** Show what is new in the Journal, end the tour on it, and keep Recovery for what the player ate (19 files)
+- **Why:** Phase 3 of the rewards work: the polish. Phases 1 and 2 let a player earn rings, ranks and items, and place them. What was missing was the moment of earning, a way for a new player to find the Journal, and one guard on a milestone. App shel
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Let a hunter digest its kill, make a birth wait for its place, and top older worlds up with fruiting plants over minutes (16 files) (PR #77)
 
 - **What:** Let a hunter digest its kill, make a birth wait for its place, and top older worlds up with fruiting plants over minutes (16 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files)
 - **Why:** Implements researched 23-species wild life expectancies, multi-tier trophic foraging, strict collision-only predation, starvation/attack-only health loss, and a 60fps 3D tap-to-inspect creature health & lifespan overlay in `mobile/world/`:
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Simplify HUD top status pill, live local clock, and +/- zoom controls (8 files) (PR #21)
-
-- **What:** Simplify HUD top status pill, live local clock, and +/- zoom controls (8 files)
-- **Why:** **Remove Play-mode quick-jump area bar**: Removes the horizontal biome quick-jump chip row (`Forest`, `Lake`, `Mountains`, `Volcano`) and transient `Autosaved` sub-pill below the top status bar in `HudChrome.tsx` while keeping underlying `s
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (8). Re-read AGENTS.md index + component notes before follow-up work.
 

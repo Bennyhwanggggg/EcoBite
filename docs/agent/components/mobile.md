@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Show what is new in the Journal, end the tour on it, and keep Recovery for what the player ate (19 files) (PR #78). Touched components: mobile. Top path buckets: mobile (17), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Let a hunter digest its kill, make a birth wait for its place, and top older worlds up with fruiting plants over minutes (16 files) (PR #77). Touched components: mobile. Top path buckets: mobile (14), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Let players place what their ranks unlock, and stamp animals they tap as Spotted (47 files) (PR #76). Touched components: mobile. Top path buckets: mobile (44), docs (3). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Reload the inlined world page after a WebView crash (6 files) (PR #75). Touched components: mobile. Top path buckets: mobile (6). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-13** — Add the Journal: weekly goals, milestones, ranks and a field guide (45 files) (PR #73). Touched components: mobile. Top path buckets: mobile (41), docs (3), AGENTS.md (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Give the 2,500-tick fuzz test two minutes (2 files) (PR #74). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Stream the APK bundle when checking the perf-log marker (2 files) (PR #70). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Show tree crowns on the title preview while the world is in winter. (7 files) (PR #60). Touched components: mobile. Top path buckets: mobile (6), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->
