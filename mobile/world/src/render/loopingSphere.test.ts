@@ -255,7 +255,7 @@ describe('ERS-26: Closed 360° watertight sphere, sculpted mountains & great-cir
     controls.dispose();
   });
 
-  it('smoothly damps two-finger pinch-zoom and strictly prevents camera clipping through sculpted mountain peaks', () => {
+  it('zooms with a two-finger pinch and strictly prevents camera clipping through sculpted mountain peaks', () => {
     const terrain = createTerrainField(20261128);
     const dom = createStubDom();
     const camera = new THREE.PerspectiveCamera(WORLD.fov, 430 / 932, 0.25, 1100);
@@ -291,20 +291,24 @@ describe('ERS-26: Closed 360° watertight sphere, sculpted mountains & great-cir
         { identifier: 2, clientX: 250, clientY: 450 },
       ],
     });
-    dom.emit('touchmove', {
-      touches: [
-        { identifier: 1, clientX: 40, clientY: 450 },
-        { identifier: 2, clientX: 390, clientY: 450 },
-      ],
-    });
+    for (const spread of [90, 150, 230, 350]) {
+      dom.emit('touchmove', {
+        touches: [
+          { identifier: 1, clientX: 215 - spread / 2, clientY: 450 },
+          { identifier: 2, clientX: 215 + spread / 2, clientY: 450 },
+        ],
+      });
+    }
     dom.emit('touchend', { touches: [] });
 
-    const midZoom = controls.getState();
-    expect(midZoom.height).toBeGreaterThan(midZoom.targetHeight);
+    // The zoom follows the fingers and stops with them: nothing is left to settle.
+    const pinched = controls.getState();
+    expect(pinched.height).toBeLessThan(20);
+    expect(pinched.height).toBe(pinched.targetHeight);
     for (let i = 0; i < 20; i += 1) {
       controls.update(0.05, false);
     }
-    expect(controls.getState().height).toBeLessThan(midZoom.height);
+    expect(controls.getState().height).toBe(pinched.height);
 
     // Sweep 360° yaw at absolute minZoom + minPitch right over the tallest peak: never clips!
     controls.zoomByScale(0.001, true);

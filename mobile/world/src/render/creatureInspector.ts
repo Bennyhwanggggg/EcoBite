@@ -10,6 +10,7 @@ import {
 import type { AnimalSpeciesId } from '../sim/species';
 import type { AnimalAgent, AnimalSystem } from './animals';
 import type { CameraMode } from './cameraControls';
+import { CAMERA_TUNING } from './cameraTuning';
 import {
   fontStack,
   ringColors,
@@ -19,8 +20,11 @@ import {
 } from '../ui/worldTheme';
 import { WORLD } from './palette';
 
-/** Maximum pointer travel in CSS pixels to classify a gesture as a quick tap (`< 10px`). */
-export const MAX_TAP_TRAVEL_PX = 10;
+/**
+ * Maximum pointer travel in CSS pixels for a quick tap. The camera uses the same slop,
+ * so a touch that selects a creature is one that did not move the camera.
+ */
+export const MAX_TAP_TRAVEL_PX = CAMERA_TUNING.tapSlopPx;
 
 /** Maximum tap press-to-release duration in milliseconds. */
 export const MAX_TAP_DURATION_MS = 550;
@@ -997,7 +1001,7 @@ export function createCreatureInspector(options: {
     return selectEntity(hit.entityId);
   };
 
-  // --- Event wiring (touch + pointer with deduplication, zero modification to cameraControls.ts) ---
+  // --- Event wiring (touch + pointer with deduplication) ---
   const onCloseClick = (ev: Event) => {
     ev.stopPropagation();
     if ('preventDefault' in ev && typeof ev.preventDefault === 'function') {

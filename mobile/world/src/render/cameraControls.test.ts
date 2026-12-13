@@ -145,10 +145,17 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
         { identifier: 2, clientX: 250, clientY: 400 },
       ],
     });
+    // The first move takes the fingers past their slop; the pinch and twist follow from there.
     dom.emit('touchmove', {
       touches: [
-        { identifier: 1, clientX: 90, clientY: 360 },
-        { identifier: 2, clientX: 310, clientY: 440 },
+        { identifier: 1, clientX: 135, clientY: 380 },
+        { identifier: 2, clientX: 265, clientY: 420 },
+      ],
+    });
+    dom.emit('touchmove', {
+      touches: [
+        { identifier: 1, clientX: 90, clientY: 330 },
+        { identifier: 2, clientX: 310, clientY: 470 },
       ],
     });
     dom.emit('touchend', { touches: [] });
@@ -156,6 +163,10 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     const afterPinchIn = controls.getState();
     expect(afterPinchIn.height).toBeLessThan(startHeight);
     expect(afterPinchIn.yaw).not.toBeCloseTo(startYaw, 3);
+    // Lifting both fingers leaves nothing running.
+    controls.update(1 / 60, false);
+    expect(controls.getState().height).toBe(afterPinchIn.height);
+    expect(controls.getState().yaw).toBe(afterPinchIn.yaw);
 
     controls.zoomByScale(0.001);
     expect(controls.getState().height).toBeCloseTo(WORLD.minZoom, 5);
@@ -235,7 +246,7 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     expect(Math.hypot(controls.getState().panX, controls.getState().panZ)).toBeLessThan(8);
   });
 
-  it('scrolls 360° on unmodified 2-finger trackpad wheel and smoothly damps pinch/modifier wheel zoom with MIN_CAMERA_TERRAIN_CLEARANCE', () => {
+  it('pans on an unmodified trackpad wheel and smoothly damps pinch/modifier wheel zoom with MIN_CAMERA_TERRAIN_CLEARANCE', () => {
     const peakElevation = 9.5;
     const dom = createFakeDom();
     const camera = new THREE.PerspectiveCamera(WORLD.fov, 390 / 844, 0.2, 750);
@@ -257,7 +268,10 @@ describe('PatchCameraControls & WebView touch/pan/zoom/shell:camera', () => {
     expect(scrollPrevent).toHaveBeenCalled();
     const afterScroll = controls.getState();
     expect(afterScroll.targetHeight).toBeCloseTo(initial.targetHeight, 5);
-    expect(afterScroll.greatCircleArcRad).toBeGreaterThan(0.05);
+    expect(afterScroll.greatCircleArcRad).toBeGreaterThan(0.01);
+    // A scroll moves the view by the scroll and then stops: no coasting.
+    controls.update(1 / 60, false);
+    expect(controls.getState().greatCircleArcRad).toBe(afterScroll.greatCircleArcRad);
 
     // Ctrl-pinch wheel zoom in -> immediate partial step + damped convergence over update(dt)
     const wheelPrevent = dom.emit('wheel', {

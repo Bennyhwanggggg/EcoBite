@@ -553,10 +553,18 @@ export function createWorld(
     setMode,
     handleCameraCommand,
     getCameraState: () => controls.getState(),
+    /** Pan as if the ground at mid-screen were dragged by `(dx, dy)` CSS pixels. */
     panBy: (dx: number, dy: number) => {
       controls.panByScreenDelta(dx, dy);
       syncSphericalSkyAndLights();
     },
+    /** Ground drawn at a client point, and where a ground point is drawn: for gesture tests. */
+    groundAtClient: (clientX: number, clientY: number) =>
+      controls.groundAtClientPoint(clientX, clientY),
+    clientOfGround: (direction: [number, number, number], radius: number) =>
+      controls.clientPointOfGround(direction, radius),
+    screenCentreGroundPerPx: () => controls.getScreenCentreGroundPerPx(),
+    isGliding: () => controls.isGliding(),
     panGreatCircleDeg: (eastDeg: number, northDeg: number) => {
       const radPerDeg = Math.PI / 180;
       controls.panByTangentDelta(eastDeg * radPerDeg * sphereRadius, northDeg * radPerDeg * sphereRadius);

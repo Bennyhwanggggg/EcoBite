@@ -19,6 +19,15 @@ import { gateRepeats, loadBudgets, reportBlock } from './frameBudget.mjs';
 const VIEW = { width: 390, height: 844, deviceScaleFactor: 2 };
 const IDLE_FRAMES = 40;
 const PAN_FRAMES = 48;
+/**
+ * Ground the pan run covers each frame, in degrees of arc east and north. It is the 5.6 render
+ * units a frame that the budgets in perf-budgets.json were measured with: 58° of the globe over
+ * the run, so new terrain, flora and animals stream in on every frame. A finger now moves the
+ * ground it covers, which is far less at the default zoom; this is the hardest pan a flick
+ * zoomed right out can ask for. The run fails if it did not travel that far.
+ */
+const PAN_STEP_DEG = { east: -1.0297, north: 0.6509 };
+const PAN_ARC_RAD = (Math.hypot(PAN_STEP_DEG.east, PAN_STEP_DEG.north) * Math.PI * PAN_FRAMES) / 180;
 
 function repeatCount() {
   const raw = process.env.WORLD_FRAME_REPEATS;
@@ -110,22 +119,30 @@ async function measure(page, url) {
     );
   });
 
+  const arcBefore = await page.evaluate(() => window.__ecobiteWorld.getCameraState().greatCircleArcRad);
   const pan = await collect(page, async () => {
     await page.evaluate(
-      (frames) =>
+      ({ frames, stepDeg }) =>
         new Promise((resolve) => {
           let n = 0;
           const step = () => {
-            window.__ecobiteWorld.panBy(16, 7);
+            window.__ecobiteWorld.panGreatCircleDeg(stepDeg.east, stepDeg.north);
             n += 1;
             if (n >= frames) resolve();
             else requestAnimationFrame(step);
           };
           requestAnimationFrame(step);
         }),
-      PAN_FRAMES,
+      { frames: PAN_FRAMES, stepDeg: PAN_STEP_DEG },
     );
   });
+  const panArcRad =
+    (await page.evaluate(() => window.__ecobiteWorld.getCameraState().greatCircleArcRad)) - arcBefore;
+  if (!(panArcRad >= PAN_ARC_RAD * 0.98)) {
+    throw new Error(
+      `Pan run travelled ${panArcRad.toFixed(3)} rad of arc, expected ${PAN_ARC_RAD.toFixed(3)}: the pan phase is not panning.`,
+    );
+  }
 
   const counts = await page.evaluate(() => ({
     animals: window.__ecobiteWorld.animalCount,
@@ -138,6 +155,7 @@ async function measure(page, url) {
   return {
     idle: reportBlock('idle', idle),
     pan: reportBlock('pan', pan),
+    panArcRad: Math.round(panArcRad * 1000) / 1000,
     counts,
   };
 }
