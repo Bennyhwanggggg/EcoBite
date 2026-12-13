@@ -66,8 +66,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.xs + 1,
-    paddingHorizontal: spacing.md,
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm + 2,
     paddingVertical: spacing.sm,
     borderRadius: radii.pill,
     backgroundColor: colors.surface.hud,
@@ -78,7 +78,7 @@ const styles = StyleSheet.create({
   segment: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs + 1,
+    gap: spacing.xs,
   },
   segmentShrink: {
     flexShrink: 1,

@@ -138,7 +138,7 @@ export function HudChrome({
               <View
                 style={[styles.healthDot, { backgroundColor: colors.tone[statusTone].solid }]}
               />
-              <AppText variant="numeric" maxFontSizeMultiplier={fontScaleLimit.hud}>
+              <AppText variant="label" maxFontSizeMultiplier={fontScaleLimit.hud}>
                 {topStatus.balancePercentLabel}
               </AppText>
               {density === 'roomy' ? (
@@ -155,8 +155,8 @@ export function HudChrome({
             <TopBarDivider />
 
             <TopBarSegment>
-              <PawIcon size={14} color={colors.tone.good.fg} />
-              <AppText variant="numeric" maxFontSizeMultiplier={fontScaleLimit.hud}>
+              <PawIcon size={13} color={colors.tone.good.fg} />
+              <AppText variant="label" maxFontSizeMultiplier={fontScaleLimit.hud}>
                 {topStatus.creatureCountLabel}
               </AppText>
             </TopBarSegment>
@@ -165,13 +165,16 @@ export function HudChrome({
 
             <TopBarSegment shrink>
               {density === 'compact' ? null : topStatus.clockIcon === 'moon' ? (
-                <MoonCrescentIcon size={14} color={colors.tone.info.fg} />
+                <MoonCrescentIcon size={13} color={colors.tone.info.fg} />
               ) : (
-                <SunCycleIcon size={14} color={colors.tone.warn.fg} />
+                <SunCycleIcon size={13} color={colors.tone.warn.fg} />
               )}
+              {/* The clock and day count are never cut off: at a large system font they shrink to fit. */}
               <AppText
                 variant="captionStrong"
                 numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
                 maxFontSizeMultiplier={fontScaleLimit.hud}
                 style={styles.clock}
               >
@@ -273,9 +276,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm - 2,
   },
   healthDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     borderWidth: borderWidth.hairline,
     borderColor: colors.border.strong,
   },
