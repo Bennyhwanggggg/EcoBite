@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Let players place what their ranks unlock, and stamp animals they tap as Spotted (47 files) (PR #76). Touched components: mobile. Top path buckets: mobile (44), docs (3). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Reload the inlined world page after a WebView crash (6 files) (PR #75). Touched components: mobile. Top path buckets: mobile (6). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Have predators chase, prey flee, and plant eaters walk to the plants they eat (49 files) (PR #65). Touched components: mobile. Top path buckets: mobile (47), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Run the ecosystem step on a worker that keeps the session (14 files) (PR #71). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-13** — Stream the APK bundle when checking the perf-log marker (2 files) (PR #70). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Show tree crowns on the title preview while the world is in winter. (7 files) (PR #60). Touched components: mobile. Top path buckets: mobile (6), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Make a drag move the ground the finger covers, and stop the camera moving on its own (16 files) (PR #61). Touched components: mobile. Top path buckets: mobile (15), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Invalidate the Android release bundle when the perf flag changes (9 files) (PR #62). Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Let players place what their ranks unlock, and stamp animals they tap as Spotted (47 files) (PR #76)
+
+- **What:** Let players place what their ranks unlock, and stamp animals they tap as Spotted (47 files)
+- **Why:** Phase 1 gave players ranks that unlock plantings and small structures, and nowhere to put them. This is phase 2 of the rewards work: placing them in the world, removing them, and the Spotted stamp for animals a player taps.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (44), docs (3). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Reload the inlined world page after a WebView crash (6 files) (PR #75)
 
 - **What:** Reload the inlined world page after a WebView crash (6 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Add closed 360° looping sphere terrain, sculpted mountains, and great-circle pinch camera (22 files)
 - **Why:** **Closed 360° Watertight Sphere (`sphereMath.ts`, `sim/terrain.ts`, `render/terrain.ts`, `render/biome.ts`)**:
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files) (PR #19)
-
-- **What:** Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files)
-- **Why:** Adds coastal & pelagic sea biomes, 12 marine fauna species, 4 biogenic marine foundation habitats, and a coupled 9-axis `MarineWaterState` ocean chemistry simulation to **EcoBite** (`mobile/`), rebased cleanly onto PR #18's modular `render/
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (43). Re-read AGENTS.md index + component notes before follow-up work.
 
