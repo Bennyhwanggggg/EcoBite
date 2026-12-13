@@ -228,7 +228,7 @@ describe('game controller journal', () => {
     expect(countUnreadEvents(ctrl.eventLog)).toBe(2);
     expect(ctrl.journalNotice).toEqual({
       title: 'You are now a Seed Sower',
-      body: 'First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.',
+      body: 'Milestone: First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.',
     });
 
     // Both rows are in the save the meal wrote, and the journal is on disk under its own key.

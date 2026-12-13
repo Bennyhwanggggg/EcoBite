@@ -102,7 +102,7 @@ describe('Journal rows behind the bell', () => {
       ]),
     ).toEqual({
       title: 'You are now a Seed Sower',
-      body: 'First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.',
+      body: 'Milestone: First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.',
     });
     expect(describeEarnedNotice([{ kind: 'milestone', id: 'meals-10', rings: 1 }])).toEqual({
       title: 'Milestone: 10 meals',

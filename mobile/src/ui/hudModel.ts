@@ -1,6 +1,6 @@
 import type { CameraAction, InsightsSnapshot } from '../bridge/messages';
 import { buildInsightsViewModel } from '../insights/insightsModel';
-import { spacing } from '../theme';
+import { borderWidth, spacing } from '../theme';
 
 export type HudClockIconKind = 'sun' | 'moon';
 
@@ -68,7 +68,8 @@ export const HUD_DOCK_LABEL_MIN_SCALE = 0.75;
 /** Width each dock item gets on a screen `windowWidth` points wide. */
 export function hudDockSlotWidth(windowWidth: number, itemCount = HUD_DOCK_ITEMS.length): number {
   const width = Number.isFinite(windowWidth) && windowWidth > 0 ? windowWidth : 390;
-  return (width - 2 * HUD_DOCK_MARGIN - 2 * HUD_DOCK_PADDING) / Math.max(1, itemCount);
+  const inside = width - 2 * HUD_DOCK_MARGIN - 2 * HUD_DOCK_PADDING - 2 * borderWidth.regular;
+  return inside / Math.max(1, itemCount);
 }
 
 export type HudTopBarDensity = 'roomy' | 'regular' | 'compact';

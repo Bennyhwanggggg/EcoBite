@@ -226,12 +226,13 @@ describe('HudChrome top bar and notification bell', () => {
     },
   );
 
-  it('gives each of the five dock items 64pt on a 360pt phone and lets a label shrink, never wrap', () => {
+  it('gives each of the five dock items 63pt on a 360pt phone and lets a label shrink, never wrap', () => {
     expect(HUD_DOCK_ITEMS).toHaveLength(5);
-    expect(hudDockSlotWidth(360)).toBe(64);
-    expect(hudDockSlotWidth(390)).toBe(70);
-    expect(hudDockSlotWidth(430)).toBe(78);
-    expect(hudDockSlotWidth(Number.NaN)).toBe(70);
+    // The screen, less the dock's margin, padding and border on both sides, in five.
+    expect(hudDockSlotWidth(360)).toBeCloseTo(63.4, 5);
+    expect(hudDockSlotWidth(390)).toBeCloseTo(69.4, 5);
+    expect(hudDockSlotWidth(430)).toBeCloseTo(77.4, 5);
+    expect(hudDockSlotWidth(Number.NaN)).toBeCloseTo(69.4, 5);
     expect(HUD_DOCK_LABEL_MIN_SCALE).toBeGreaterThanOrEqual(0.7);
     expect(HUD_DOCK_LABEL_MIN_SCALE).toBeLessThan(1);
     // Every visible label is a single word: nothing to wrap.

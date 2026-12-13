@@ -150,14 +150,16 @@ export function describeEarnedNotice(earned: readonly Earned[]): { title: string
   const rings =
     goals.reduce((sum, g) => sum + g.rings, 0) + milestones.reduce((sum, m) => sum + m.rings, 0);
   const single = names.length === 1 && !rank;
+  const kind = goals.length === 1 && milestones.length === 0 ? 'Weekly goal done' : 'Milestone';
   const title =
     rank && RANKS[rank.rank]
       ? `You are now ${/^[AEIOU]/.test(RANKS[rank.rank]!.name) ? 'an' : 'a'} ${RANKS[rank.rank]!.name}`
       : single
-        ? `${goals.length === 1 ? 'Weekly goal done' : 'Milestone'}: ${names[0]}`
+        ? `${kind}: ${names[0]}`
         : `${names.length} earned in your Journal`;
   const lines: string[] = [];
   if (single) lines.push(`${ringsLabel(rings)}. It is in your Journal.`);
+  else if (names.length === 1) lines.push(`${kind}: ${names[0]}. ${ringsLabel(rings)}.`);
   else if (names.length > 0) lines.push(`${listNames(names)}. ${ringsLabel(rings)}.`);
   if (rank) {
     const unlocked = unlocksAtRank(rank.rank).map((unlock) => unlock.name);

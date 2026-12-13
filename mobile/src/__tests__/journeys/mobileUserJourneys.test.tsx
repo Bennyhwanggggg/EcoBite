@@ -1795,7 +1795,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Add Meal')).toBe(true);
     text = app.getTextContent();
     expect(text).toContain('You are now a Seed Sower');
-    expect(text).toContain('First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.');
+    expect(text).toContain('Milestone: First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.');
     expect(text.indexOf('You are now a Seed Sower')).toBeLessThan(text.indexOf('MEAL HISTORY'));
     expect(await app.pressByLabel('Close')).toBe(true);
     // Nothing is left over the world: the note went with the sheet.
