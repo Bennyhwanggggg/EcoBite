@@ -239,4 +239,76 @@ describe('3D world 49-species flora & pond rendering integration', () => {
     flora.dispose();
     biome.dispose();
   });
+
+  it('rewrites one species slice per frame and still settles growth', () => {
+    const session = createSession(20261128);
+    const terrain = createTerrainField(session.worldSeed, session.state.terrain);
+    const flora = createFloraSystem({ seed: session.worldSeed, terrain });
+    const tile = findTileWhere(
+      session.state.terrain.tiles,
+      (t) => t.biome === 'temperate_forest' || t.biome === 'forest',
+    );
+    const oak = createFloraStand({
+      id: 'slice-oak',
+      speciesId: 'english_oak',
+      tile,
+      growth: 0.55,
+      health: 0.9,
+    });
+    const cherry = createFloraStand({
+      id: 'slice-cherry',
+      speciesId: 'japanese_mountain_cherry',
+      tile,
+      growth: 0.55,
+      health: 0.9,
+    });
+
+    flora.syncStands([oak, cherry], { season: 'summer', immediate: true });
+    const aim = flora.getStandPlacement('slice-oak')!;
+    flora.setViewAnchorNormal(aim.radialNormal.x, aim.radialNormal.y, aim.radialNormal.z);
+    flora.syncStands([oak, cherry], { season: 'summer', immediate: true });
+
+    const sum = (speciesId: string) => {
+      const mesh = flora.group.getObjectByName(`flora:${speciesId}:structure`) as {
+        count: number;
+        instanceMatrix: { array: ArrayLike<number> };
+      };
+      expect(mesh.count).toBeGreaterThan(0);
+      let total = mesh.count;
+      for (let i = 0; i < 16; i += 1) total += mesh.instanceMatrix.array[i] ?? 0;
+      return total;
+    };
+
+    let oakSum = sum('english_oak');
+    let cherrySum = sum('japanese_mountain_cherry');
+    let oakWrites = 0;
+    let cherryWrites = 0;
+    let t = 0;
+    for (let frame = 0; frame < 3; frame += 1) {
+      t += 0.05;
+      flora.update(0.05, t, false);
+      const nextOak = sum('english_oak');
+      const nextCherry = sum('japanese_mountain_cherry');
+      if (nextOak !== oakSum) oakWrites += 1;
+      if (nextCherry !== cherrySum) cherryWrites += 1;
+      oakSum = nextOak;
+      cherrySum = nextCherry;
+    }
+    expect(oakWrites).toBe(1);
+    expect(cherryWrites).toBe(1);
+
+    flora.syncStands(
+      [{ ...oak, growth: 0.95, health: 0.95 }, { ...cherry, growth: 0.95, health: 0.95 }],
+      { season: 'summer' },
+    );
+    const bud = flora.getStandPlacement('slice-oak')!.growthScale;
+    for (let i = 0; i < 30; i += 1) {
+      t += 0.05;
+      flora.update(0.05, t, false);
+    }
+    expect(flora.getStandPlacement('slice-oak')!.growthScale).toBeGreaterThan(bud);
+    expect(flora.getStandPlacement('slice-cherry')!.growthScale).toBeGreaterThan(bud);
+
+    flora.dispose();
+  });
 });
