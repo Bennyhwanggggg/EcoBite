@@ -11,7 +11,8 @@ import {
 import { formatMealTime } from '../../meals/mealHistoryModel';
 import { previewMealImpact } from '../../meals/mealModel';
 import type { LegacyBaseline, MealDraft, MealRecord } from '../../meals/types';
-import { borderWidth, colors, spacing } from '../../theme';
+import { borderWidth, spacing } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import { CloseIcon, PencilNoteIcon } from '../Icons';
 import { AppText, Button, Card, Chip, SectionLabel } from '../kit';
 import { FoodPicker } from '../meals/FoodPicker';
@@ -43,6 +44,8 @@ export function MealEntrySheet({
   onAddMeal,
   onCorrectMeal,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<CatalogFood[]>([]);
   const [openedAt] = useState(() => Date.now());
@@ -189,17 +192,19 @@ export function MealEntrySheet({
   );
 }
 
-const styles = StyleSheet.create({
-  pickedWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  impactBlock: {
-    gap: spacing.sm - 2,
-    marginTop: spacing.xs,
-    paddingTop: spacing.sm + 2,
-    borderTopWidth: borderWidth.hairline,
-    borderTopColor: colors.border.subtle,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    pickedWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    impactBlock: {
+      gap: spacing.sm - 2,
+      marginTop: spacing.xs,
+      paddingTop: spacing.sm + 2,
+      borderTopWidth: borderWidth.hairline,
+      borderTopColor: colors.border.subtle,
+    },
+  }),
+);

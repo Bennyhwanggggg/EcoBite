@@ -1,20 +1,24 @@
 import { Text, type TextProps } from 'react-native';
 
-import { colors, typeScale, type ToneName, type TypeVariant } from '../../theme';
+import { typeScale, type ThemeColors, type ToneName, type TypeVariant } from '../../theme';
+import { useTheme } from '../../theme/ThemeContext';
 
 export type TextTone = 'primary' | 'secondary' | 'inverse' | 'action' | ToneName;
 
-const TONE_COLOR: Record<TextTone, string> = {
-  primary: colors.text.primary,
-  secondary: colors.text.secondary,
-  inverse: colors.text.inverse,
-  action: colors.action.secondary.label,
-  neutral: colors.tone.neutral.fg,
-  good: colors.tone.good.fg,
-  warn: colors.tone.warn.fg,
-  bad: colors.tone.bad.fg,
-  info: colors.tone.info.fg,
-};
+function toneColor(colors: ThemeColors, tone: TextTone): string {
+  switch (tone) {
+    case 'primary':
+      return colors.text.primary;
+    case 'secondary':
+      return colors.text.secondary;
+    case 'inverse':
+      return colors.text.inverse;
+    case 'action':
+      return colors.action.secondary.label;
+    default:
+      return colors.tone[tone].fg;
+  }
+}
 
 type Props = TextProps & {
   variant?: TypeVariant;
@@ -36,12 +40,13 @@ export function AppText({
   style,
   ...rest
 }: Props) {
+  const { colors } = useTheme();
   return (
     <Text
       {...rest}
       style={[
         typeScale[variant],
-        { color: color ?? TONE_COLOR[tone] },
+        { color: color ?? toneColor(colors, tone) },
         align ? { textAlign: align } : null,
         style,
       ]}

@@ -4,7 +4,16 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { contrastRatio } from './contrast';
-import { colors, fontFamily, radii, spacing, touch, typeScale, type ToneName } from './index';
+import {
+  fontFamily,
+  radii,
+  spacing,
+  themes,
+  touch,
+  typeScale,
+  type ColorScheme,
+  type ToneName,
+} from './index';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const mobileRoot = resolve(here, '../..');
@@ -12,12 +21,15 @@ const mobileRoot = resolve(here, '../..');
 const AA_TEXT = 4.5;
 const AA_GRAPHIC = 3;
 
+const SCHEMES: ColorScheme[] = ['light', 'dark'];
 const TONES: ToneName[] = ['neutral', 'good', 'warn', 'bad', 'info'];
-const { surface, text } = colors;
-const PAPER = [surface.sheet, surface.card, surface.inset, surface.hud];
 
-describe('colour tokens meet WCAG AA', () => {
-  it('keeps body text readable on every paper surface', () => {
+describe.each(SCHEMES)('%s theme colour tokens meet WCAG AA', (scheme) => {
+  const colors = themes[scheme];
+  const { surface, text } = colors;
+  const PAPER = [surface.sheet, surface.card, surface.inset, surface.hud];
+
+  it('keeps body text readable on every surface', () => {
     for (const background of PAPER) {
       for (const foreground of [text.primary, text.secondary, text.placeholder]) {
         expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(AA_TEXT);
@@ -25,11 +37,13 @@ describe('colour tokens meet WCAG AA', () => {
     }
   });
 
-  it('keeps tone text readable on its own tint and on paper', () => {
+  it('keeps tone text readable on its own tint and on every surface', () => {
     for (const name of TONES) {
       const tone = colors.tone[name];
       for (const paper of PAPER) {
-        expect(contrastRatio(tone.fg, paper), `${name} on paper`).toBeGreaterThanOrEqual(AA_TEXT);
+        expect(contrastRatio(tone.fg, paper), `${name} on surface`).toBeGreaterThanOrEqual(
+          AA_TEXT,
+        );
         expect(contrastRatio(tone.fg, tone.bg, paper), `${name} on its tint`).toBeGreaterThanOrEqual(
           AA_TEXT,
         );
@@ -41,19 +55,29 @@ describe('colour tokens meet WCAG AA', () => {
     }
   });
 
-  it('keeps button and selection labels readable on their faces', () => {
+  it('keeps button, selection and count-badge labels readable on their faces', () => {
     for (const [name, action] of Object.entries(colors.action)) {
-      const face = name === 'ghost' ? surface.sheet : action.face;
-      expect(contrastRatio(action.label, face), name).toBeGreaterThanOrEqual(AA_TEXT);
+      const faces = name === 'ghost' ? PAPER : [action.face];
+      for (const face of faces) {
+        expect(contrastRatio(action.label, face), name).toBeGreaterThanOrEqual(AA_TEXT);
+      }
     }
     expect(contrastRatio(colors.selected.label, colors.selected.face)).toBeGreaterThanOrEqual(
       AA_TEXT,
     );
-    // The unread count on the bell.
-    expect(contrastRatio(text.inverse, colors.tone.bad.fg)).toBeGreaterThanOrEqual(AA_TEXT);
+    expect(contrastRatio(colors.countBadge.label, colors.countBadge.face)).toBeGreaterThanOrEqual(
+      AA_TEXT,
+    );
+    // Text on a primary or water face uses the inverse ink.
+    expect(contrastRatio(text.inverse, colors.action.primary.face)).toBeGreaterThanOrEqual(AA_TEXT);
+    expect(contrastRatio(text.inverse, colors.action.water.face)).toBeGreaterThanOrEqual(AA_TEXT);
   });
 
-  it('keeps the wordmark and gem icons clear of their backgrounds', () => {
+  it('keeps chart axis labels readable on a card', () => {
+    expect(contrastRatio(colors.chart.axisLabel, surface.card)).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  it('keeps the wordmark, gem icons and data colours clear of their backgrounds', () => {
     expect(contrastRatio(colors.brand.eco, surface.sheet)).toBeGreaterThanOrEqual(AA_TEXT);
     expect(contrastRatio(colors.brand.bite, surface.sheet)).toBeGreaterThanOrEqual(AA_TEXT);
     for (const name of TONES) {
@@ -62,6 +86,37 @@ describe('colour tokens meet WCAG AA', () => {
         AA_GRAPHIC,
       );
     }
+    // Habitat colours draw icons on a card.
+    for (const [name, color] of Object.entries(colors.data.habitat)) {
+      expect(contrastRatio(color, surface.card), `${name} icon`).toBeGreaterThanOrEqual(
+        AA_GRAPHIC,
+      );
+    }
+  });
+});
+
+describe('the two themes', () => {
+  it('name the same species, terrains and food groups', () => {
+    const keys = (value: object) => Object.keys(value).sort();
+    for (const group of ['species', 'terrain', 'habitat', 'foodGroup'] as const) {
+      expect(keys(themes.dark.data[group])).toEqual(keys(themes.light.data[group]));
+    }
+  });
+
+  it('share the backdrop behind the world, which is also the splash colour', () => {
+    expect(themes.dark.surface.app).toBe(themes.light.surface.app);
+    const appConfig = JSON.parse(readFileSync(join(mobileRoot, 'app.json'), 'utf8'));
+    expect(String(appConfig.expo.splash.backgroundColor).toLowerCase()).toBe(
+      themes.light.surface.app.toLowerCase(),
+    );
+  });
+
+  it('can follow the system setting on both platforms', () => {
+    const appConfig = JSON.parse(readFileSync(join(mobileRoot, 'app.json'), 'utf8'));
+    expect(appConfig.expo.userInterfaceStyle).toBe('automatic');
+    // Android ignores `userInterfaceStyle` in a build without this module.
+    const pkg = JSON.parse(readFileSync(join(mobileRoot, 'package.json'), 'utf8'));
+    expect(pkg.dependencies['expo-system-ui']).toBeTruthy();
   });
 });
 
@@ -171,6 +226,11 @@ describe('screens use tokens, not raw values', () => {
     // The line chart draws its axis labels in SVG, from chart tokens.
     const screens = shell.filter((file) => !file.endsWith('SimpleLineChart.tsx'));
     expect(offences(screens, RAW_TYPE)).toEqual([]);
+  });
+
+  it('reads colours through the theme hook, so both themes reach every screen', () => {
+    // A direct import of the theme table would pin a screen to one theme.
+    expect(offences(shell, /\bthemes\b/)).toEqual([]);
   });
 
   it('leaves the world page no fixed font of its own', () => {

@@ -3,8 +3,34 @@ import { StyleSheet, View } from 'react-native';
 
 import type { AppSettings } from '../../persistence/types';
 import { spacing } from '../../theme';
-import { AppText, Button, Card, ListRow, Notice, SectionLabel, Toggle } from '../kit';
+import { useTheme, type ThemePreference } from '../../theme/ThemeContext';
+import {
+  AppText,
+  Button,
+  Card,
+  ListRow,
+  Notice,
+  OptionList,
+  SectionLabel,
+  Toggle,
+} from '../kit';
 import { BottomSheet } from './BottomSheet';
+
+const THEME_OPTIONS: readonly {
+  value: ThemePreference;
+  label: string;
+  subtitle?: string;
+  accessibilityLabel: string;
+}[] = [
+  { value: 'light', label: 'Light', accessibilityLabel: 'Light theme' },
+  { value: 'dark', label: 'Dark', accessibilityLabel: 'Dark theme' },
+  {
+    value: 'system',
+    label: 'Use system setting',
+    subtitle: 'Follows your phone’s light or dark mode',
+    accessibilityLabel: 'Use system setting for theme',
+  },
+];
 
 type Props = {
   visible: boolean;
@@ -23,6 +49,7 @@ export function SettingsSheet({
   onReplayTour,
   onResetWorld,
 }: Props) {
+  const { preference, setPreference } = useTheme();
   const [confirmingReset, setConfirmingReset] = useState(false);
   const resettingRef = useRef(false);
 
@@ -42,7 +69,7 @@ export function SettingsSheet({
     <BottomSheet
       visible={visible}
       title="Settings"
-      subtitle="Audio, motion accessibility, scientific disclaimer, and world reset."
+      subtitle="Appearance, audio, motion accessibility, scientific disclaimer, and world reset."
       onClose={handleClose}
     >
       <Card style={styles.menu}>
@@ -69,6 +96,13 @@ export function SettingsSheet({
             />
           }
         />
+      </Card>
+
+      <Card style={styles.menu}>
+        <View style={styles.menuLabel}>
+          <SectionLabel>APPEARANCE</SectionLabel>
+        </View>
+        <OptionList options={THEME_OPTIONS} value={preference} onChange={setPreference} />
       </Card>
 
       {onReplayTour ? (
@@ -143,6 +177,10 @@ const styles = StyleSheet.create({
   menu: {
     paddingVertical: spacing.sm,
     gap: 0,
+  },
+  menuLabel: {
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.xs,
   },
   confirmActions: {
     flexDirection: 'row',

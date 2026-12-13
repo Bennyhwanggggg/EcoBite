@@ -13,6 +13,7 @@ import {
 } from '../../bridge/messages';
 import { categorizeCallout } from '../../events/eventLog';
 import { DIET_PRESETS } from '../../attributes/types';
+import { themes } from '../../theme';
 import { dietToAttributes } from '../../attributes/diet';
 import { CATCH_UP_PACE_REPEATS, catchUpPaceViolation } from '../../../world/src/sim/catchUpPace';
 
@@ -800,6 +801,123 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(afterLateFrame).toHaveLength(3);
     expect(afterLateFrame.slice(0, 2)).toEqual(afterLongBackground);
 
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it('Journey 11: the shell theme recolours the inspector card and selection ring, live, and leaves the scene\'s day and night alone', async () => {
+    type ThemeWindow = {
+      __ecobiteDebug: {
+        getSession: () => { state: { entities: { id: string; speciesId: string }[] } };
+        setLocalHourOverride: (hour: number | null) => void;
+      };
+      __ecobiteWorld: {
+        selectCreature: (id: string | null) => unknown;
+        selectionRingColor: () => string;
+        atmosphereState: () => unknown;
+        dayCycleState: () => { phase: string; isNight: boolean };
+      };
+    };
+    const hex = (color: string) => color.replace('#', '').toLowerCase();
+    const cssRgb = (color: string) => {
+      const value = hex(color);
+      const channel = (i: number) => parseInt(value.slice(i, i + 2), 16);
+      return `rgb(${channel(0)}, ${channel(2)}, ${channel(4)})`;
+    };
+    const read = () =>
+      page.evaluate(() => {
+        const w = window as unknown as ThemeWindow;
+        const card = document.querySelector('.eb-creature-inspector') as HTMLElement;
+        const fill = document.querySelector('.eb-creature-inspector__fill') as HTMLElement;
+        const name = document.querySelector('.eb-creature-inspector__name') as HTMLElement;
+        return {
+          scheme: document.documentElement.getAttribute('data-eb-theme'),
+          cardFill: getComputedStyle(card).backgroundColor,
+          cardInk: getComputedStyle(name).color,
+          healthFill: getComputedStyle(fill).backgroundColor,
+          ring: w.__ecobiteWorld.selectionRingColor(),
+          atmosphere: JSON.stringify(w.__ecobiteWorld.atmosphereState()),
+          dayCycle: w.__ecobiteWorld.dayCycleState(),
+        };
+      });
+
+    await bootWorldPage();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({ type: 'shell:load', session: null, nowMs: Date.now() });
+
+    // Fix the scene at noon so its own lighting has nothing to do but hold still, and
+    // inspect a healthy, well-fed animal that is on screen, so its card is drawn and the
+    // ring and bars are in their "good" colours.
+    const inspected = await page.evaluate(() => {
+      const w = window as unknown as ThemeWindow;
+      w.__ecobiteDebug.setLocalHourOverride(12);
+      for (const entity of w.__ecobiteDebug.getSession().state.entities) {
+        const vm = w.__ecobiteWorld.selectCreature(entity.id) as {
+          visibleOnScreen: boolean;
+          healthPercent: number;
+          satietyBand: string;
+        } | null;
+        if (vm && vm.visibleOnScreen && vm.healthPercent >= 70 && vm.satietyBand === 'Well-fed') {
+          return entity.speciesId;
+        }
+      }
+      return null;
+    });
+    expect(inspected).not.toBeNull();
+    // The bars ease to their colour; wait for the health bar to arrive.
+    await expect
+      .poll(async () => (await read()).healthFill, { timeout: 5_000 })
+      .toBe(cssRgb(themes.light.tone.good.solid));
+
+    // A world that is told nothing starts in the light theme.
+    const light = await read();
+    expect(light.scheme).toBe('light');
+    expect(light.cardFill).toBe(cssRgb(themes.light.surface.card));
+    expect(light.cardInk).toBe(cssRgb(themes.light.text.primary));
+    expect(light.healthFill).toBe(cssRgb(themes.light.tone.good.solid));
+    expect(light.ring).toBe(hex(themes.light.tone.good.solid));
+    expect(light.dayCycle.isNight).toBe(false);
+
+    // Dark arrives over the bridge: the open card and the ring repaint without a reload.
+    await postFromShell({ type: 'shell:theme', scheme: 'dark' });
+    // Wait for the card to repaint.
+    await expect
+      .poll(async () => (await read()).cardFill, { timeout: 5_000 })
+      .toBe(cssRgb(themes.dark.surface.card));
+    await expect
+      .poll(async () => (await read()).healthFill, { timeout: 5_000 })
+      .toBe(cssRgb(themes.dark.tone.good.solid));
+    const dark = await read();
+    expect(dark.scheme).toBe('dark');
+    expect(dark.cardInk).toBe(cssRgb(themes.dark.text.primary));
+    expect(dark.ring).toBe(hex(themes.dark.tone.good.solid));
+
+    // The scene did not notice: still midday, with the same sky, sun and fog.
+    expect(dark.dayCycle).toEqual(light.dayCycle);
+    expect(dark.atmosphere).toBe(light.atmosphere);
+
+    // A dark theme over a night scene, and a light theme over it: the scene's night is the clock's.
+    await page.evaluate(() =>
+      (window as unknown as ThemeWindow).__ecobiteDebug.setLocalHourOverride(23),
+    );
+    const darkAtNight = await read();
+    expect(darkAtNight.dayCycle.isNight).toBe(true);
+    await postFromShell({ type: 'shell:theme', scheme: 'light' });
+    await expect
+      .poll(async () => (await read()).cardFill, { timeout: 5_000 })
+      .toBe(cssRgb(themes.light.surface.card));
+    const lightAtNight = await read();
+    expect(lightAtNight.dayCycle).toEqual(darkAtNight.dayCycle);
+    expect(lightAtNight.atmosphere).toBe(darkAtNight.atmosphere);
+    expect(lightAtNight.ring).toBe(hex(themes.light.tone.good.solid));
+
+    // Anything that is not a theme is ignored rather than breaking the overlays.
+    await postFromShell({ type: 'shell:theme', scheme: 'sepia' } as unknown as ShellToWorldMessage);
+    expect((await read()).scheme).toBe('light');
+
+    await page.evaluate(() =>
+      (window as unknown as ThemeWindow).__ecobiteDebug.setLocalHourOverride(null),
+    );
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);

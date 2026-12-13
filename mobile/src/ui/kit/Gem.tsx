@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Polygon } from 'react-native-svg';
 
-import { colors, type ToneName } from '../../theme';
+import type { ToneName } from '../../theme';
+import { useTheme } from '../../theme/ThemeContext';
 
 type Props = {
   tone?: ToneName;
@@ -16,6 +17,7 @@ type Props = {
  * Bevelled facets run light at the top to dark at the bottom around a flat face.
  */
 export function Gem({ tone = 'good', size = 40, children }: Props) {
+  const { colors } = useTheme();
   const shades = colors.gem[tone];
   return (
     <View style={{ width: size, height: size }}>

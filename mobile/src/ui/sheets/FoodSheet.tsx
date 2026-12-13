@@ -12,7 +12,8 @@ import { buildCorrectedFood, type CatalogFood } from '../../meals/foodCatalog';
 import { previewMealImpact } from '../../meals/mealModel';
 import { mealDraftFromScan } from '../../meals/scanMeal';
 import type { LegacyBaseline, MealDraft, MealRecord } from '../../meals/types';
-import { borderWidth, colors, foodGroupColor, plateArt, spacing } from '../../theme';
+import { borderWidth, spacing, type ThemeColors } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import { ArrowRightIcon, CameraShutterIcon, SproutCrestIcon } from '../Icons';
 import {
   AppText,
@@ -44,24 +45,27 @@ type Props = {
   adapter?: FoodScanAdapter;
 };
 
-const CHIP_DESCRIPTIONS: Record<string, { detail: string; accent: string }> = {
-  'Leafy greens': { detail: 'Vegetables, herbs & greens', accent: foodGroupColor.greens },
-  'Whole grains': { detail: 'Grains, bread, rice & pasta', accent: foodGroupColor.grains },
-  Legumes: { detail: 'Beans, lentils & plant protein', accent: foodGroupColor.legumes },
-  Dairy: { detail: 'Milk, cheese, yogurt & eggs', accent: foodGroupColor.dairy },
-  Poultry: { detail: 'Chicken & other poultry', accent: foodGroupColor.poultry },
-  'Red meat': { detail: 'Beef, pork & lamb', accent: foodGroupColor.redMeat },
-  Fish: { detail: 'Fish & seafood', accent: foodGroupColor.fish },
-  Fruit: { detail: 'Fresh fruit', accent: foodGroupColor.fruit },
-  'Processed snack': { detail: 'Sweets, fried & packaged food', accent: foodGroupColor.processed },
-  Nuts: { detail: 'Nuts & seeds', accent: foodGroupColor.nuts },
+type FoodGroupId = keyof ThemeColors['data']['foodGroup'];
+
+const CHIP_DESCRIPTIONS: Record<string, { detail: string; group: FoodGroupId }> = {
+  'Leafy greens': { detail: 'Vegetables, herbs & greens', group: 'greens' },
+  'Whole grains': { detail: 'Grains, bread, rice & pasta', group: 'grains' },
+  Legumes: { detail: 'Beans, lentils & plant protein', group: 'legumes' },
+  Dairy: { detail: 'Milk, cheese, yogurt & eggs', group: 'dairy' },
+  Poultry: { detail: 'Chicken & other poultry', group: 'poultry' },
+  'Red meat': { detail: 'Beef, pork & lamb', group: 'redMeat' },
+  Fish: { detail: 'Fish & seafood', group: 'fish' },
+  Fruit: { detail: 'Fresh fruit', group: 'fruit' },
+  'Processed snack': { detail: 'Sweets, fried & packaged food', group: 'processed' },
+  Nuts: { detail: 'Nuts & seeds', group: 'nuts' },
   'Neutral estimate': {
     detail: 'This photo was not confidently recognized',
-    accent: foodGroupColor.neutral,
+    group: 'neutral',
   },
 };
 
 function MealViewfinderArt() {
+  const { plateArt } = useTheme().colors;
   return (
     <Svg width="100%" height={138} viewBox="0 0 320 138">
       <Ellipse cx={160} cy={72} rx={94} ry={54} fill={plateArt.shadow} />
@@ -93,6 +97,8 @@ export function FoodSheet({
   onEnterManually,
   adapter = defaultFoodScanAdapter,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [phase, setPhase] = useState<Phase>('idle');
   const [progress, setProgress] = useState(0);
   const [scanned, setScanned] = useState<MealDraft | null>(null);
@@ -350,7 +356,7 @@ export function FoodSheet({
             {draft.chips.map((chip) => {
               const meta = CHIP_DESCRIPTIONS[chip] ?? {
                 detail: 'Recognized on this device',
-                accent: foodGroupColor.greens,
+                group: 'greens' as const,
               };
               return (
                 <ListRow
@@ -360,7 +366,7 @@ export function FoodSheet({
                   style={styles.foodRow}
                   leading={
                     <View style={styles.foodOrb}>
-                      <SproutCrestIcon size={16} color={meta.accent} />
+                      <SproutCrestIcon size={16} color={colors.data.foodGroup[meta.group]} />
                     </View>
                   }
                 />
@@ -420,46 +426,48 @@ export function FoodSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  viewfinderMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  viewfinderTextCol: {
-    flex: 1,
-    gap: spacing.xxs,
-  },
-  stack: {
-    gap: spacing.md,
-  },
-  rowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  foodRow: {
-    paddingVertical: spacing.xs,
-  },
-  foodOrb: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface.inset,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.subtle,
-  },
-  summaryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  summaryCell: {
-    width: '47%',
-    flexGrow: 1,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    viewfinderMeta: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    viewfinderTextCol: {
+      flex: 1,
+      gap: spacing.xxs,
+    },
+    stack: {
+      gap: spacing.md,
+    },
+    rowBetween: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    foodRow: {
+      paddingVertical: spacing.xs,
+    },
+    foodOrb: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface.inset,
+      borderWidth: borderWidth.hairline,
+      borderColor: colors.border.subtle,
+    },
+    summaryGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    summaryCell: {
+      width: '47%',
+      flexGrow: 1,
+    },
+  }),
+);

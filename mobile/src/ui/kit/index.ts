@@ -11,6 +11,7 @@ export { Gem } from './Gem';
 export { IconButton } from './IconButton';
 export { ListRow } from './ListRow';
 export { Notice } from './Notice';
+export { OptionList } from './OptionList';
 export { Meter, ProgressBar } from './ProgressBar';
 export { StatTile } from './StatTile';
 export { TextField } from './TextField';

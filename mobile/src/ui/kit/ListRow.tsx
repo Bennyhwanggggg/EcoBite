@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { borderWidth, colors, motion, radii, spacing, touch } from '../../theme';
+import { borderWidth, motion, radii, spacing, touch } from '../../theme';
+import { themedStyles } from '../../theme/ThemeContext';
 import { AppText } from './AppText';
 
 type Props = {
@@ -44,6 +45,7 @@ export function ListRow({
   accessibilityLabel,
   accessibilityHint,
 }: Props) {
+  const styles = useStyles();
   const content = (
     <>
       {leading}
@@ -100,41 +102,43 @@ export function ListRow({
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    minHeight: touch.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  alignTop: {
-    alignItems: 'flex-start',
-  },
-  boxed: {
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface.card,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.subtle,
-  },
-  divider: {
-    borderTopWidth: borderWidth.hairline,
-    borderTopColor: colors.border.subtle,
-  },
-  selected: {
-    backgroundColor: colors.selected.face,
-    borderColor: colors.selected.border,
-  },
-  disabled: {
-    opacity: 0.45,
-  },
-  text: {
-    flex: 1,
-    gap: spacing.xxs,
-  },
-  pressed: {
-    opacity: motion.press.opacity,
-    transform: [{ scale: 0.985 }],
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    row: {
+      minHeight: touch.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    alignTop: {
+      alignItems: 'flex-start',
+    },
+    boxed: {
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: colors.surface.card,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.subtle,
+    },
+    divider: {
+      borderTopWidth: borderWidth.hairline,
+      borderTopColor: colors.border.subtle,
+    },
+    selected: {
+      backgroundColor: colors.selected.face,
+      borderColor: colors.selected.border,
+    },
+    disabled: {
+      opacity: 0.45,
+    },
+    text: {
+      flex: 1,
+      gap: spacing.xxs,
+    },
+    pressed: {
+      opacity: motion.press.opacity,
+      transform: [{ scale: 0.985 }],
+    },
+  }),
+);

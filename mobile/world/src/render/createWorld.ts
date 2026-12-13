@@ -25,6 +25,7 @@ import {
   type BiomeFocusTarget,
   type TerrainField,
 } from './terrain';
+import type { ColorScheme } from '../ui/worldTheme';
 
 export type WorldOptions = {
   seed?: number;
@@ -141,6 +142,7 @@ export type WorldHandle = SimSnapshotConsumer & {
   dispose: () => void;
   setPaused: (paused: boolean) => void;
   setReduceMotion: (value: boolean) => void;
+  setThemeScheme: (scheme: ColorScheme) => void;
   setMode: (mode: CameraMode) => void;
   getMode: () => CameraMode;
   handleCameraCommand: (action: string, biome?: BiomeFocusTarget) => void;
@@ -570,6 +572,8 @@ export function createWorld(
     tapCreatureAt: (clientX: number, clientY: number) =>
       inspector.tapAtClientPoint(clientX, clientY),
     getSelectedCreature: () => inspector.getSelectedViewModel(),
+    /** Colour of the selection ring's inner band, as `rrggbb`. */
+    selectionRingColor: () => inspector.getRingColorHex(),
     speciesCounts: () => {
       const out: Record<string, number> = {};
       for (const s of RENDER_ANIMAL_SPECIES) {
@@ -787,6 +791,10 @@ export function createWorld(
     },
     setReduceMotion: (value: boolean) => {
       reduceMotion = value;
+    },
+    /** Light or dark for the inspector's selection ring. Nothing else in the scene follows the theme. */
+    setThemeScheme: (scheme: ColorScheme) => {
+      inspector.setScheme(scheme);
     },
     dispose: () => {
       cancelAnimationFrame(frame);

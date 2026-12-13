@@ -10,7 +10,13 @@ import {
 import type { AnimalSpeciesId } from '../sim/species';
 import type { AnimalAgent, AnimalSystem } from './animals';
 import type { CameraMode } from './cameraControls';
-import { fontStack, worldTheme } from '../ui/worldTheme';
+import {
+  fontStack,
+  ringColors,
+  themeVar,
+  worldMetrics,
+  type ColorScheme,
+} from '../ui/worldTheme';
 import { WORLD } from './palette';
 
 /** Maximum pointer travel in CSS pixels to classify a gesture as a quick tap (`< 10px`). */
@@ -433,31 +439,35 @@ export function buildInspectorViewModel(options: {
 
 const INSPECTOR_STYLE_ID = 'eb-creature-inspector-styles';
 
-const { colors: themeColors, radii: themeRadii, motion: themeMotion } = worldTheme;
+const { radii: themeRadii, motion: themeMotion } = worldMetrics;
 
-/** Bar and status-dot colours: the shell's tone tokens. */
+/**
+ * Bar and status-dot colours: the shell's tone tokens, as CSS variables, so a
+ * drawn card repaints when the theme changes.
+ */
 const STATUS_FILL = {
-  good: themeColors.tone.good.solid,
-  warn: themeColors.tone.warn.solid,
-  bad: themeColors.tone.bad.solid,
-  info: themeColors.tone.info.solid,
+  good: themeVar.toneGoodSolid,
+  warn: themeVar.toneWarnSolid,
+  bad: themeVar.toneBadSolid,
+  info: themeVar.toneInfoSolid,
 } as const;
 
-/** Selection ring under the inspected creature: bright inner band, darker outer band. */
-const RING_COLOR = {
-  good: {
-    inner: new THREE.Color(themeColors.tone.good.solid),
-    outer: new THREE.Color(themeColors.tone.good.fg),
-  },
-  warn: {
-    inner: new THREE.Color(themeColors.tone.warn.solid),
-    outer: new THREE.Color(themeColors.tone.warn.fg),
-  },
-  bad: {
-    inner: new THREE.Color(themeColors.tone.bad.solid),
-    outer: new THREE.Color(themeColors.tone.bad.fg),
-  },
-} as const;
+type RingBand = { inner: THREE.Color; outer: THREE.Color };
+
+function ringPalette(scheme: ColorScheme): Record<'good' | 'warn' | 'bad', RingBand> {
+  const hex = ringColors(scheme);
+  const band = (c: { inner: string; outer: string }): RingBand => ({
+    inner: new THREE.Color(c.inner),
+    outer: new THREE.Color(c.outer),
+  });
+  return { good: band(hex.good), warn: band(hex.warn), bad: band(hex.bad) };
+}
+
+/** Selection ring under the inspected creature, in each theme. Built once. */
+const RING_COLOR: Record<ColorScheme, ReturnType<typeof ringPalette>> = {
+  light: ringPalette('light'),
+  dark: ringPalette('dark'),
+};
 
 const INSPECTOR_CSS = `
 .eb-inspector-layer {
@@ -475,10 +485,10 @@ const INSPECTOR_CSS = `
   width: min(236px, calc(100vw - 24px));
   padding: 10px 12px 12px;
   border-radius: ${themeRadii.lg}px;
-  background: ${themeColors.surface.card};
-  border: 1.5px solid ${themeColors.border.hud};
-  box-shadow: ${worldTheme.floatingShadow};
-  color: ${themeColors.text.primary};
+  background: ${themeVar.surfaceCard};
+  border: 1.5px solid ${themeVar.borderHud};
+  box-shadow: ${worldMetrics.floatingShadow};
+  color: ${themeVar.textPrimary};
   pointer-events: none;
   will-change: transform, opacity;
   transition: opacity ${themeMotion.duration.base}ms ease-out;
@@ -504,14 +514,14 @@ const INSPECTOR_CSS = `
   font-size: 16px;
   font-weight: normal;
   line-height: 1.2;
-  color: ${themeColors.text.primary};
+  color: ${themeVar.textPrimary};
 }
 .eb-creature-inspector__sub {
   margin: 2px 0 0;
   font-size: 12px;
   font-weight: normal;
   line-height: 1.3;
-  color: ${themeColors.tone.good.fg};
+  color: ${themeVar.toneGoodFg};
   display: flex;
   align-items: center;
   gap: 5px;
@@ -534,7 +544,7 @@ const INSPECTOR_CSS = `
   margin: -10px -10px -10px 0;
   border: none;
   background: transparent;
-  color: ${themeColors.text.secondary};
+  color: ${themeVar.textSecondary};
   font-family: ${fontStack.heading};
   font-size: 22px;
   font-weight: normal;
@@ -547,7 +557,7 @@ const INSPECTOR_CSS = `
   -webkit-tap-highlight-color: transparent;
 }
 .eb-creature-inspector__close:active {
-  background: ${themeColors.tone.neutral.bg};
+  background: ${themeVar.toneNeutralBg};
 }
 .eb-creature-inspector__metrics {
   display: flex;
@@ -563,16 +573,16 @@ const INSPECTOR_CSS = `
   margin-bottom: 3px;
 }
 .eb-creature-inspector__label {
-  color: ${themeColors.text.secondary};
+  color: ${themeVar.textSecondary};
 }
 .eb-creature-inspector__val {
-  color: ${themeColors.text.primary};
+  color: ${themeVar.textPrimary};
 }
 .eb-creature-inspector__track {
   width: 100%;
   height: 8px;
   border-radius: ${themeRadii.pill}px;
-  background: ${themeColors.surface.track};
+  background: ${themeVar.surfaceTrack};
   overflow: hidden;
 }
 .eb-creature-inspector__fill {
@@ -587,9 +597,9 @@ const INSPECTOR_CSS = `
   width: 10px;
   height: 10px;
   margin-left: -5px;
-  background: ${themeColors.surface.card};
-  border-right: 1.5px solid ${themeColors.border.hud};
-  border-bottom: 1.5px solid ${themeColors.border.hud};
+  background: ${themeVar.surfaceCard};
+  border-right: 1.5px solid ${themeVar.borderHud};
+  border-bottom: 1.5px solid ${themeVar.borderHud};
   transform: rotate(45deg);
 }
 `;
@@ -603,6 +613,10 @@ export type CreatureInspectorHandle = {
   /** Programmatically evaluate a tap at client `(clientX, clientY)` CSS coordinates. */
   tapAtClientPoint: (clientX: number, clientY: number) => InspectorCardViewModel | null;
   update: (dt: number, reduceMotion: boolean) => void;
+  /** Recolours the selection ring for the shell's light or dark theme. The card follows CSS. */
+  setScheme: (scheme: ColorScheme) => void;
+  /** Colour of the ring's inner band as it is drawn now, `rrggbb`. */
+  getRingColorHex: () => string;
   dispose: () => void;
 };
 
@@ -631,7 +645,7 @@ export function createCreatureInspector(options: {
   const innerRingGeo = new THREE.RingGeometry(0.56, 0.72, 32);
   innerRingGeo.rotateX(-Math.PI / 2);
   const innerRingMat = new THREE.MeshBasicMaterial({
-    color: RING_COLOR.good.inner,
+    color: RING_COLOR.light.good.inner,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.88,
@@ -644,7 +658,7 @@ export function createCreatureInspector(options: {
   const outerRingGeo = new THREE.RingGeometry(0.79, 0.86, 32);
   outerRingGeo.rotateX(-Math.PI / 2);
   const outerRingMat = new THREE.MeshBasicMaterial({
-    color: RING_COLOR.good.outer,
+    color: RING_COLOR.light.good.outer,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.42,
@@ -778,6 +792,7 @@ export function createCreatureInspector(options: {
     container.appendChild(layerEl);
   }
 
+  let ring = RING_COLOR.light;
   let selectedEntityId: string | null = null;
   let lastViewModel: InspectorCardViewModel | null = null;
   let pulsePhase = 0;
@@ -934,14 +949,14 @@ export function createCreatureInspector(options: {
       ringGroup.scale.setScalar(baseRingScale);
 
       if (vm.satietyBand === 'Starving' || vm.healthPercent < 36) {
-        innerRingMat.color.copy(RING_COLOR.bad.inner);
-        outerRingMat.color.copy(RING_COLOR.bad.outer);
+        innerRingMat.color.copy(ring.bad.inner);
+        outerRingMat.color.copy(ring.bad.outer);
       } else if (vm.satietyBand === 'Hungry' || vm.healthPercent < 70) {
-        innerRingMat.color.copy(RING_COLOR.warn.inner);
-        outerRingMat.color.copy(RING_COLOR.warn.outer);
+        innerRingMat.color.copy(ring.warn.inner);
+        outerRingMat.color.copy(ring.warn.outer);
       } else {
-        innerRingMat.color.copy(RING_COLOR.good.inner);
-        outerRingMat.color.copy(RING_COLOR.good.outer);
+        innerRingMat.color.copy(ring.good.inner);
+        outerRingMat.color.copy(ring.good.outer);
       }
     }
 
@@ -1119,6 +1134,12 @@ export function createCreatureInspector(options: {
     update: (dt: number, reduceMotion: boolean) => {
       syncSelectionNow(dt, reduceMotion);
     },
+    setScheme: (scheme: ColorScheme) => {
+      ring = RING_COLOR[scheme];
+      // Repaint a ring that is already showing, without waiting for the next frame.
+      syncSelectionNow(0, false);
+    },
+    getRingColorHex: () => innerRingMat.color.getHexString(),
     dispose: () => {
       canvas.removeEventListener('touchstart', onTouchStart as EventListener);
       canvas.removeEventListener('touchmove', onTouchMove as EventListener);

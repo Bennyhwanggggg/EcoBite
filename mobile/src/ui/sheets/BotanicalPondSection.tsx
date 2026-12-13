@@ -5,7 +5,8 @@ import type {
   FloraStockEntry,
   PondViewModel,
 } from '../../insights/insightsModel';
-import { colors, spacing, type ToneName } from '../../theme';
+import { spacing, type ToneName } from '../../theme';
+import { useTheme } from '../../theme/ThemeContext';
 import { SproutCrestIcon, WaterDropIcon } from '../Icons';
 import {
   AppText,
@@ -25,6 +26,7 @@ type Props = {
 };
 
 export function BotanicalPondSection({ botanical, pond, flora }: Props) {
+  const { colors } = useTheme();
   const showBotanical = botanical.reported || flora.length > 0;
   if (!showBotanical && !pond.reported) return null;
 

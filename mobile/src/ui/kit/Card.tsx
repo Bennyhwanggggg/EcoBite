@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewProps, type ViewStyle } from 'react-native';
 
-import { borderWidth, colors, elevation, radii, spacing, type ToneName } from '../../theme';
+import { borderWidth, elevation, radii, spacing, type ToneName } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import { AppText } from './AppText';
 
 type CardProps = Pick<ViewProps, 'accessible' | 'accessibilityLabel' | 'accessibilityRole'> & {
@@ -18,6 +19,8 @@ type CardProps = Pick<ViewProps, 'accessible' | 'accessibilityLabel' | 'accessib
 };
 
 export function Card({ variant = 'raised', tone, style, children, ...rest }: CardProps) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const tint = tone ? colors.tone[tone] : null;
   return (
     <View
@@ -45,6 +48,7 @@ export function SectionLabel({ children }: { children: ReactNode }) {
 
 /** A heading between groups of cards on a sheet. */
 export function SectionHeading({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return (
     <AppText variant="heading" accessibilityRole="header" style={styles.heading}>
       {children}
@@ -52,29 +56,31 @@ export function SectionHeading({ children }: { children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
-  raised: {
-    backgroundColor: colors.surface.card,
-    borderRadius: radii.lg,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.subtle,
-    padding: spacing.lg,
-    gap: spacing.sm,
-    ...elevation.card,
-  },
-  floating: {
-    borderColor: colors.border.hud,
-    ...elevation.overlay,
-  },
-  inset: {
-    backgroundColor: colors.surface.inset,
-    borderRadius: radii.md,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.subtle,
-    padding: spacing.md,
-    gap: spacing.xxs,
-  },
-  heading: {
-    marginTop: spacing.xs,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    raised: {
+      backgroundColor: colors.surface.card,
+      borderRadius: radii.lg,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.subtle,
+      padding: spacing.lg,
+      gap: spacing.sm,
+      ...elevation.card,
+    },
+    floating: {
+      borderColor: colors.border.hud,
+      ...elevation.overlay,
+    },
+    inset: {
+      backgroundColor: colors.surface.inset,
+      borderRadius: radii.md,
+      borderWidth: borderWidth.hairline,
+      borderColor: colors.border.subtle,
+      padding: spacing.md,
+      gap: spacing.xxs,
+    },
+    heading: {
+      marginTop: spacing.xs,
+    },
+  }),
+);

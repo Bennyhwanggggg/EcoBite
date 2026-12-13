@@ -49,8 +49,9 @@ import {
   type GameSession,
   type SerializedGameSession,
 } from './sim';
-import { installWorldTheme } from './ui/fontFaces';
+import { applyWorldScheme, installWorldTheme } from './ui/fontFaces';
 import { setHudText } from './ui/overlay';
+import { normalizeScheme, type ColorScheme } from './ui/worldTheme';
 
 const PREVIEW_SHOWCASE_ATTRIBUTES: AttributeVector = {
   landIntensity: 0.18,
@@ -64,6 +65,8 @@ const PREVIEW_SHOWCASE_ATTRIBUTES: AttributeVector = {
 declare global {
   interface Window {
     ReactNativeWebView?: { postMessage: (message: string) => void };
+    /** Set by the shell before this script runs: the theme to draw the overlays in first. */
+    __ecobiteTheme?: string;
     __ecobiteSimMs?: number;
     __ecobiteSnapMs?: number;
     __ecobitePerf?: {
@@ -151,7 +154,9 @@ function start(): void {
     return;
   }
 
-  installWorldTheme(document);
+  // Light or dark for the DOM overlays only. The scene's day and night follow the clock.
+  let themeScheme: ColorScheme = normalizeScheme(window.__ecobiteTheme);
+  installWorldTheme(document, themeScheme);
 
   const { mode: initialMode, debug, perf } = parseInitialParams();
   if (debug) {
@@ -161,6 +166,7 @@ function start(): void {
   // The environment is generated once per game instance. Start from the seed this device
   // last played so a returning player's planet is built once, not built and then replaced.
   let world = createWorld(root, { initialMode, seed: readEnvironmentHint() ?? DEFAULT_WORLD_SEED });
+  world.setThemeScheme(themeScheme);
   let perfLogging = perf;
   let reduceMotion = false;
   let hourOverride: number | null = null;
@@ -185,6 +191,7 @@ function start(): void {
     world.dispose();
     world = createWorld(root, { initialMode: mode, seed });
     world.setReduceMotion(reduceMotion);
+    world.setThemeScheme(themeScheme);
     world.setPerfLogging(perfLogging);
     world.setLocalHourOverride(hourOverride);
     world.setPaused(paused);
@@ -369,6 +376,7 @@ function start(): void {
         reduceMotion?: boolean;
         enabled?: boolean;
         mode?: string;
+        scheme?: unknown;
         action?: unknown;
         preset?: unknown;
         target?: unknown;
@@ -508,6 +516,12 @@ function start(): void {
             : !!message.enabled;
         reduceMotion = value;
         world.setReduceMotion(value);
+      }
+
+      if (message.type === 'shell:theme') {
+        themeScheme = normalizeScheme(message.scheme);
+        applyWorldScheme(document, themeScheme);
+        world.setThemeScheme(themeScheme);
       }
 
       if (message.type === 'shell:mode' || message.type === 'shell:setMode') {

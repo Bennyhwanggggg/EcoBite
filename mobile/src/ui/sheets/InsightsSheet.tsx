@@ -10,15 +10,8 @@ import {
   WILDLIFE_ROSTER,
   type HabitatDomainId,
 } from '../../insights/insightsModel';
-import {
-  borderWidth,
-  colors,
-  habitatColor,
-  radii,
-  spacing,
-  terrainColor,
-  type ToneName,
-} from '../../theme';
+import { borderWidth, radii, spacing, speciesColor, type ToneName } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import {
   DomainHabitatIcon,
   MountainIcon,
@@ -58,6 +51,8 @@ const HABITAT_TONE: Record<HabitatDomainId, ToneName> = {
 };
 
 export function InsightsSheet({ visible, snapshot, onClose }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [chartFilter, setChartFilter] = useState<ChartFilter>('all');
   const vm = useMemo(() => buildInsightsViewModel(snapshot), [snapshot]);
 
@@ -81,7 +76,7 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
     const built = rosterPool.map((meta) => ({
       id: meta.id,
       label: meta.label,
-      color: meta.color,
+      color: speciesColor(colors, meta.id),
       dash: meta.dash,
       values: vm.timeSeries.map((sample) =>
         toExactCount(sample.populations[meta.id]),
@@ -93,36 +88,35 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
       return chartFilter === 'all' ? nonZero.slice(0, 6) : nonZero;
     }
     return built.slice(0, 4);
-  }, [chartFilter, vm.timeSeries]);
+  }, [chartFilter, colors, vm.timeSeries]);
 
   const landChartSeries: ChartSeries[] = useMemo(() => {
     if (vm.timeSeries.length === 0) return [];
     const baseChannels: {
       id: 'forest' | 'meadow' | 'water' | 'mountain' | 'dirt' | 'lava';
       label: string;
-      color: string;
       dash?: string;
     }[] = [
-      { id: 'forest', label: 'Forest', color: terrainColor.forest },
-      { id: 'meadow', label: 'Meadow', color: terrainColor.meadow, dash: '6 3' },
-      { id: 'water', label: 'Water', color: terrainColor.water, dash: '4 3' },
-      { id: 'mountain', label: 'Mountain', color: terrainColor.mountain, dash: '8 3' },
-      { id: 'dirt', label: 'Dirt', color: terrainColor.dirt, dash: '3 3' },
-      { id: 'lava', label: 'Lava', color: terrainColor.lava, dash: '2 3' },
+      { id: 'forest', label: 'Forest' },
+      { id: 'meadow', label: 'Meadow', dash: '6 3' },
+      { id: 'water', label: 'Water', dash: '4 3' },
+      { id: 'mountain', label: 'Mountain', dash: '8 3' },
+      { id: 'dirt', label: 'Dirt', dash: '3 3' },
+      { id: 'lava', label: 'Lava', dash: '2 3' },
     ];
 
     return baseChannels
       .map((ch) => ({
         id: ch.id,
         label: ch.label,
-        color: ch.color,
+        color: colors.data.terrain[ch.id],
         dash: ch.dash,
         values: vm.timeSeries.map((s) =>
           extractTimeSeriesLandPercent(s.land, ch.id),
         ),
       }))
       .filter((s) => s.id !== 'mountain' || s.values.some((v) => v > 0));
-  }, [vm.timeSeries]);
+  }, [colors, vm.timeSeries]);
 
   const healthTone = balanceTone(vm.health.status);
 
@@ -171,7 +165,7 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
                   align="center"
                   compact
                   style={styles.domainSummaryCell}
-                  leading={<DomainHabitatIcon domain={d.id} size={18} color={d.accent} />}
+                  leading={<DomainHabitatIcon domain={d.id} size={18} color={colors.data.habitat[d.id]} />}
                   value={d.totalCount}
                   label={d.label}
                 />
@@ -205,7 +199,7 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
                         : 0;
                     return (
                       <View key={sp.id} style={styles.speciesRow}>
-                        <View style={[styles.swatch, { backgroundColor: sp.color }]} />
+                        <View style={[styles.swatch, { backgroundColor: speciesColor(colors, sp.id) }]} />
                         <View style={styles.speciesInfo}>
                           <View style={styles.speciesTopLine}>
                             <AppText variant="label">{sp.label}</AppText>
@@ -213,7 +207,7 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
                               {sp.reportedByWorld ? sp.role : `${sp.role} · 0 in patch`}
                             </AppText>
                           </View>
-                          <ProgressBar value={barPct} color={sp.color} size="sm" />
+                          <ProgressBar value={barPct} color={speciesColor(colors, sp.id)} size="sm" />
                         </View>
                         <AppText
                           variant="numeric"
@@ -235,8 +229,8 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
           <SectionHeading>Land & Water Breakdown</SectionHeading>
           <Card>
             <View style={styles.terrainHeader}>
-              <MountainIcon size={16} color={habitatColor.land} />
-              <WaterDropIcon size={15} color={habitatColor.water} />
+              <MountainIcon size={16} color={colors.data.habitat.land} />
+              <WaterDropIcon size={15} color={colors.data.habitat.water} />
               <SectionLabel>SURFACE COVER SHARES</SectionLabel>
             </View>
 
@@ -249,7 +243,7 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
                     key={`bar-${t.id}`}
                     style={{
                       flex: t.fraction,
-                      backgroundColor: t.color,
+                      backgroundColor: colors.data.terrain[t.id],
                       height: '100%',
                     }}
                   />
@@ -260,7 +254,7 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
               {vm.terrain.map((t) => (
                 <Card key={t.id} variant="inset" style={styles.terrainCell}>
                   <View style={styles.terrainCellTop}>
-                    <View style={[styles.swatch, { backgroundColor: t.color }]} />
+                    <View style={[styles.swatch, { backgroundColor: colors.data.terrain[t.id] }]} />
                     <AppText variant="captionStrong" numberOfLines={1} style={styles.terrainLabel}>
                       {t.label}
                     </AppText>
@@ -363,132 +357,134 @@ export function InsightsSheet({ visible, snapshot, onClose }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  stack: {
-    gap: spacing.md,
-  },
-  heroHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  heroTitleCol: {
-    flexShrink: 1,
-  },
-  healthBadge: {
-    alignItems: 'flex-end',
-    paddingVertical: spacing.sm,
-  },
-  domainSummaryGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.xs + 2,
-  },
-  domainSummaryCell: {
-    flex: 1,
-    paddingHorizontal: spacing.xxs,
-  },
-  domainCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  domainTitleCol: {
-    flex: 1,
-    gap: spacing.xxs,
-  },
-  speciesList: {
-    gap: spacing.sm + 2,
-  },
-  speciesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
-  swatch: {
-    width: 10,
-    height: 10,
-    borderRadius: 3,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.strong,
-  },
-  speciesInfo: {
-    flex: 1,
-    gap: spacing.xs,
-  },
-  speciesTopLine: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    gap: spacing.sm,
-  },
-  speciesRole: {
-    flexShrink: 1,
-  },
-  speciesCount: {
-    minWidth: 32,
-  },
-  terrainHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  stackedBar: {
-    height: 14,
-    borderRadius: radii.pill,
-    flexDirection: 'row',
-    overflow: 'hidden',
-    backgroundColor: colors.surface.track,
-  },
-  terrainGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  terrainCell: {
-    width: '30%',
-    minWidth: 92,
-    flexGrow: 1,
-  },
-  terrainCellTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 1,
-  },
-  terrainLabel: {
-    flexShrink: 1,
-  },
-  chartsHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  filterRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  causeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  causeEmpty: {
-    flex: 1,
-  },
-  causeItem: {
-    gap: spacing.xs,
-    paddingVertical: spacing.xs,
-  },
-  causeItemBorder: {
-    paddingTop: spacing.md,
-    borderTopWidth: borderWidth.hairline,
-    borderTopColor: colors.border.subtle,
-  },
-  causeBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 1,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    stack: {
+      gap: spacing.md,
+    },
+    heroHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    heroTitleCol: {
+      flexShrink: 1,
+    },
+    healthBadge: {
+      alignItems: 'flex-end',
+      paddingVertical: spacing.sm,
+    },
+    domainSummaryGrid: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: spacing.xs + 2,
+    },
+    domainSummaryCell: {
+      flex: 1,
+      paddingHorizontal: spacing.xxs,
+    },
+    domainCardHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    domainTitleCol: {
+      flex: 1,
+      gap: spacing.xxs,
+    },
+    speciesList: {
+      gap: spacing.sm + 2,
+    },
+    speciesRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 2,
+    },
+    swatch: {
+      width: 10,
+      height: 10,
+      borderRadius: 3,
+      borderWidth: borderWidth.hairline,
+      borderColor: colors.border.strong,
+    },
+    speciesInfo: {
+      flex: 1,
+      gap: spacing.xs,
+    },
+    speciesTopLine: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+      gap: spacing.sm,
+    },
+    speciesRole: {
+      flexShrink: 1,
+    },
+    speciesCount: {
+      minWidth: 32,
+    },
+    terrainHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    stackedBar: {
+      height: 14,
+      borderRadius: radii.pill,
+      flexDirection: 'row',
+      overflow: 'hidden',
+      backgroundColor: colors.surface.track,
+    },
+    terrainGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    terrainCell: {
+      width: '30%',
+      minWidth: 92,
+      flexGrow: 1,
+    },
+    terrainCellTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 1,
+    },
+    terrainLabel: {
+      flexShrink: 1,
+    },
+    chartsHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    filterRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    causeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    causeEmpty: {
+      flex: 1,
+    },
+    causeItem: {
+      gap: spacing.xs,
+      paddingVertical: spacing.xs,
+    },
+    causeItemBorder: {
+      paddingTop: spacing.md,
+      borderTopWidth: borderWidth.hairline,
+      borderTopColor: colors.border.subtle,
+    },
+    causeBadgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 1,
+    },
+  }),
+);

@@ -9,7 +9,6 @@ import {
 import { StyleSheet } from 'react-native';
 import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 
-import { colors } from '../theme';
 import { WORLD_HTML } from './generatedWorldHtml';
 import {
   parseWorldMessage,
@@ -21,8 +20,10 @@ import { ECOBITE_PERF_ENABLE_JS, isEcobitePerfEnabled } from './perfFlag';
 import {
   buildCameraFallbackScript,
   buildShellDispatchScript,
+  buildThemePreloadScript,
   WORLD_WEBVIEW_BOOTSTRAP_JS,
 } from './worldBridgeScripts';
+import { useTheme } from '../theme/ThemeContext';
 
 export {
   buildCameraFallbackScript,
@@ -59,6 +60,7 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
   { onWorldMessage },
   ref,
 ) {
+  const { colors, scheme } = useTheme();
   const webRef = useRef<WebViewHost | null>(null);
   const preloadQueueRef = useRef<ShellToWorldMessage[]>([]);
 
@@ -131,6 +133,9 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
     [onWorldMessage],
   );
 
+  // Read again on every load, so a reloaded world starts in the theme in use by then.
+  const preloadJavaScript = `${buildThemePreloadScript(scheme)}\n${WORLD_WEBVIEW_BOOTSTRAP_JS}`;
+
   const perfEnabled = isEcobitePerfEnabled();
   const injectedJavaScript = perfEnabled
     ? `${WORLD_WEBVIEW_BOOTSTRAP_JS}\n${ECOBITE_PERF_ENABLE_JS}`
@@ -169,7 +174,7 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
     ref?: React.Ref<WebViewHost>;
     originWhitelist?: string[];
     source: { html: string };
-    style?: object;
+    style?: object | object[];
     onMessage?: (event: WebViewMessageEvent) => void;
     onLoadEnd?: () => void;
     onError?: () => void;
@@ -199,13 +204,13 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
       ref={webRef}
       originWhitelist={['*']}
       source={source}
-      style={styles.webview}
+      style={[styles.webview, { backgroundColor: colors.surface.app }]}
       onMessage={onMessage}
       onLoadEnd={onLoadEnd}
       onError={onWebViewError}
       onContentProcessDidTerminate={onWebViewProcessTerminated}
       onRenderProcessGone={onWebViewProcessTerminated}
-      injectedJavaScriptBeforeContentLoaded={WORLD_WEBVIEW_BOOTSTRAP_JS}
+      injectedJavaScriptBeforeContentLoaded={preloadJavaScript}
       injectedJavaScript={injectedJavaScript}
       allowFileAccess
       domStorageEnabled
@@ -229,6 +234,5 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
 const styles = StyleSheet.create({
   webview: {
     flex: 1,
-    backgroundColor: colors.surface.app,
   },
 });

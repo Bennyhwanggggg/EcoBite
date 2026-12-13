@@ -6,12 +6,12 @@ import type { InsightsSnapshot } from '../bridge/messages';
 import { buildInsightsViewModel } from '../insights/insightsModel';
 import {
   borderWidth,
-  colors,
   elevation,
   fontScaleLimit,
   radii,
   spacing,
 } from '../theme';
+import { themedStyles, useTheme } from '../theme/ThemeContext';
 import { LeafPairIcon, PawIcon, SproutCrestIcon } from './Icons';
 import { AppText, Button } from './kit';
 import { balanceTone } from './statusTone';
@@ -28,6 +28,8 @@ type Props = {
  * drag and two-finger pinch-zoom reach the live sphere right on the Title screen.
  */
 export function TitleScreen({ onPlay, hasSavedWorld, insights }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const vm = buildInsightsViewModel(insights);
   const ctaLabel = hasSavedWorld ? 'Continue World' : 'Enter Ecosystem';
@@ -133,72 +135,74 @@ export function TitleScreen({ onPlay, hasSavedWorld, insights }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    ...StyleSheet.absoluteFill,
-    zIndex: 20,
-  },
-  topVeil: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '40%',
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: spacing.xl,
-    justifyContent: 'space-between',
-  },
-  headerBlock: {
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  wordmarkRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'center',
-  },
-  wordmark: {
-    textShadowColor: colors.brand.outline,
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 0,
-  },
-  wordmarkSprout: {
-    marginLeft: spacing.xxs,
-    transform: [{ translateY: -22 }],
-  },
-  tagline: {
-    maxWidth: 300,
-  },
-  livePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm - 1,
-    marginTop: spacing.xs + 2,
-    paddingHorizontal: spacing.lg - 2,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface.hud,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.hud,
-    ...elevation.floating,
-  },
-  liveDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.strong,
-  },
-  spacer: {
-    flex: 1,
-  },
-  bottomCluster: {
-    alignItems: 'center',
-  },
-  playButton: {
-    alignSelf: 'stretch',
-    ...elevation.floating,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    root: {
+      ...StyleSheet.absoluteFill,
+      zIndex: 20,
+    },
+    topVeil: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: '40%',
+    },
+    content: {
+      flex: 1,
+      paddingHorizontal: spacing.xl,
+      justifyContent: 'space-between',
+    },
+    headerBlock: {
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    wordmarkRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'center',
+    },
+    wordmark: {
+      textShadowColor: colors.brand.outline,
+      textShadowOffset: { width: 0, height: 2 },
+      textShadowRadius: 0,
+    },
+    wordmarkSprout: {
+      marginLeft: spacing.xxs,
+      transform: [{ translateY: -22 }],
+    },
+    tagline: {
+      maxWidth: 300,
+    },
+    livePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm - 1,
+      marginTop: spacing.xs + 2,
+      paddingHorizontal: spacing.lg - 2,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface.hud,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.hud,
+      ...elevation.floating,
+    },
+    liveDot: {
+      width: 9,
+      height: 9,
+      borderRadius: 4.5,
+      borderWidth: borderWidth.hairline,
+      borderColor: colors.border.strong,
+    },
+    spacer: {
+      flex: 1,
+    },
+    bottomCluster: {
+      alignItems: 'center',
+    },
+    playButton: {
+      alignSelf: 'stretch',
+      ...elevation.floating,
+    },
+  }),
+);

@@ -3,13 +3,13 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import {
   borderWidth,
-  colors,
   motion,
   radii,
   spacing,
   touch,
   type ToneName,
 } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import { AppText } from './AppText';
 
 type Props = {
@@ -41,6 +41,8 @@ export function Chip({
   trailing,
   accessibilityLabel,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   if (!onPress) {
     const tint = colors.tone[tone];
     return (
@@ -78,33 +80,35 @@ export function Chip({
   );
 }
 
-const styles = StyleSheet.create({
-  tag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs + 1,
-    borderRadius: radii.sm,
-    borderWidth: borderWidth.hairline,
-  },
-  control: {
-    minHeight: CHIP_HEIGHT,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 2,
-    paddingHorizontal: spacing.md + 2,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface.card,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.strong,
-  },
-  controlSelected: {
-    backgroundColor: colors.selected.face,
-    borderColor: colors.selected.border,
-  },
-  pressed: {
-    opacity: motion.press.opacity,
-    transform: [{ scale: motion.press.scale }],
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    tag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.sm + 2,
+      paddingVertical: spacing.xs + 1,
+      borderRadius: radii.sm,
+      borderWidth: borderWidth.hairline,
+    },
+    control: {
+      minHeight: CHIP_HEIGHT,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      paddingHorizontal: spacing.md + 2,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface.card,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.strong,
+    },
+    controlSelected: {
+      backgroundColor: colors.selected.face,
+      borderColor: colors.selected.border,
+    },
+    pressed: {
+      opacity: motion.press.opacity,
+      transform: [{ scale: motion.press.scale }],
+    },
+  }),
+);
