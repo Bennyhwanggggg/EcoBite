@@ -944,6 +944,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
           };
         };
         advanceSeconds: (s: number) => void;
+        setLocalHourOverride: (hour: number | null) => void;
         stageHunt: (o?: { predator?: string; prey?: string; gapSim?: number }) => {
           predatorId: string;
           preyId: string;
@@ -957,8 +958,18 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     };
 
     await bootWorldPage();
+    // The page's wall clock is held still, so the world moves only when this test passes
+    // time. A slow runner then cannot let animals breed, be eaten or be caught up as time
+    // away between two steps of the journey. Frames are still drawn.
+    const heldNowMs = await page.evaluate(() => {
+      const held = Date.now();
+      Date.now = () => held;
+      return held;
+    });
     await postFromShell({ type: 'shell:mode', mode: 'play' });
-    await postFromShell({ type: 'shell:load', session: null, environment: { seed: 20261128 }, nowMs: Date.now() });
+    await postFromShell({ type: 'shell:load', session: null, environment: { seed: 20261128 }, nowMs: heldNowMs });
+    // Animals pace themselves by the hour of the day, so the hour is fixed too.
+    await page.evaluate(() => (window as unknown as HuntWindow).__ecobiteDebug.setLocalHourOverride(12.5));
 
     /** What the card and the simulation say about one animal, after `seconds` more of play. */
     const watch = (id: string, seconds: number) =>

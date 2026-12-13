@@ -4,7 +4,7 @@
  * Nothing is created: two animals are moved, and their hunger is set.
  */
 
-import { speciesCarryingCapacity, sustainableHeadCount } from './engine';
+import { preyRefugeCount, speciesCarryingCapacity, sustainableHeadCount } from './engine';
 import { FLORA_SPECIES_SPECS } from './floraProfiles';
 import { PREDATORS_BY_PREY, SPECIES_DEFS, type AnimalSpeciesId } from './species';
 import {
@@ -138,8 +138,8 @@ function placed(
 
 /**
  * Puts a hungry predator a short walk from one of its prey on open ground. Returns null
- * when the world has neither animal or no open ground. The prey is hunted only while its
- * species is above its refuge count, as in play.
+ * when the world lacks either animal, has no open ground, or holds the prey species at or
+ * below its refuge count, where it is not hunted.
  */
 export function stageHunt(
   session: GameSession,
@@ -152,6 +152,20 @@ export function stageHunt(
   const predator = entities.find((e) => e.speciesId === predatorSpecies && !e.juvenile);
   const prey = entities.find((e) => e.speciesId === preySpecies && !e.juvenile);
   if (!predator || !prey) return null;
+  // A species at or below its refuge count is not hunted, so there is no hunt to stage.
+  const preyCount = entities.filter((e) => e.speciesId === preySpecies).length;
+  const refuge = preyRefugeCount(
+    speciesCarryingCapacity(
+      preySpecies,
+      session.state.landCover,
+      session.effectiveAttributes,
+      session.state.pondState,
+      session.state.marineState,
+      session.state.floraStands,
+      terrain,
+    ),
+  );
+  if (preyCount <= refuge) return null;
   // Away from its other prey, so it goes for the one it is put beside.
   const otherPrey = entities.filter(
     (e) => e.id !== prey.id && SPECIES_DEFS[predatorSpecies].preySpecies.includes(e.speciesId),

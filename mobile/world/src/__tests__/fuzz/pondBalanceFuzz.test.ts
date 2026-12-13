@@ -207,8 +207,10 @@ describe('Fuzz Suite 7: the pond holds its oxygen and its fish unless the diet t
     expect(heavy.oxygen[1], heavyLabel).toBeGreaterThan(0.45);
     expect(heavy.steepestOxygen, heavyLabel).toBeLessThan(0.1);
     // How fast the mat closes depends on which fish starve when, which follows the random
-    // draws of the run: over six perturbed runs it took 0.13 to 0.20 of the surface in its
-    // fastest ten seconds. A quarter of the surface in ten seconds would be a cliff.
+    // draws of the run. Over sixteen runs with the random state nudged it took 0.13 to 0.20
+    // of the surface in its fastest ten seconds, the same before and after animals began to
+    // chase and forage (mean 0.164 before, 0.175 after). A quarter of the surface in ten
+    // seconds would be a cliff.
     expect(heavy.steepestCover, heavyLabel).toBeLessThan(0.25);
     // Fewer fish than the pond fed before, lost to starvation.
     expect(fishFed(heavy.session), heavyLabel).toBeLessThan(fedBefore);
@@ -255,6 +257,7 @@ describe('Fuzz Suite 7: the pond holds its oxygen and its fish unless the diet t
     const patchLabel = `${label}; duckweed patches each half minute ${patches.filter((_, i) => i % 30 === 0).join(',')}`;
     expect(patches[0], patchLabel).toBe(19);
     expect(patches[120]!, patchLabel).toBeLessThan(19);
+    // Three to seven are left, depending on the random draws of the run.
     expect(patches.at(-1)!, patchLabel).toBeLessThanOrEqual(8);
     expect(Math.max(...patches), patchLabel).toBe(19);
     for (let second = 10; second < patches.length; second += 1) {

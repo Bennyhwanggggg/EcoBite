@@ -713,6 +713,18 @@ describe('saves', () => {
     for (let i = 0; i < 20 * STEPS_PER_SEC && !session.state.carcasses?.length; i += 1) session = step(session);
     expect(session.state.carcasses).toHaveLength(1);
 
+    // A few seconds in the background: the fox has finished the kill and keeps the meal.
+    const feeding = find(session, 'fox')!;
+    expect(feeding.mealRemaining).toBeGreaterThan(0.6);
+    const brief = advanceSessionToWallClock(
+      { ...session, lastSimulatedAtMs: 1_000_000 },
+      { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + 4000 },
+    ).session;
+    expect(brief.state.carcasses).toEqual([]);
+    const fedFox = find(brief, 'fox')!;
+    expect(fedFox.mealRemaining ?? 0).toBe(0);
+    expect(fedFox.hunger).toBeLessThan(feeding.hunger - 0.5);
+
     const away = advanceSessionToWallClock(
       { ...session, lastSimulatedAtMs: 1_000_000 },
       { lastSimulatedAtMs: 1_000_000, nowMs: 1_000_000 + 3 * 3600 * 1000 },
@@ -759,6 +771,15 @@ describe('the inspect card', () => {
     session = step(session);
     expect(find(session, staged.predatorId)!.state).toBe('hunt');
     expect(find(session, staged.predatorId)!.targetEntityId).toBe(staged.preyId);
+
+    // With frogs down to their refuge count there is no frog hunt to stage.
+    const frogs = base.state.entities.filter((e) => e.speciesId === 'frog');
+    const fewFrogs = withAnimals(
+      base,
+      base.state.entities.filter((e) => e.speciesId !== 'frog' || frogs.indexOf(e) < 2),
+    );
+    expect(stageHunt(base, { prey: 'frog' })).not.toBeNull();
+    expect(stageHunt(fewFrogs, { prey: 'frog' })).toBeNull();
 
     const meal = stageForaging(base, { animal: 'bear' })!;
     expect(meal.session.state.entities).toHaveLength(base.state.entities.length);

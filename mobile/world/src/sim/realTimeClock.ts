@@ -964,9 +964,9 @@ function stepCoarseEcologicalSubstep(
               ? -0.04
               : Math.max(0, finalTile.elevation);
 
-      const nextHunger = clamp01(
-        prev.hunger + (equilibriumHunger - prev.hunger) * homeoBlend,
-      );
+      // A kill it was eating when the app closed has been eaten: it keeps the rest of the meal.
+      const hungerNow = clamp01(prev.hunger - Math.max(0, prev.mealRemaining ?? 0));
+      const nextHunger = clamp01(hungerNow + (equilibriumHunger - hungerNow) * homeoBlend);
       // Strict health invariant: never subtract ambient pollution from health;
       // only starvation (`nextHunger >= STARVATION_HUNGER_THRESHOLD`) reduces health!
       const nextHealth =

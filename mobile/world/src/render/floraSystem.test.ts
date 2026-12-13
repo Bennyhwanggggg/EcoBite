@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { FLORA_CATALOG, FLORA_SPECIES_IDS } from '../flora';
 import { createFloraStand, createSession, tick } from '../sim';
-import type { TerrainTile } from '../sim/types';
+import { BIOME_TYPES, type TerrainTile } from '../sim/types';
 import { createBiome } from './biome';
 import {
   clearFloraPrototypeCache,
   getFloraPrototype,
   getFloraPrototypeCacheSize,
 } from './floraPrototypes';
-import { createFloraSystem } from './floraSystem';
+import { chooseGlobalFloraSpecies, createFloraSystem } from './floraSystem';
 import { createTerrainField } from './terrain';
 
 function findTileWhere(
@@ -333,5 +333,40 @@ describe('3D world 51-species flora & pond rendering integration', () => {
     expect(flora.getStandPlacement('slice-cherry')!.growthScale).toBeGreaterThan(bud);
 
     flora.dispose();
+  });
+});
+
+describe('the plants of the globe beyond the home patch', () => {
+  it('are the same at every spot as before the food plants were added', () => {
+    // A spot's plant is picked by its place in a list. Adding crab apple and bramble to the
+    // tree and shrub lists would have changed the plant at spots all over a planet that
+    // already exists, so the globe keeps the lists as they were. The digest is of 716,800
+    // choices made by the code before the food plants were added.
+    const grounds = ['turf', 'meadow_loam', 'forest_litter', 'pioneer_scrub', 'ash_scree', 'scree', 'sand', 'dry_earth'] as const;
+    const spots = [[0.1, 0.9, 0.2], [0.5, 0.3, -0.6], [-0.4, -0.5, 0.5], [0.0, 0.2, 0.1]] as const;
+    let digest = 2166136261;
+    let samples = 0;
+    const chosen = new Set<string>();
+    for (const biome of BIOME_TYPES) {
+      for (const ground of grounds) {
+        for (let a = 0; a < 40; a += 1) {
+          for (let b = 0; b < 40; b += 1) {
+            for (const [ux, uy, uz] of spots) {
+              const id = chooseGlobalFloraSpecies(biome, ground, 1.5, ux, uy, uz, (a + 0.5) / 40, (b + 0.5) / 40) ?? '-';
+              chosen.add(id);
+              for (let i = 0; i < id.length; i += 1) {
+                digest ^= id.charCodeAt(i);
+                digest = Math.imul(digest, 16777619) >>> 0;
+              }
+              samples += 1;
+            }
+          }
+        }
+      }
+    }
+    expect(samples).toBe(716_800);
+    expect(digest >>> 0).toBe(2418131280);
+    expect(chosen.has('crab_apple')).toBe(false);
+    expect(chosen.has('bramble')).toBe(false);
   });
 });
