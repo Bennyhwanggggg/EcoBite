@@ -10,6 +10,15 @@ import { getSpeciesLifeHistory } from '../sim/lifeHistory';
 import { getSpeciesLocomotionProfile } from '../sim/locomotion';
 import type { AnimalSpeciesId } from '../sim/species';
 import {
+  buildLandFauna,
+  isLandFaunaId,
+  LAND_FAUNA_IDS,
+  LAND_FAUNA_MODELS,
+  type LandFaunaId,
+} from '../render/models/landFauna';
+import { consolidateRigMeshes } from '../render/models/rigMerge';
+import type { AnimalRig, RigDraft } from '../render/models/rigTypes';
+import {
   buildAnimalRig,
   isRenderAnimalSpecies,
   ModelResourcePool,
@@ -19,9 +28,50 @@ import {
   type RenderAnimalSpeciesId,
 } from '../render/speciesModels';
 
+type SheetId = RenderAnimalSpeciesId | LandFaunaId;
+
 const params = new URLSearchParams(window.location.search);
-const requested = (params.get('species') ?? '').split(',').filter(isRenderAnimalSpecies);
-const species: readonly RenderAnimalSpeciesId[] = requested.length > 0 ? requested : RENDER_ANIMAL_SPECIES;
+const wanted = params.get('species') ?? '';
+const requested = wanted
+  .split(',')
+  .filter((id): id is SheetId => isRenderAnimalSpecies(id) || isLandFaunaId(id));
+const species: readonly SheetId[] =
+  wanted === 'land-fauna' ? LAND_FAUNA_IDS : requested.length > 0 ? requested : RENDER_ANIMAL_SPECIES;
+
+/**
+ * A rig for a land animal that is sculpted but not yet a species in the simulation,
+ * assembled the way `buildAnimalRig` assembles the registered ones.
+ */
+function buildLandFaunaRig(id: LandFaunaId, pool: ModelResourcePool): AnimalRig {
+  const model = LAND_FAUNA_MODELS[id];
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  bodyPivot.name = 'bodyPivot';
+  root.add(bodyPivot);
+  const headPivot = new THREE.Group();
+  headPivot.name = 'headPivot';
+  const draft: RigDraft = { bodyPivot, headPivot };
+  buildLandFauna(id, draft, pool);
+  consolidateRigMeshes(root, draft, pool);
+  root.scale.setScalar(model.renderScale);
+  return {
+    speciesId: id as unknown as RenderAnimalSpeciesId,
+    spec: {
+      id: id as unknown as RenderAnimalSpeciesId,
+      habitat: 'terrestrial',
+      scale: model.renderScale,
+      cruiseSpeed: 0.5,
+      flightAltitude: 0,
+      swimDepth: 0,
+    },
+    root,
+    ...draft,
+    baseHeadY: headPivot.position.y,
+    baseHeadRotX: headPivot.rotation.x,
+    baseNeckRotX: draft.neckPivot?.rotation.x ?? 0,
+    baseBodyY: bodyPivot.position.y,
+  };
+}
 const pose = (params.get('pose') ?? 'walk') as AnimalActionState;
 const cols = Math.max(1, Number(params.get('cols')) || 4);
 const cell = Math.max(120, Number(params.get('cell')) || 300);
@@ -61,10 +111,26 @@ const size = new THREE.Vector3();
 const centre = new THREE.Vector3();
 let drawCalls = 0;
 let triangles = 0;
+const stats: { id: string; parts: number; meshes: number; triangles: number }[] = [];
 
 species.forEach((id, i) => {
-  const rig = buildAnimalRig(id, pool, Number(params.get('variant')) || 0);
-  poseAnimalRig(rig, pose, 1.1, 0.8, 0, 0, { strideLocked: true, idlePhase: 0.6, bankRad: 0 });
+  const rig = isLandFaunaId(id)
+    ? buildLandFaunaRig(id, pool)
+    : buildAnimalRig(id, pool, Number(params.get('variant')) || 0);
+  const meshes: THREE.Mesh[] = [];
+  rig.root.traverse((node) => {
+    if ((node as THREE.Mesh).isMesh) meshes.push(node as THREE.Mesh);
+  });
+  stats.push({
+    id,
+    parts: rig.root.userData.sculptedParts as number,
+    meshes: meshes.length,
+    triangles: meshes.reduce(
+      (sum, mesh) => sum + (mesh.geometry.getIndex()?.count ?? mesh.geometry.getAttribute('position').count) / 3,
+      0,
+    ),
+  });
+  poseAnimalRig(rig, pose, Number(params.get('phase')) || 1.1, 0.8, 0, 0, { strideLocked: true, idlePhase: 0.6, bankRad: 0 });
   scene.add(rig.root);
   rig.root.updateMatrixWorld(true);
   box.setFromObject(rig.root, true);
@@ -75,7 +141,11 @@ species.forEach((id, i) => {
   camera.right = reach;
   camera.top = reach;
   camera.bottom = -reach;
-  camera.position.set(centre.x + 6, centre.y + 3.4, centre.z + 5.2);
+  const view = params.get('view');
+  if (view === 'side') camera.position.set(centre.x + 8, centre.y + 0.6, centre.z);
+  else if (view === 'top') camera.position.set(centre.x + 0.01, centre.y + 8, centre.z);
+  else if (view === 'front') camera.position.set(centre.x + 1.5, centre.y + 1.2, centre.z + 8);
+  else camera.position.set(centre.x + 6, centre.y + 3.4, centre.z + 5.2);
   camera.lookAt(centre);
   camera.updateProjectionMatrix();
 
@@ -90,15 +160,20 @@ species.forEach((id, i) => {
   triangles += renderer.info.render.triangles;
   scene.remove(rig.root);
 
-  const life = getSpeciesLifeHistory(id as AnimalSpeciesId);
-  const loco = getSpeciesLocomotionProfile(id);
+  const named = isLandFaunaId(id)
+    ? LAND_FAUNA_MODELS[id]
+    : {
+        displayName: getSpeciesLifeHistory(id as AnimalSpeciesId).displayName,
+        scientificName: getSpeciesLifeHistory(id as AnimalSpeciesId).scientificName,
+        bodyLengthMeters: getSpeciesLocomotionProfile(id).bodyLengthMeters,
+      };
   const label = document.createElement('div');
   label.className = 'label';
   label.style.left = `${left + cell / 2}px`;
   label.style.top = `${top + cell + 2}px`;
-  label.textContent = life.displayName;
+  label.textContent = named.displayName;
   const detail = document.createElement('small');
-  detail.textContent = `${life.scientificName} · ${loco.bodyLengthMeters} m · ${rig.root.userData.sculptedParts ?? '?'} parts`;
+  detail.textContent = `${named.scientificName} · ${named.bodyLengthMeters} m · ${rig.root.userData.sculptedParts} parts`;
   label.appendChild(detail);
   host.appendChild(label);
 });
@@ -110,4 +185,5 @@ species.forEach((id, i) => {
   triangles,
   width,
   height,
+  stats,
 };

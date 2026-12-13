@@ -2,9 +2,11 @@
  * Headless contact sheet of animal rigs.
  *
  * From mobile/:
- *   node scripts/world-model-sheet.mjs out.png [species,ids] [pose] [cols]
+ *   node scripts/world-model-sheet.mjs out.png [species,ids] [pose] [cols] [view]
  *
- * With no species it draws every rig. Set CHROME_PATH to use an installed Chrome.
+ * With no species it draws every rig in the simulation. `land-fauna` draws the land
+ * animals that are sculpted and not yet species. View is side, top, front or the
+ * default three-quarter. Set CHROME_PATH to use an installed Chrome.
  */
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
@@ -13,6 +15,7 @@ const out = process.argv[2] ?? 'model-sheet.png';
 const species = process.argv[3] ?? '';
 const pose = process.argv[4] ?? 'walk';
 const cols = process.argv[5] ?? '4';
+const view = process.argv[6] ?? '';
 const port = Number(process.env.WORLD_PORT || 5195);
 const cwd = new URL('..', import.meta.url).pathname;
 
@@ -48,7 +51,7 @@ if (process.env.CHROME_PATH) launchOptions.executablePath = process.env.CHROME_P
 const browser = await chromium.launch(launchOptions);
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
-  const query = new URLSearchParams({ species, pose, cols });
+  const query = new URLSearchParams({ species, pose, cols, view });
   await page.goto(`http://127.0.0.1:${port}/model-sheet.html?${query}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await page.waitForFunction(() => window.__modelSheet?.ready, null, { timeout: 60_000 });
   const info = await page.evaluate(() => window.__modelSheet);

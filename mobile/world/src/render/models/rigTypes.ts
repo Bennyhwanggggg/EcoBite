@@ -100,10 +100,18 @@ export function isRenderAnimalSpecies(id: string): id is RenderAnimalSpeciesId {
   return Object.prototype.hasOwnProperty.call(SPECIES_RENDER_SPECS, id);
 }
 
+/**
+ * How a land rig carries itself when the default four-beat walk does not fit:
+ * `bound` arches and leaps (squirrel, stoat, mouse), `heavy` rolls its weight (bison,
+ * boar), `plod` is a slow sprawled crawl (tortoise), `slither` has no legs (adder).
+ */
+export type RigGait = 'bound' | 'heavy' | 'plod' | 'slither';
+
 export type AnimalRig = {
   speciesId: RenderAnimalSpeciesId;
   spec: SpeciesRenderSpec;
   root: THREE.Group;
+  gait?: RigGait;
   bodyPivot: THREE.Group;
   neckPivot?: THREE.Group;
   headPivot: THREE.Group;

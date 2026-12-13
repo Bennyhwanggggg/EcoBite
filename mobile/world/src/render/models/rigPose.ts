@@ -62,6 +62,8 @@ export function poseAnimalRig(
   const marinePose = poseMarineAnimalRig(rig, state, phase, speedNorm, turnRate, options);
   if (marinePose) return marinePose;
 
+  if (rig.gait === 'slither') return poseSlither(rig, state, phase, speedNorm, idlePhase, strideLocked);
+
   if (rig.spec.habitat === 'aerial') {
     if (state === 'idle' || state === 'eat' || state === 'walk') {
       if (rig.wingL) rig.wingL.rotation.set(0.18, 0.35, 0.42);
@@ -179,6 +181,21 @@ export function poseAnimalRig(
   const w = strideLocked ? phase : phase * (isRun ? 4.2 : 2.6);
   const moveAmp = strideLocked ? THREE.MathUtils.clamp(speedNorm * 5.0, 0, 1) : 1;
 
+  if (rig.gait === 'bound') {
+    // Back arched, hind feet landing where the fore feet left: the gallop of a small, long body.
+    const leap = Math.max(0, Math.sin(w)) * moveAmp;
+    const reach = (isRun ? 0.9 : 0.6) * moveAmp;
+    rig.bodyPivot.rotation.x = -Math.cos(w) * 0.16 * moveAmp;
+    setX(rig.legFL, -Math.sin(w + 0.5) * reach); setX(rig.legFR, -Math.sin(w + 0.75) * reach);
+    setX(rig.legBL, Math.sin(w) * reach); setX(rig.legBR, Math.sin(w + 0.2) * reach);
+    addX(rig.shinBL, -leap * 0.5); addX(rig.shinBR, -leap * 0.5);
+    addX(rig.shinFL, leap * 0.35); addX(rig.shinFR, leap * 0.35);
+    addX(rig.neckPivot, Math.cos(w) * 0.12 * moveAmp);
+    addX(rig.tailPivot, -(isRun ? 0.55 : 0.12) * moveAmp + Math.sin(w - 0.6) * 0.14 * moveAmp);
+    addX(rig.tailTipPivot, -(isRun ? 0.45 : 0.1) * moveAmp + Math.sin(w - 1.2) * 0.16 * moveAmp);
+    return { verticalOffset: leap * (isRun ? 0.16 : 0.09) };
+  }
+
   if (id === 'rabbit' || id === 'frog') {
     const hop = Math.max(0, Math.sin(w)) * moveAmp;
     rig.bodyPivot.rotation.x = -Math.cos(w) * 0.22 * moveAmp;
@@ -206,17 +223,55 @@ export function poseAnimalRig(
     setX(rig.neckPivot, rig.baseNeckRotX + (0.18 + Math.sin(w) * 0.08) * moveAmp);
     setX(rig.tailPivot, (-0.35 + Math.sin(w) * 0.18) * moveAmp);
   } else {
-    const stride = (id === 'turtle' ? 0.34 : id === 'bear' ? 0.44 : 0.52) * moveAmp;
+    const plods = id === 'turtle' || rig.gait === 'plod';
+    const heavy = id === 'bear' || rig.gait === 'heavy';
+    const stride = (plods ? 0.34 : heavy ? 0.44 : 0.52) * moveAmp;
     const [sA, sB] = [Math.sin(w), Math.sin(w + Math.PI)];
     setX(rig.legFL, sA * stride); setX(rig.legBR, sA * stride);
     setX(rig.legFR, sB * stride); setX(rig.legBL, sB * stride);
     addX(rig.shinFL, Math.max(0, -sA) * 0.32 * moveAmp); addX(rig.shinFR, Math.max(0, -sB) * 0.32 * moveAmp);
     addX(rig.shinBL, -Math.max(0, sB) * 0.3 * moveAmp); addX(rig.shinBR, -Math.max(0, sA) * 0.3 * moveAmp);
     rig.bodyPivot.position.y = rig.baseBodyY + Math.abs(Math.cos(w)) * 0.035 * moveAmp;
-    rig.bodyPivot.rotation.z = Math.sin(w) * (id === 'bear' ? 0.07 : 0.035) * moveAmp + (options?.bankRad ?? 0) * 0.5;
+    rig.bodyPivot.rotation.z = Math.sin(w) * (heavy ? 0.07 : 0.035) * moveAmp + (options?.bankRad ?? 0) * 0.5;
     rig.headPivot.rotation.x = rig.baseHeadRotX + Math.sin(w * 2) * 0.05 * moveAmp;
     setY(rig.tailPivot, Math.sin(w) * 0.24 * moveAmp);
     setY(rig.tailTipPivot, Math.sin(w - 0.6) * 0.28 * moveAmp);
   }
+  return { verticalOffset: 0 };
+}
+
+/**
+ * A legless body moves by passing a sideways wave from head to tail. Each joint yaws a
+ * little later than the one ahead of it, and the head counter-turns so it keeps facing
+ * the way the animal is going. At rest the snake lies in the S it was built in.
+ */
+function poseSlither(
+  rig: AnimalRig,
+  state: AnimalActionState,
+  phase: number,
+  speedNorm: number,
+  idlePhase: number,
+  strideLocked: boolean,
+): { verticalOffset: number } {
+  const flick = Math.max(0, Math.sin(idlePhase * 3.1) - 0.55) / 0.45;
+  if (rig.jawPivot) rig.jawPivot.scale.set(1, 1, 0.25 + flick * 0.9);
+  const restNeck = (rig.neckPivot?.userData.restRot as [number, number, number] | undefined)?.[1] ?? 0;
+
+  if (state === 'idle' || state === 'eat' || (state === 'hunt' && speedNorm < 0.12)) {
+    // Basking, or drawn back before a strike: the fore body lifts and the head scans.
+    const rise = state === 'idle' ? 0.12 : 0.34;
+    if (rig.neckPivot) rig.neckPivot.rotation.set(-rise, restNeck, 0);
+    rig.headPivot.rotation.set(rise * 0.8, -restNeck * 0.72 + Math.sin(idlePhase * 0.8) * 0.2, 0);
+    if (state !== 'idle') rig.headPivot.rotation.x += Math.max(0, Math.sin(idlePhase * 4.8)) * 0.3;
+    return { verticalOffset: 0 };
+  }
+
+  const w = strideLocked ? phase : phase * 2.6;
+  const amp = (state === 'run' || state === 'hunt' ? 0.5 : 0.4) * (strideLocked ? THREE.MathUtils.clamp(speedNorm * 5, 0.25, 1) : 1);
+  rig.bodyPivot.rotation.y = Math.sin(w) * amp * 0.5;
+  if (rig.neckPivot) rig.neckPivot.rotation.set(0, Math.sin(w + 1.3) * amp * 1.25, 0);
+  rig.headPivot.rotation.set(0, -Math.sin(w + 1.3) * amp * 0.85 - Math.sin(w) * amp * 0.5, 0);
+  if (rig.tailPivot) rig.tailPivot.rotation.set(0, Math.sin(w - 1.3) * amp * 1.35, 0);
+  if (rig.tailTipPivot) rig.tailTipPivot.rotation.set(0, Math.sin(w - 2.6) * amp * 1.5, 0);
   return { verticalOffset: 0 };
 }
