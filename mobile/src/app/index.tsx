@@ -221,6 +221,8 @@ export default function HomeScreen() {
             onOpenFieldGuide={() => setSheet('field-guide')}
             onOpenPlaces={() => setSheet('places')}
             placedCount={placed.length}
+            newIds={journalNewIds}
+            reduceMotion={settings.reduceMotion}
           />
         ) : null}
 
@@ -247,6 +249,7 @@ export default function HomeScreen() {
             visible
             progression={progression}
             placed={placed}
+            newIds={journalNewIds}
             onClose={() => setSheet('journal')}
             onPlace={startPlacing}
             onRemove={removePlaced}

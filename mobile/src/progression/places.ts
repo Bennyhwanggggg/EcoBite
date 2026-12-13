@@ -189,6 +189,8 @@ export type PlaceableRow = {
   kindLabel: string;
   /** "Seed Sower, 2 rings". */
   rankLabel: string;
+  /** The rank that unlocks it, as an index into the ranks. */
+  rank: number;
   accessibilityLabel: string;
 };
 
@@ -237,6 +239,7 @@ export function buildPlacesModel(
         blurb: unlock.blurb,
         kindLabel: label,
         rankLabel,
+        rank: unlock.rank,
         accessibilityLabel: earned
           ? `${unlock.name}, ${label}, unlocked. ${unlock.blurb}`
           : `${unlock.name}, ${label}, locked until ${rankLabel}. ${unlock.blurb}`,

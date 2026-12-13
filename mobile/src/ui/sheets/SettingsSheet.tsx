@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import type { AppSettings } from '../../persistence/types';
 import { spacing } from '../../theme';
 import { useTheme, type ThemePreference } from '../../theme/ThemeContext';
+import { ONBOARDING_STEP_COUNT } from '../OnboardingTour';
 import {
   AppText,
   Button,
@@ -107,10 +108,10 @@ export function SettingsSheet({
 
       {onReplayTour ? (
         <Button
-          label="Replay Field Guide"
+          label="Replay the Tour"
           variant="secondary"
           onPress={onReplayTour}
-          accessibilityHint="Replays the 3-step interactive onboarding tour over the live world"
+          accessibilityHint={`Replays the ${ONBOARDING_STEP_COUNT}-step tour over the live world`}
         />
       ) : null}
 

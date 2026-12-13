@@ -263,15 +263,19 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       true,
     );
 
-    // Tap Enter Ecosystem -> launches 3-step Field Guide Onboarding Tour over Play mode.
+    // Tap Enter Ecosystem -> launches the four-step tour over Play mode.
     expect(await app.pressByLabel('Enter Ecosystem')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 1/3');
+    expect(app.getTextContent()).toContain('QUICK TOUR · 1/4');
     expect(await app.pressByLabel('Next tip')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 2/3');
+    expect(app.getTextContent()).toContain('QUICK TOUR · 2/4');
     expect(await app.pressByLabel('Next tip')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 3/3');
+    expect(app.getTextContent()).toContain('QUICK TOUR · 3/4');
+    expect(await app.pressByLabel('Next tip')).toBe(true);
+    // The last step points at the Journal, the fifth place in the dock.
+    expect(app.getTextContent()).toContain('QUICK TOUR · 4/4');
+    expect(app.getTextContent()).toContain('Keep a journal');
     expect(await app.pressByLabel('Start playing')).toBe(true);
-    expect(app.getTextContent()).not.toContain('FIELD GUIDE');
+    expect(app.getTextContent()).not.toContain('QUICK TOUR');
 
     // Emit live world insights and verify minimal HUD contract:
     // - % balance + status, exact creature count (103), local clock + real days elapsed, +/- zoom ONLY
@@ -310,9 +314,9 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     resetAutosaveStateForTests();
     const appSkip = await mountMobileElement(React.createElement(HomeScreen));
     expect(await appSkip.pressByLabel('Enter Ecosystem')).toBe(true);
-    expect(appSkip.getTextContent()).toContain('FIELD GUIDE · 1/3');
+    expect(appSkip.getTextContent()).toContain('QUICK TOUR · 1/4');
     expect(await appSkip.pressByLabel('Skip tour')).toBe(true);
-    expect(appSkip.getTextContent()).not.toContain('FIELD GUIDE');
+    expect(appSkip.getTextContent()).not.toContain('QUICK TOUR');
     const saved = await loadShellSave();
     expect(saved?.onboardingComplete).toBe(true);
     await appSkip.unmount();
@@ -1493,9 +1497,9 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       reduceMotion: true,
     });
 
-    // Replay Field Guide tutorial -> restarts at 1/3 -> Skip back to play
-    expect(await app.pressByLabel('Replay Field Guide')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 1/3');
+    // Replay the tour -> restarts at 1/4 -> Skip back to play
+    expect(await app.pressByLabel('Replay the Tour')).toBe(true);
+    expect(app.getTextContent()).toContain('QUICK TOUR · 1/4');
     expect(await app.pressByLabel('Skip tour')).toBe(true);
 
     // Re-open Settings -> trigger Reset World confirmation -> Cancel first -> then Confirm Reset!
@@ -1864,10 +1868,14 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.findAllByLabel(/: Recorded\. 1 of 7 days to settle$/)).toHaveLength(16);
     expect(await app.pressByLabel('Close')).toBe(true);
     expect(await app.pressByLabel('Places, 0 of 1 in use, 2 of 14 unlocked')).toBe(true);
-    expect(app.findByLabel(/^Wildflower patch, Planting, unlocked\./)).not.toBeNull();
-    expect(app.findByLabel(/^Stone cairn, Structure, unlocked\./)).not.toBeNull();
+    // What the new rank brought is flagged, this once.
+    expect(app.findByLabel(/^New\. Wildflower patch, Planting, unlocked\./)).not.toBeNull();
+    expect(app.findByLabel(/^New\. Stone cairn, Structure, unlocked\./)).not.toBeNull();
     expect(app.findByLabel(/^Birch sapling, Planting, locked until Path Finder, 6 rings\./)).not.toBeNull();
     expect(await app.pressByLabel('Close')).toBe(true);
+    // Back in the Journal, the card that says what is new leads to Places while a place is free.
+    expect(app.findByLabel(/^Since you last looked: You are now a Seed Sower\./)).not.toBeNull();
+    expect(app.findByLabel('Open Places to put something in your world')).not.toBeNull();
     expect(await app.pressByLabel('Close')).toBe(true);
 
     // 8. Dark theme: the Journal follows it like every other sheet.
@@ -1877,6 +1885,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Journal')).toBe(true);
     expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
     expect(app.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
+    expect(app.findByLabel(/^Since you last looked/)).toBeNull();
     // Opened a second time, nothing is new any more.
     expect(await app.pressByLabel(/^Milestones, /)).toBe(true);
     expect(sheetFill(app)).toBe(themes.dark.surface.sheet);

@@ -22,6 +22,8 @@ type Props = {
   /** Leave the sheet and choose a spot in the world for this item. */
   onPlace: (kind: string) => void;
   onRemove: (id: string) => void;
+  /** What was earned since the Journal was last opened, to flag items a new rank brought. */
+  newIds?: readonly string[];
 };
 
 function PlacedItemRow({
@@ -74,12 +76,14 @@ function PlaceableItemRow({
   first,
   locked,
   canPlace,
+  isNew,
   onPlace,
 }: {
   row: PlaceableRow;
   first: boolean;
   locked: boolean;
   canPlace: boolean;
+  isNew: boolean;
   onPlace: () => void;
 }) {
   return (
@@ -87,7 +91,7 @@ function PlaceableItemRow({
       align="top"
       divider={!first}
       style={styles.row}
-      accessibilityLabel={row.accessibilityLabel}
+      accessibilityLabel={isNew ? `New. ${row.accessibilityLabel}` : row.accessibilityLabel}
       leading={
         <Gem tone={locked ? 'neutral' : 'good'} size={36}>
           {(color) =>
@@ -100,7 +104,10 @@ function PlaceableItemRow({
         <AppText variant="subheading" style={styles.title}>
           {row.name}
         </AppText>
-        <Badge label={row.kindLabel} tone={locked ? 'neutral' : 'good'} />
+        <View style={styles.badges}>
+          {isNew ? <Badge label="New" tone="bad" /> : null}
+          <Badge label={row.kindLabel} tone={locked ? 'neutral' : 'good'} />
+        </View>
       </View>
       <AppText variant="caption" tone="secondary">
         {row.blurb}
@@ -132,8 +139,19 @@ function PlaceableItemRow({
  * What the player has placed in their world, what their ranks have unlocked and is
  * ready to place, and what is still to come.
  */
-export function PlacesSheet({ visible, progression, placed, onClose, onPlace, onRemove }: Props) {
+export function PlacesSheet({
+  visible,
+  progression,
+  placed,
+  onClose,
+  onPlace,
+  onRemove,
+  newIds = [],
+}: Props) {
   const model = buildPlacesModel(progression, placed);
+  const newRanks = newIds.filter((id) => id.startsWith('rank:')).map((id) => Number(id.slice(5)));
+  // A rank reached since the Journal was last opened, and any rank passed on the way to it.
+  const newFrom = newRanks.length > 0 ? Math.min(...newRanks) : Number.POSITIVE_INFINITY;
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
 
   return (
@@ -197,6 +215,7 @@ export function PlacesSheet({ visible, progression, placed, onClose, onPlace, on
                 first={index === 0}
                 locked={false}
                 canPlace={model.canPlace}
+                isNew={row.rank >= newFrom}
                 onPlace={() => onPlace(row.kind)}
               />
             ))}
@@ -215,6 +234,7 @@ export function PlacesSheet({ visible, progression, placed, onClose, onPlace, on
                 first={index === 0}
                 locked
                 canPlace={false}
+                isNew={false}
                 onPlace={() => undefined}
               />
             ))}
@@ -244,6 +264,11 @@ const styles = StyleSheet.create({
   },
   title: {
     flexShrink: 1,
+  },
+  badges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   action: {
     flexDirection: 'row',

@@ -106,9 +106,11 @@ The `.ttf` files are the static Google Fonts builds (as shipped in `@expo-google
 | `radii` | `sm` 10, `md` 14, `lg` 20, `xl` 28, `pill` |
 | `borderWidth` | `hairline` 1, `regular` 1.5, `lip` 4 (the bottom edge of a button) |
 | `elevation` | `card`, `floating` (chrome over the world), `overlay` (sheets, dialogs) |
-| `motion` | `duration.fast` 90 ms, `duration.base` 160 ms; `press` scale 0.97, opacity 0.9 |
+| `motion` | `duration.fast` 90 ms, `duration.base` 160 ms, `duration.reveal` 700 ms; `press` scale 0.97, opacity 0.9 |
 
 A pressed button sinks onto its lip; other controls scale and dim with `motion.press`. Motion explains a state change and is never decoration. The Reduce Motion setting is unchanged.
+
+A number or a bar may move once, over `duration.reveal`, from where it stood to where it stands, to show what was just earned (`useEasedNumber`). It moves the first time the news is shown and not again. With Reduce Motion it shows the new value at once, and a screen reader is given the true value throughout.
 
 ## Components
 

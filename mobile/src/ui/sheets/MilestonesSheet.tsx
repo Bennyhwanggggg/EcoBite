@@ -6,7 +6,7 @@ import type { ProgressionState } from '../../progression/types';
 import { spacing } from '../../theme';
 import { useTheme } from '../../theme/ThemeContext';
 import { LockIcon, RingsIcon } from '../Icons';
-import { AppText, Badge, Card, Gem, ListRow, ProgressBar, SectionLabel } from '../kit';
+import { AppText, Badge, Card, Gem, ListRow, Notice, ProgressBar, SectionLabel } from '../kit';
 import { BottomSheet } from './BottomSheet';
 
 type Props = {
@@ -83,6 +83,13 @@ export function MilestonesSheet({ visible, progression, newIds, nowMs, onClose }
       tone="warn"
       onClose={onClose}
     >
+      {earned === 0 ? (
+        <Notice
+          tone="info"
+          title="None earned yet"
+          body="Your first meal earns the first one. Each row below says what it takes, and none of them has a deadline."
+        />
+      ) : null}
       {sections.map((section) => (
         <View key={section.group} style={styles.section}>
           <SectionLabel>
