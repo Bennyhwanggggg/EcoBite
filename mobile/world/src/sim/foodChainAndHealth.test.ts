@@ -263,10 +263,20 @@ describe('strict collision-only predation', () => {
     expect(
       afterTouch.state.entities.find((e) => e.id === 'rabbit-touch'),
     ).toBeUndefined();
-    const fedWolf = afterTouch.state.entities.find((e) => e.id === 'wolf-touch')!;
+    // The kill is eaten where it fell: the wolf is fed over the meal, not at the bite.
+    const feedingWolf = afterTouch.state.entities.find((e) => e.id === 'wolf-touch')!;
+    expect(feedingWolf.state).toBe('eat');
+    expect(feedingWolf.activity).toBe('feeding');
+    expect(feedingWolf.mealRemaining).toBeGreaterThan(0.7);
+    expect(afterTouch.state.carcasses?.map((c) => c.speciesId)).toEqual(['rabbit']);
+    let afterMeal = afterTouch;
+    for (let i = 0; i < 13 / FIXED_DT; i += 1) afterMeal = step(afterMeal);
+    const fedWolf = afterMeal.state.entities.find((e) => e.id === 'wolf-touch')!;
     expect(fedWolf.hunger).toBeLessThan(0.2);
+    expect(afterMeal.state.carcasses).toEqual([]);
     expect(fedWolf.satiety).toBeGreaterThan(0.8);
-    expect(fedWolf.state).toBe('eat');
+    // Fed, it leaves the rabbits beside it alone.
+    expect(fedWolf.state).not.toBe('hunt');
 
     // 4) Multi-bite collision on large ungulate prey (`wolf -> deer` deals ~0.55 damage on first bite):
     expect(computePredationBiteDamage('wolf', 'deer')).toBeLessThan(1);
@@ -339,7 +349,9 @@ describe('strict collision-only predation', () => {
     });
 
     expect(afterCollision.state.entities.find((e) => e.id === 'jelly-1')).toBeUndefined();
-    const fedSeaTurtle = afterCollision.state.entities.find(
+    let afterMeal = afterCollision;
+    for (let i = 0; i < 13 / FIXED_DT; i += 1) afterMeal = step(afterMeal);
+    const fedSeaTurtle = afterMeal.state.entities.find(
       (e) => e.id === 'sea-turtle-1',
     )!;
     expect(fedSeaTurtle.satiety).toBeGreaterThan(0.9);

@@ -66,7 +66,7 @@ export type WorldVisualSnapshot = {
   populations: PopulationVisual[];
   landCover: LandCoverFractions;
   entities?: AnimalEntity[];
-  /** Kills being eaten. Empty or absent when nothing has died. */
+  /** Kills being eaten, drawn where they fell. Empty or absent when nothing has died. */
   carcasses?: VisualCarcass[];
   terrain?: TerrainGrid;
   floraStands?: FloraStand[];
@@ -228,6 +228,7 @@ export function gameSessionToVisualSnapshot(
     })),
     landCover: landCoverToFractions(session.state.landCover),
     entities: session.state.entities,
+    carcasses: session.state.carcasses,
     terrain: session.state.terrain,
     floraStands: session.state.floraStands,
     pondState: session.state.pondState,

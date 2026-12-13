@@ -16,6 +16,7 @@ import {
   FERN_MOSS_SPECIES,
   FLORA_SPECIES_SPECS,
   FLOWER_SPECIES,
+  FOOD_PLANT_SPECIES,
   GRASS_BAMBOO_SPECIES,
   isFloraSpeciesId,
   MAX_FLORA_STANDS,
@@ -247,6 +248,15 @@ export function chooseGlobalFloraSpecies(
   return null;
 }
 
+/**
+ * The trees and shrubs the globe is planted with: the lists as they were before the food
+ * plants joined them. A spot's plant is picked by its place in the list, so a longer list
+ * would change the plant at spots all over a planet that already exists. The food plants
+ * grow on the home patch, where plants are simulated and can be eaten.
+ */
+const GLOBE_TREE_SPECIES = TEMPERATE_TREE_SPECIES.filter((id) => !FOOD_PLANT_SPECIES.includes(id));
+const GLOBE_SHRUB_SPECIES = SHRUB_SPECIES.filter((id) => !FOOD_PLANT_SPECIES.includes(id));
+
 function chooseBiomeFloraSpecies(
   biome: BiomeType,
   ux: number,
@@ -280,28 +290,28 @@ function chooseBiomeFloraSpecies(
     case 'forest': {
       if (rollA < 0.62) {
         if (Math.abs(uz) < 0.32 && ux < 0.25) {
-          return pick([...TROPICAL_PACK_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+          return pick([...TROPICAL_PACK_SPECIES, ...GLOBE_TREE_SPECIES]);
         }
         if (ux > 0.28) {
-          return pick([...ASIAN_TREE_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+          return pick([...ASIAN_TREE_SPECIES, ...GLOBE_TREE_SPECIES]);
         }
         if (uy < -0.25 && uz > 0.1) {
-          return pick([...AUSTRALIAN_PACK_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+          return pick([...AUSTRALIAN_PACK_SPECIES, ...GLOBE_TREE_SPECIES]);
         }
-        return pick(TEMPERATE_TREE_SPECIES);
+        return pick(GLOBE_TREE_SPECIES);
       }
-      if (rollA < 0.82) return pick([...SHRUB_SPECIES, ...FERN_MOSS_SPECIES]);
+      if (rollA < 0.82) return pick([...GLOBE_SHRUB_SPECIES, ...FERN_MOSS_SPECIES]);
       return pick([...FLOWER_SPECIES, ...GRASS_BAMBOO_SPECIES]);
     }
     case 'flower_meadow':
       if (rollA < 0.62) return pick(FLOWER_SPECIES);
-      if (rollA < 0.86) return pick(SHRUB_SPECIES);
-      return pick(TEMPERATE_TREE_SPECIES);
+      if (rollA < 0.86) return pick(GLOBE_SHRUB_SPECIES);
+      return pick(GLOBE_TREE_SPECIES);
     case 'grass':
       if (rollA < 0.42) return pick(GRASS_BAMBOO_SPECIES);
       if (rollA < 0.72) return pick(FLOWER_SPECIES);
-      if (rollA < 0.9) return pick(SHRUB_SPECIES);
-      return pick(uy < -0.2 ? AUSTRALIAN_PACK_SPECIES : TEMPERATE_TREE_SPECIES);
+      if (rollA < 0.9) return pick(GLOBE_SHRUB_SPECIES);
+      return pick(uy < -0.2 ? AUSTRALIAN_PACK_SPECIES : GLOBE_TREE_SPECIES);
     case 'mountain':
       if (rollA < 0.55) return pick(['scots_pine', 'japanese_black_pine', 'rowan', 'silver_birch']);
       if (rollA < 0.85) return pick(['heather', 'bilberry', 'male_fern']);

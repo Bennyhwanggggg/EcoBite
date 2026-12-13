@@ -103,6 +103,27 @@ export {
 };
 
 export const SEASON_CYCLE_SEC = 120;
+
+/** Seconds over which a plant regrows most of a fruit or seed crop that has been eaten. */
+export const FRUIT_REGROW_TAU_SEC = 45;
+
+/** Seconds over which a crop falls once its season is over. */
+export const FRUIT_DROP_TAU_SEC = 25;
+
+/** The fruiting tree and bush added for the animals that eat fruit. */
+export const FOOD_PLANT_SPECIES: readonly FloraSpeciesId[] = ['crab_apple', 'bramble'];
+
+/** A patch with fewer of them than this gains one at a time. */
+export const FOOD_PLANT_FLOOR = 12;
+
+/** Seconds between the checks that let one in. */
+export const FOOD_PLANT_PULSE_SEC = 6;
+
+/** Tiles tried at each check. */
+const FOOD_PLANT_PROBES = 12;
+
+/** A kind of plant this numerous on the patch can give up a place to a fruiting one. */
+const COMMON_PLANT_COUNT = 40;
 export const MAX_FLORA_STANDS = 760;
 
 export const DEFAULT_POND_WATER_STATE: PondWaterState = {
@@ -1084,10 +1105,12 @@ function pickNicheSpecies(
       'common_ivy',
       'foxglove',
       'bilberry',
+      'bramble',
+      'crab_apple',
     ];
   }
   if (tile.biome === 'flower_meadow') {
-    return ['red_clover', 'oxeye_daisy', 'red_fescue', 'hawthorn', 'foxglove'];
+    return ['red_clover', 'oxeye_daisy', 'red_fescue', 'hawthorn', 'foxglove', 'bramble'];
   }
   if (tile.biome === 'dirt') {
     if (climate.soilReaction === 'alkaline') {
@@ -1095,7 +1118,7 @@ function pickNicheSpecies(
     }
     return ['heather', 'red_fescue', 'silver_birch'];
   }
-  return ['red_fescue', 'red_clover', 'oxeye_daisy', 'hawthorn'];
+  return ['red_fescue', 'red_clover', 'oxeye_daisy', 'hawthorn', 'crab_apple', 'bramble'];
 }
 
 export function computePondMetricsFromStands(
@@ -1562,6 +1585,8 @@ export function stepFloraState(opts: {
   const surfaceEased = 1 - Math.exp(-dt / FLOATING_COVER_TAU_SEC);
 
   const phenologyBlend = 1 - Math.exp(-0.45 * dt);
+  const fruitRegrowBlend = 1 - Math.exp(-dt / FRUIT_REGROW_TAU_SEC);
+  const fruitDropBlend = 1 - Math.exp(-dt / FRUIT_DROP_TAU_SEC);
   const bleachBlend = 1 - Math.exp(-0.18 * dt);
 
   for (const prev of opts.floraStands) {
@@ -1714,8 +1739,12 @@ export function stepFloraState(opts: {
       flowering: clamp01(
         prev.flowering + (floweringTarget - prev.flowering) * phenologyBlend,
       ),
+      // A crop that has been eaten comes back slowly, and one the season ends drops off
+      // over a while, not at a stroke.
       fruiting: clamp01(
-        prev.fruiting + (fruitingTarget - prev.fruiting) * phenologyBlend,
+        prev.fruiting +
+          (fruitingTarget - prev.fruiting) *
+            (fruitingTarget > prev.fruiting ? fruitRegrowBlend : fruitDropBlend),
       ),
       ...(isCoralSpecies(prev.speciesId)
         ? {
@@ -1815,6 +1844,69 @@ export function stepFloraState(opts: {
           nextSeq += 1;
         }
       }
+    }
+  }
+
+  // A patch short of fruiting plants, such as a world saved before they existed and already
+  // full, gains them one at a time: a sprout takes an open spot, or the place of a plant of
+  // a kind the patch has plenty of.
+  if (
+    Math.floor(simTime / FOOD_PLANT_PULSE_SEC) !== Math.floor((simTime - dt) / FOOD_PLANT_PULSE_SEC)
+  ) {
+    const speciesCounts = new Map<FloraSpeciesId, number>();
+    for (const s of nextStands) speciesCounts.set(s.speciesId, (speciesCounts.get(s.speciesId) ?? 0) + 1);
+    let foodPlants = 0;
+    for (const id of FOOD_PLANT_SPECIES) foodPlants += speciesCounts.get(id) ?? 0;
+    // A few tries at random tiles, stopping at the first that takes one.
+    for (let attempt = 0; foodPlants < FOOD_PLANT_FLOOR && attempt < FOOD_PLANT_PROBES; attempt += 1) {
+      const probeIdx = Math.floor(nextFloraRng(rng) * tiles.length);
+      const probeTile = tiles[probeIdx]!;
+      const climate = tileMicroclimates[probeIdx]!;
+      const candidates = pickTileCandidateSpecies(
+        probeTile,
+        climate,
+        GROUND_TYPES[tileGround[probeIdx]!]!,
+      ).filter((id) => FOOD_PLANT_SPECIES.includes(id));
+      if (candidates.length === 0) continue;
+      const chosen = candidates[Math.floor(nextFloraRng(rng) * candidates.length)]!;
+      const chosenLayer = FLORA_SPECIES_SPECS[chosen].layer;
+      const sproutGrowth = 0.12 + nextFloraRng(rng) * 0.08;
+      const viable = evaluateFloraPerformance(FLORA_SPECIES_SPECS[chosen], climate, sproutGrowth, {
+        pondState: opts.pondState,
+        seasonPhase,
+        pollution: attrs.pollution,
+      });
+      if (viable.growthDeltaPerSec <= 0 || viable.healthDeltaPerSec < -0.01) continue;
+      let layerTaken = false;
+      let giveWay = -1;
+      let here = 0;
+      for (let i = 0; i < nextStands.length; i += 1) {
+        const s = nextStands[i]!;
+        if (s.gridY * width + s.gridX !== probeIdx) continue;
+        here += 1;
+        if (FLORA_SPECIES_SPECS[s.speciesId].layer === chosenLayer) layerTaken = true;
+        if ((speciesCounts.get(s.speciesId) ?? 0) >= COMMON_PLANT_COUNT) giveWay = i;
+      }
+      const openSpot = here === 0 && nextStands.length < MAX_FLORA_STANDS - 2;
+      if (layerTaken || (!openSpot && giveWay < 0)) continue;
+      if (!openSpot) nextStands.splice(giveWay, 1);
+      nextStands.push(
+        createFloraStand({
+          id: `flora-${nextSeq}`,
+          speciesId: chosen,
+          tile: probeTile,
+          sphereRadius: terrain.sphereRadius,
+          growth: sproutGrowth,
+          health: 0.8 + nextFloraRng(rng) * 0.12,
+          flowering: 0,
+          fruiting: 0,
+          age: 0,
+          offsetX: (nextFloraRng(rng) - 0.5) * terrain.tileSize * 0.45,
+          offsetZ: (nextFloraRng(rng) - 0.5) * terrain.tileSize * 0.45,
+        }),
+      );
+      nextSeq += 1;
+      break;
     }
   }
 

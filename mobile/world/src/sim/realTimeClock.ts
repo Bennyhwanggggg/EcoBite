@@ -20,7 +20,7 @@ import {
   sanitizeEcologicalImpulse,
   spawnSpeciesCohortOnTerrain,
   speciesCarryingCapacity,
-  sustainableHeadCount,
+  catchUpHeadCount,
   tick,
 } from './engine';
 import {
@@ -847,7 +847,7 @@ function stepCoarseEcologicalSubstep(
       steppedFlora.floraStands,
       terrain,
     );
-    const desiredCount = sustainableHeadCount(cap);
+    const desiredCount = catchUpHeadCount(currentCohort.length, cap);
 
     // Logistic relaxation rate bounded to +2 / -3 individuals per planned substep. A folded
     // step keeps the bound of the substeps it replaces, so a slow device and a fast one
@@ -964,9 +964,9 @@ function stepCoarseEcologicalSubstep(
               ? -0.04
               : Math.max(0, finalTile.elevation);
 
-      const nextHunger = clamp01(
-        prev.hunger + (equilibriumHunger - prev.hunger) * homeoBlend,
-      );
+      // A kill it was eating when the app closed has been eaten: it keeps the rest of the meal.
+      const hungerNow = clamp01(prev.hunger - Math.max(0, prev.mealRemaining ?? 0));
+      const nextHunger = clamp01(hungerNow + (equilibriumHunger - hungerNow) * homeoBlend);
       // Strict health invariant: never subtract ambient pollution from health;
       // only starvation (`nextHunger >= STARVATION_HUNGER_THRESHOLD`) reduces health!
       const nextHealth =
@@ -1004,6 +1004,18 @@ function stepCoarseEcologicalSubstep(
         actionTimer: 0,
         attackCooldownTimer: 0,
         lastAttackedTimer: 0,
+        // Whatever it was chasing, running from or eating when the app closed is long over.
+        activity: undefined,
+        targetEntityId: null,
+        threatId: null,
+        fleeTimer: 0,
+        chaseTimer: 0,
+        chaseLastDist: undefined,
+        huntRestTimer: 0,
+        mealRemaining: 0,
+        forageStandId: null,
+        forageTileIdx: -1,
+        forageTimer: 0,
         animState: deriveAnimState(
           prev.domain,
           prev.state,
@@ -1052,6 +1064,7 @@ function stepCoarseEcologicalSubstep(
       entities: nextEntities,
       terrain,
       floraStands: steppedFlora.floraStands,
+      carcasses: [],
       pondState,
       marineState,
       tileMicroclimates: steppedFlora.tileMicroclimates,

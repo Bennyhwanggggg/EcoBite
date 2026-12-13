@@ -412,7 +412,7 @@ export function computeEcosystemHealth(
   return { score, status };
 }
 
-const CATALOG_FLORA_TOTAL = 49;
+const CATALOG_FLORA_TOTAL = 51;
 
 function clampUnit(n: number | undefined | null): number {
   if (typeof n !== 'number' || !Number.isFinite(n)) return 0;

@@ -302,9 +302,9 @@ describe('Insights 23-species count fidelity', () => {
     const pctSum = vm.terrain.reduce((sum, t) => sum + t.fraction, 0);
     expect(pctSum).toBeCloseTo(1, 3);
 
-    // Botanical & pond telemetry flows end-to-end with 49-species catalog breakdown.
+    // Botanical & pond telemetry flows end-to-end with the 51-species catalog breakdown.
     expect(vm.botanical.reported).toBe(true);
-    expect(vm.botanical.catalogSpeciesTotal).toBe(49);
+    expect(vm.botanical.catalogSpeciesTotal).toBe(51);
     expect(vm.botanical.totalStands).toBe(session.state.floraStands.length);
     expect(vm.botanical.activeSpeciesCount).toBeGreaterThan(10);
     expect(vm.botanical.groups).toHaveLength(7);

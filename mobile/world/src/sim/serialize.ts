@@ -25,6 +25,7 @@ import {
   isMarineFloraSpecies,
 } from '../flora/marineFlora';
 import { normalizeGeneratorVersion } from '../environment/rules';
+import { isAnimalActivity, MAX_CARCASSES } from './behaviour';
 import { DEFAULT_LAND_COVER } from './landCover';
 import {
   computeIndividualLifeExpectancyDays,
@@ -63,6 +64,7 @@ import {
   BIOME_TYPES,
   type AnimalBehaviorState,
   type AnimalEntity,
+  type Carcass,
   type BiomeType,
   type EcosystemState,
   type FloraStand,
@@ -281,6 +283,8 @@ function sanitizeEntities(
           state,
           Math.hypot(vx, vz),
           isWaterBiome(tile.biome),
+          // A hunter still walking in on its prey is not running yet.
+          state === 'hunt' && isAnimalActivity(e.activity) ? e.activity !== 'stalking' : undefined,
         ),
         hunger,
         satiety: Math.min(1, Math.max(0, 1 - hunger)),
@@ -317,6 +321,23 @@ function sanitizeEntities(
         bankRad: isFiniteNumber(e.bankRad) ? e.bankRad : 0,
         sprintExhausted: Boolean(e.sprintExhausted),
         phaseSeed: isFiniteNumber(e.phaseSeed) ? e.phaseSeed : undefined,
+        // Absent on saves made before animals chased and foraged: they start with none in hand.
+        activity: isAnimalActivity(e.activity) ? e.activity : undefined,
+        threatId: typeof e.threatId === 'string' ? e.threatId : null,
+        fleeTimer: isFiniteNumber(e.fleeTimer) ? Math.min(10, Math.max(0, e.fleeTimer)) : 0,
+        chaseTimer: isFiniteNumber(e.chaseTimer) ? Math.max(0, e.chaseTimer) : 0,
+        chaseLastDist: isFiniteNumber(e.chaseLastDist) ? Math.max(0, e.chaseLastDist) : undefined,
+        huntRestTimer: isFiniteNumber(e.huntRestTimer) ? Math.min(60, Math.max(0, e.huntRestTimer)) : 0,
+        mealRemaining: isFiniteNumber(e.mealRemaining) ? Math.min(1, Math.max(0, e.mealRemaining)) : 0,
+        forageStandId: typeof e.forageStandId === 'string' ? e.forageStandId : null,
+        forageTileIdx:
+          isFiniteNumber(e.forageTileIdx) &&
+          Number.isInteger(e.forageTileIdx) &&
+          e.forageTileIdx >= 0 &&
+          e.forageTileIdx < terrain.tiles.length
+            ? e.forageTileIdx
+            : -1,
+        forageTimer: isFiniteNumber(e.forageTimer) ? Math.min(60, Math.max(-60, e.forageTimer)) : 0,
       });
     }
     return out;
@@ -388,6 +409,31 @@ function sanitizeEntities(
   }
 
   return hasHabitableTiles ? spawnInitialEntities(terrain, rng).entities : [];
+}
+
+function sanitizeCarcasses(raw: unknown, terrain: TerrainGrid): Carcass[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Carcass[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Partial<Carcass>;
+    if (typeof c.speciesId !== 'string' || !isAnimalSpecies(c.speciesId)) continue;
+    if (!isFiniteNumber(c.x) || !isFiniteNumber(c.z) || !isFiniteNumber(c.ttl) || c.ttl <= 0) continue;
+    const ttl = Math.min(20, c.ttl);
+    out.push({
+      id: typeof c.id === 'string' && c.id.length > 0 ? c.id : `carcass-${out.length + 1}`,
+      speciesId: c.speciesId,
+      x: wrapSimCoord(c.x, terrain.patchSize),
+      y: isFiniteNumber(c.y) ? c.y : 0,
+      z: wrapSimCoord(c.z, terrain.patchSize),
+      heading: isFiniteNumber(c.heading) ? c.heading : 0,
+      scale: isFiniteNumber(c.scale) ? Math.min(1.5, Math.max(0.3, c.scale)) : 1,
+      ttl,
+      duration: isFiniteNumber(c.duration) && c.duration >= ttl ? Math.min(20, c.duration) : ttl,
+    });
+    if (out.length >= MAX_CARCASSES) break;
+  }
+  return out;
 }
 
 function sanitizeSamples(raw: unknown): SimSample[] {
@@ -561,6 +607,7 @@ export function serializeSession(
       })),
       terrain: serializeTerrain(session.state.terrain),
       floraStands: floraStands.map((f) => ({ ...f })),
+      carcasses: (session.state.carcasses ?? []).map((c) => ({ ...c })),
       pondState: { ...(session.state.pondState ?? DEFAULT_POND_WATER_STATE) },
       marineState: { ...(session.state.marineState ?? DEFAULT_MARINE_WATER_STATE) },
       populations,
@@ -703,6 +750,7 @@ export function deserializeSession(raw: unknown): GameSession {
     entities,
     terrain,
     floraStands,
+    carcasses: sanitizeCarcasses(blob.state?.carcasses, terrain),
     pondState,
     marineState,
     tileMicroclimates,

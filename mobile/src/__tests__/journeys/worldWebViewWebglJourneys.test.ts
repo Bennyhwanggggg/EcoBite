@@ -31,8 +31,12 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const worldMessages: WorldToShellMessage[] = [];
-  /** Loads the embedded world into a fresh JS context, as a cold app start does. */
-  let bootWorldPage: () => Promise<void> = async () => undefined;
+  /**
+   * Loads the embedded world into a fresh JS context, as a cold app start does. With
+   * `noWorker` the page has no `Worker`, as on a WebView that cannot start one, so the
+   * simulation stays on the main thread.
+   */
+  let bootWorldPage: (options?: { noWorker?: boolean }) => Promise<void> = async () => undefined;
 
   const postFromShell = async (msg: ShellToWorldMessage): Promise<void> => {
     await page.evaluate((script) => {
@@ -94,10 +98,17 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       `<head><script>${beforeContentLoadedScript}</script>`,
     );
 
-    bootWorldPage = async () => {
+    const htmlWithoutWorker = htmlWithNativeBridge.replace(
+      '<head>',
+      '<head><script>window.Worker = undefined;</script>',
+    );
+
+    bootWorldPage = async (options) => {
       // Navigating away first discards the window, so nothing survives from a previous boot.
       await page.goto('about:blank');
-      await page.setContent(htmlWithNativeBridge, { waitUntil: 'load' });
+      await page.setContent(options?.noWorker ? htmlWithoutWorker : htmlWithNativeBridge, {
+        waitUntil: 'load',
+      });
       await page.waitForFunction(
         () =>
           Boolean(
@@ -1024,6 +1035,193 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     await page.evaluate(() => document.documentElement.removeAttribute('data-test-text'));
     await postFromShell({ type: 'shell:theme', scheme: 'light' });
     await page.setViewportSize({ width: 430, height: 932 });
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it.each([
+    ['on the sim worker', 'worker'],
+    ['on the main thread, where no worker can start', 'main'],
+  ] as const)('Journey 13: a hunt, a kill and a meal at a bush, as the inspect card and the world show them, %s', async (_where, simThread) => {
+    type Entity = {
+      id: string;
+      speciesId: string;
+      state: string;
+      activity?: string;
+      hunger: number;
+      health: number;
+      targetEntityId: string | null;
+      forageStandId?: string | null;
+    };
+    type Card = { behaviorLabel: string; satietyPercent: number; healthPercent: number } | null;
+    type HuntWindow = {
+      __ecobiteDebug: {
+        getSession: () => {
+          state: {
+            entities: Entity[];
+            carcasses?: { id: string; speciesId: string }[];
+            floraStands: { id: string; speciesId: string; fruiting: number }[];
+          };
+        };
+        advanceSeconds: (s: number) => Promise<void>;
+        setLocalHourOverride: (hour: number | null) => Promise<void>;
+        stageHunt: (o?: { predator?: string; prey?: string; gapSim?: number }) => Promise<{
+          predatorId: string;
+          preyId: string;
+        } | null>;
+        stageForaging: (o?: { animal?: string }) => Promise<{ animalId: string; standId: string } | null>;
+      };
+      __ecobiteWorld: {
+        selectCreature: (id: string | null) => Card;
+        drawnAnimal: (id: string) => { speciesId: string; action: string } | null;
+        zoomBy: (scale: number) => void;
+      };
+      __ecobiteSimThread?: string;
+      __ecobiteSimThreadReason?: string;
+    };
+
+    await bootWorldPage({ noWorker: simThread === 'main' });
+    // The step runs where this case says it does, before anything is staged.
+    await page.waitForFunction(
+      (reason) => (window as unknown as HuntWindow).__ecobiteSimThreadReason === reason,
+      simThread === 'worker' ? 'started' : 'unavailable',
+      { timeout: 20_000 },
+    );
+    expect(await page.evaluate(() => (window as unknown as HuntWindow).__ecobiteSimThread)).toBe(simThread);
+    // The page's wall clock is held still, so the world moves only when this test passes
+    // time. A slow runner then cannot let animals breed, be eaten or be caught up as time
+    // away between two steps of the journey. Frames are still drawn.
+    const heldNowMs = await page.evaluate(() => {
+      const held = Date.now();
+      Date.now = () => held;
+      return held;
+    });
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({ type: 'shell:load', session: null, environment: { seed: 20261128 }, nowMs: heldNowMs });
+    // Animals pace themselves by the hour of the day, so the hour is fixed too.
+    await page.evaluate(() => (window as unknown as HuntWindow).__ecobiteDebug.setLocalHourOverride(12.5));
+
+    /** What the card and the simulation say about one animal, after `seconds` more of play. */
+    const watch = (id: string, seconds: number) =>
+      page.evaluate(
+        async ({ id: entityId, seconds: sec }) => {
+          const w = window as unknown as HuntWindow;
+          if (sec > 0) await w.__ecobiteDebug.advanceSeconds(sec);
+          const state = w.__ecobiteDebug.getSession().state;
+          const entity = state.entities.find((e) => e.id === entityId) ?? null;
+          const card = entity ? w.__ecobiteWorld.selectCreature(entityId) : null;
+          const cardText = document.querySelector('.eb-creature-inspector')?.textContent ?? '';
+          const carcasses = (state.carcasses ?? []).map((c) => c.id);
+          return {
+            entity,
+            card,
+            cardText,
+            carcasses,
+            // What the scene draws for each kill, which reaches it only in the posted picture.
+            drawnCarcasses: carcasses.map((carcassId) => w.__ecobiteWorld.drawnAnimal(carcassId)),
+          };
+        },
+        { id, seconds },
+      );
+
+    // 1. A hungry fox a short walk from a rabbit: it hunts, and the rabbit runs.
+    const hunt = await page.evaluate(() => (window as unknown as HuntWindow).__ecobiteDebug.stageHunt({ gapSim: 3.2 }));
+    expect(hunt).not.toBeNull();
+    const seen = { hunting: false, fleeing: false };
+    let cardSaidHunting = false;
+    for (let i = 0; i < 40 && !(seen.hunting && seen.fleeing); i += 1) {
+      const fox = await watch(hunt!.predatorId, 0.3);
+      if (fox.entity?.state === 'hunt' && fox.card?.behaviorLabel === 'Hunting') {
+        seen.hunting = true;
+        cardSaidHunting = cardSaidHunting || fox.cardText.includes('Hunting');
+        expect(fox.entity.targetEntityId).toBe(hunt!.preyId);
+      }
+      const rabbit = await watch(hunt!.preyId, 0);
+      if (!rabbit.entity) break;
+      if (rabbit.entity.state === 'flee' && rabbit.card?.behaviorLabel === 'Fleeing') seen.fleeing = true;
+      // Being chased is not being hurt.
+      expect(rabbit.entity.health).toBe(1);
+    }
+    expect(seen).toEqual({ hunting: true, fleeing: true });
+    expect(cardSaidHunting).toBe(true);
+
+    // 2. The same fox beside a frog on open ground: it catches it, and eats it where it fell.
+    const kill = await page.evaluate(() =>
+      (window as unknown as HuntWindow).__ecobiteDebug.stageHunt({ prey: 'frog', gapSim: 1.2 }),
+    );
+    expect(kill).not.toBeNull();
+    let eating: Awaited<ReturnType<typeof watch>> | null = null;
+    for (let i = 0; i < 60 && !eating; i += 1) {
+      const fox = await watch(kill!.predatorId, 0.25);
+      if (fox.entity?.activity === 'feeding') eating = fox;
+    }
+    expect(eating, 'the fox caught the frog').not.toBeNull();
+    expect(eating!.card?.behaviorLabel).toBe('Eating');
+    expect(eating!.cardText).toContain('Eating');
+    expect(eating!.carcasses).toContain(`carcass-${kill!.preyId}`);
+    // The kill is drawn, lying where it fell.
+    expect(eating!.drawnCarcasses).toEqual([{ speciesId: 'frog', action: 'dying' }]);
+    const frogGone = await watch(kill!.preyId, 0);
+    expect(frogGone.entity).toBeNull();
+    // Satiety climbs through the meal, and the carcass is gone when it is finished. Time is
+    // passed a quarter of a second at a time: a long stall would be caught up as time away,
+    // which ends a meal.
+    let done = eating!;
+    let highestSatiety = eating!.card!.satietyPercent;
+    for (let i = 0; i < 80 && done.carcasses.includes(`carcass-${kill!.preyId}`); i += 1) {
+      done = await watch(kill!.predatorId, 0.25);
+      highestSatiety = Math.max(highestSatiety, done.card?.satietyPercent ?? 0);
+    }
+    expect(done.carcasses).not.toContain(`carcass-${kill!.preyId}`);
+    expect(
+      await page.evaluate(
+        (carcassId) => (window as unknown as HuntWindow).__ecobiteWorld.drawnAnimal(carcassId),
+        `carcass-${kill!.preyId}`,
+      ),
+    ).toBeNull();
+    expect(highestSatiety).toBeGreaterThan(eating!.card!.satietyPercent + 30);
+    expect(highestSatiety).toBeGreaterThan(75);
+    expect(done.entity!.state).not.toBe('hunt');
+
+    // 3. A hungry bear beside a bush in fruit: it walks over, eats, and the fruit comes off the bush.
+    const meal = await page.evaluate(() => (window as unknown as HuntWindow).__ecobiteDebug.stageForaging({ animal: 'bear' }));
+    expect(meal).not.toBeNull();
+    const fruit = () =>
+      page.evaluate(
+        (standId) =>
+          (window as unknown as HuntWindow).__ecobiteDebug
+            .getSession()
+            .state.floraStands.find((s) => s.id === standId)?.fruiting ?? -1,
+        meal!.standId,
+      );
+    const fruitBefore = await fruit();
+    expect(fruitBefore).toBeGreaterThan(0.9);
+    const labels = new Set<string>();
+    let satietyAtFirstBite = -1;
+    let satietyAtLastBite = -1;
+    for (let i = 0; i < 80; i += 1) {
+      const bear = await watch(meal!.animalId, 0.25);
+      if (!bear.entity || !bear.card) break;
+      labels.add(bear.card.behaviorLabel);
+      if (bear.entity.state === 'eat' && bear.entity.forageStandId === meal!.standId) {
+        if (satietyAtFirstBite < 0) satietyAtFirstBite = bear.card.satietyPercent;
+        satietyAtLastBite = bear.card.satietyPercent;
+        expect(bear.card.behaviorLabel).toBe('Eating');
+        expect(bear.cardText).toContain('Eating');
+      }
+      if (satietyAtLastBite - satietyAtFirstBite >= 15) break;
+    }
+    expect(labels.has('Looking for food')).toBe(true);
+    expect(satietyAtFirstBite).toBeGreaterThanOrEqual(0);
+    expect(satietyAtLastBite - satietyAtFirstBite).toBeGreaterThanOrEqual(15);
+    expect(await fruit()).toBeLessThan(fruitBefore - 0.15);
+
+    const glError = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const gl = canvas?.getContext('webgl2') || canvas?.getContext('webgl');
+      return gl ? gl.getError() : -1;
+    });
+    expect(glError).toBe(0);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);

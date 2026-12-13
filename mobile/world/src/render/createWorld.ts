@@ -440,7 +440,7 @@ export function createWorld(
   const syncAnimals = (snapshot: WorldVisualSnapshot, immediate = false) => {
     if (snapshot.entities !== undefined) {
       // Strict 1:1 sync with live `session.state.entities` (both in preview & play!).
-      animals.syncEntities(snapshot.entities, { immediate });
+      animals.syncEntities(snapshot.entities, { immediate, carcasses: snapshot.carcasses });
       return;
     }
     const counts: Record<string, number> = {};
@@ -632,6 +632,14 @@ export function createWorld(
       syncSphericalSkyAndLights();
     },
     selectCreature: (entityId: string | null) => inspector.selectEntity(entityId),
+    /**
+     * How an animal is drawn now, or what is left of a kill (`carcass-<animal id>`).
+     * Null when nothing is drawn for that id.
+     */
+    drawnAnimal: (entityId: string) => {
+      const agent = animals.getAgentById(entityId);
+      return agent ? { speciesId: agent.speciesId, action: agent.actionState } : null;
+    },
     tapCreatureAt: (clientX: number, clientY: number) =>
       inspector.tapAtClientPoint(clientX, clientY),
     getSelectedCreature: () => inspector.getSelectedViewModel(),

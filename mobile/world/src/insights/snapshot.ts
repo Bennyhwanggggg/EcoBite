@@ -158,7 +158,7 @@ export function classifyMarineHypoxiaRisk(dissolvedOxygenMgL: number): HypoxiaRi
   return 'none';
 }
 
-/** Compute exact 49-species botanical/marine stand breakdown and pond + ocean telemetry. */
+/** Compute exact per-species botanical/marine stand breakdown and pond + ocean telemetry. */
 export function buildBotanicalAndPondTelemetry(state: EcosystemState): {
   botanical: BotanicalTelemetry;
   pond: PondTelemetry;

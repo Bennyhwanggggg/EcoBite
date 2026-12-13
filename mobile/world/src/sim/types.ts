@@ -1,4 +1,5 @@
 import type { AttributeVector } from '../attributes/types';
+import type { AnimalActivity } from './behaviour';
 import type {
   AnimalSpeciesId,
   FloraChannelId,
@@ -30,6 +31,7 @@ export const TEMPERATE_TREE_SPECIES = [
   'common_alder',
   'white_willow',
   'rowan',
+  'crab_apple',
 ] as const;
 
 export const ASIAN_TREE_SPECIES = [
@@ -46,6 +48,7 @@ export const SHRUB_SPECIES = [
   'japanese_camellia',
   'satsuki_azalea',
   'bigleaf_hydrangea',
+  'bramble',
 ] as const;
 
 export const FLOWER_SPECIES = [
@@ -490,6 +493,41 @@ export type AnimalEntity = {
   sprintExhausted?: boolean;
   /** Deterministic per-individual phase offset in [0, 2π) for intermittent bouts. */
   phaseSeed?: number;
+  /** What it is doing, for the inspect card and the renderer's poses. */
+  activity?: AnimalActivity;
+  /** The predator it is running from. */
+  threatId?: string | null;
+  /** Seconds it keeps running after it last saw that predator. */
+  fleeTimer?: number;
+  /** Seconds since it noticed the prey it is after. */
+  chaseTimer?: number;
+  /** Distance to that prey when it last looked, in simulation units. */
+  chaseLastDist?: number;
+  /** Seconds until it will hunt again after a hunt that failed. */
+  huntRestTimer?: number;
+  /** Satiety still to be eaten from the kill it is feeding on. */
+  mealRemaining?: number;
+  /** The plant it is walking to or eating. Null with `forageTileIdx` set means the turf of that tile. */
+  forageStandId?: string | null;
+  /** Tile of the plant or turf it is foraging on, or -1. */
+  forageTileIdx?: number;
+  /** Seconds spent getting to that food. Negative while it waits to pick another. */
+  forageTimer?: number;
+};
+
+/** What is left of a kill while the predator eats it. Drawn in place and gone when eaten. */
+export type Carcass = {
+  id: string;
+  speciesId: AnimalSpeciesId;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  scale: number;
+  /** Seconds until it is gone. */
+  ttl: number;
+  /** Seconds it started with. */
+  duration: number;
 };
 
 export type PopulationStock = {
@@ -523,6 +561,8 @@ export type EcosystemState = {
   entities: AnimalEntity[];
   terrain: TerrainGrid;
   floraStands: FloraStand[];
+  /** Kills being eaten. Absent on worlds saved before hunting left remains. */
+  carcasses?: Carcass[];
   pondState: PondWaterState;
   marineState: MarineWaterState;
   tileMicroclimates: TileMicroclimate[];
@@ -568,6 +608,7 @@ export type SerializedEcosystemState = {
   entities?: AnimalEntity[];
   terrain?: SerializedTerrainGrid;
   floraStands?: SerializedFloraStand[];
+  carcasses?: Carcass[];
   pondState?: PondWaterState;
   marineState?: Partial<MarineWaterState>;
   populations: PopulationStock[];

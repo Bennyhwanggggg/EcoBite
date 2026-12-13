@@ -677,27 +677,41 @@ export function formatCreatureLifespanSummary(
 }
 
 /**
- * Map raw simulation state, hunger, and locomotion domain into a plain-language inspector status.
+ * What the inspect card says an animal is doing: grazing, browsing, eating, hunting,
+ * fleeing, resting and so on. `activity` is what the simulation reports for animals on the
+ * home patch. Wildlife beyond it has only a movement state, read the same way.
  */
 export function describeCreatureBehaviorLabel(
   speciesId: AnimalSpeciesId,
   rawState: string | undefined,
   hunger: number,
   speedMag = 0,
+  activity?: string,
 ): string {
   const profile = getSpeciesLifeHistory(speciesId);
-  if (rawState === 'dying') return 'Fading';
-  if (rawState === 'flee') return 'Fleeing';
-  if (rawState === 'hunt') return 'Hunting';
+  if (rawState === 'dying' || activity === 'dying') return 'Fading';
+  if (rawState === 'flee' || activity === 'fleeing') return 'Fleeing';
+  if (
+    rawState === 'hunt' ||
+    activity === 'stalking' ||
+    activity === 'chasing' ||
+    activity === 'pouncing'
+  ) {
+    return 'Hunting';
+  }
+  if (activity === 'grazing') return 'Grazing';
+  if (activity === 'browsing') return 'Browsing';
+  if (activity === 'drinking') return 'Drinking';
+  if (activity === 'feeding' || activity === 'eating') return 'Eating';
   if (rawState === 'eat') {
     return profile.attackRadiusSim > 0 && profile.trophicCategory !== 'omnivore'
-      ? 'Feeding'
-      : 'Foraging';
+      ? 'Eating'
+      : 'Grazing';
   }
   if (hunger >= STARVATION_HUNGER_THRESHOLD) return 'Starving';
-  if (rawState === 'forage') return 'Foraging';
-  if (rawState === 'mate') return 'Courting';
-  if (rawState === 'idle' || speedMag < 0.003) return 'Resting';
+  if (activity ? activity === 'foraging' : rawState === 'forage') return 'Looking for food';
+  if (rawState === 'mate' || activity === 'courting') return 'Courting';
+  if (rawState === 'idle' || activity === 'resting' || speedMag < 0.003) return 'Resting';
   if (rawState === 'fly') return 'Gliding';
   if (rawState === 'swim') return 'Swimming';
   return 'Roaming';

@@ -27,12 +27,17 @@ import {
 } from './insights/standingNotices';
 import type { CameraMode } from './render/cameraControls';
 import { createWorld } from './render/createWorld';
+import { RENDER_HORIZONTAL_SCALE } from './render/palette';
 import type { BiomeFocusTarget } from './render/terrain';
 import {
   MIN_OFFLINE_CATCHUP_SEC,
   RealTimeSimClock,
   serializeSession,
+  stageForaging,
+  stageHunt,
   terrainEnvironmentIdentity,
+  type StagedForaging,
+  type StagedHunt,
   type DayCycleState,
   type EnvironmentIdentity,
   type GameSession,
@@ -93,6 +98,18 @@ declare global {
       applyFood: (attrs: Partial<AttributeVector>) => Promise<void>;
       applyHealth: (attrs: Partial<AttributeVector>) => Promise<void>;
       advanceSeconds: (seconds: number) => Promise<void>;
+      /**
+       * Sets up a hunt from animals already in the world and points the camera at it.
+       * Resolves once the sim thread is running the staged world, or with null if no hunt
+       * could be staged.
+       */
+      stageHunt: (
+        options?: Parameters<typeof stageHunt>[1],
+      ) => Promise<Omit<StagedHunt, 'session'> | null>;
+      /** Sets up a plant eater beside a plant in fruit and points the camera at it. */
+      stageForaging: (
+        options?: Parameters<typeof stageForaging>[1],
+      ) => Promise<Omit<StagedForaging, 'session'> | null>;
     };
   }
 }
@@ -674,6 +691,43 @@ function start(): void {
     }
   };
 
+  const replaceSession = (session: GameSession): Promise<GameSession> =>
+    host.holdDuring(async () => {
+      const reply = await host.dispatch({
+        op: 'replace',
+        session,
+        includeSession: true,
+        forceSnapshot: true,
+        visualImmediate: true,
+      });
+      const installed = reply.session ?? sessionNow();
+      await emitInsights(installed);
+      return installed;
+    });
+
+  /**
+   * Builds a staged scene from the session the sim thread is running, hands it back to
+   * that thread, and centres the camera on it. The build reads the sim thread's own copy,
+   * taken after any step in flight: this thread's copy carries the animals' timers and
+   * target ids only as of the last full reply.
+   */
+  const stageScene = <T extends { session: GameSession; x: number; z: number }>(
+    build: (session: GameSession) => T | null,
+  ): Promise<Omit<T, 'session'> | null> =>
+    host.holdDuring(async () => {
+      const pulled = await host.dispatch({ op: 'pull', includeSession: true });
+      const staged = build(pulled.session ?? sessionNow());
+      if (!staged) return null;
+      await replaceSession(staged.session);
+      world.controls.setPose({
+        panX: staged.x * RENDER_HORIZONTAL_SCALE,
+        panZ: staged.z * RENDER_HORIZONTAL_SCALE,
+      });
+      const { session: _unused, ...where } = staged;
+      void _unused;
+      return where;
+    });
+
   const boot = host
     .dispatch({
       op: 'create',
@@ -758,19 +812,9 @@ function start(): void {
             const reply = await host.dispatch({ op: 'advance', seconds, includeSession: true });
             await emitInsights(reply.session);
           }),
-        replaceSession: (session) =>
-          host.holdDuring(async () => {
-            const reply = await host.dispatch({
-              op: 'replace',
-              session,
-              includeSession: true,
-              forceSnapshot: true,
-              visualImmediate: true,
-            });
-            const installed = reply.session ?? sessionNow();
-            await emitInsights(installed);
-            return installed;
-          }),
+        replaceSession,
+        stageHunt: (options) => stageScene((session) => stageHunt(session, options)),
+        stageForaging: (options) => stageScene((session) => stageForaging(session, options)),
       };
       postToShell({
         type: 'world:ready',

@@ -353,7 +353,7 @@ export function createSimHost(
 }
 
 function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisualSnapshot | null): GameSession {
-  const state: GameSession['state'] & { carcasses?: NonNullable<WorldVisualSnapshot['carcasses']> } = {
+  const state: GameSession['state'] = {
     ...session.state,
     effectiveAttributes: carry.effectiveAttributes,
     rngState: carry.rngState,
@@ -368,7 +368,10 @@ function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisual
     pondState: snapshot?.pondState ?? session.state.pondState,
     marineState: snapshot?.marineState ?? session.state.marineState,
   };
-  if (snapshot?.carcasses && snapshot.carcasses.length > 0) state.carcasses = snapshot.carcasses;
+  // The picture lists the kills still being eaten, so a body that is gone leaves this copy too.
+  if (snapshot) {
+    state.carcasses = (snapshot.carcasses ?? []) as NonNullable<GameSession['state']['carcasses']>;
+  }
   return {
     ...session,
     simTime: carry.simTime,
@@ -381,7 +384,7 @@ function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisual
   };
 }
 
-/** Keep each animal's timers and target ids. Take position, health and pose from the picture. */
+/** Keep each animal's timers and target ids. Take position, health, pose and activity from the picture. */
 function patchAnimals(full: AnimalEntity[], visual: WorldVisualSnapshot['entities']): AnimalEntity[] {
   if (!visual) return full;
   const byId = new Map(full.map((entity) => [entity.id, entity]));
@@ -405,6 +408,7 @@ function patchAnimals(full: AnimalEntity[], visual: WorldVisualSnapshot['entitie
       juvenile: raw.juvenile,
       bankRad: raw.bankRad,
       turnRate: raw.turnRate,
+      activity: raw.activity,
     });
   }
   return next.length > 0 ? next : full;

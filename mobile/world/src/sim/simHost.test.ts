@@ -261,4 +261,54 @@ describe('sim host fallback', () => {
     expect(second.thread).toBe('worker');
     expect(second.session?.state.entities[0]?.sensoryRadius).toEqual(expect.any(Number));
   });
+
+  it.each([
+    ['on the worker', true],
+    ['on the main thread', false],
+  ] as const)('keeps the kills and what each animal is doing current between full sessions, %s', async (_where, withWorker) => {
+    const { sim } = hostWith(withWorker ? new FakeWorker() : null);
+    const created = await sim.dispatch({ op: 'create', seed: 4, stamp, includeSession: true });
+    await sim.threadSettled();
+    expect(sim.thread()).toBe(withWorker ? 'worker' : 'main');
+
+    // A staged world: one kill with a quarter of a second left on it.
+    const base = created.session!;
+    const feeder = base.state.entities[0]!;
+    const staged = {
+      ...base,
+      state: {
+        ...base.state,
+        // The first animal is at the end of a meal, so what it is doing is about to change.
+        entities: [
+          { ...feeder, state: 'eat' as const, activity: 'feeding' as const, actionTimer: 0.15, mealRemaining: 0 },
+          ...base.state.entities.slice(1),
+        ],
+        carcasses: [
+          { id: 'carcass-x', speciesId: 'rabbit' as const, x: 0, y: 0, z: 0, heading: 0, scale: 1, ttl: 0.25, duration: 8 },
+        ],
+      },
+    };
+    await sim.dispatch({ op: 'replace', session: staged, includeSession: true });
+    expect(sim.getSession().state.carcasses?.map((c) => c.id)).toEqual(['carcass-x']);
+
+    // Live frames return a picture, not the session. This thread's copy follows the picture.
+    let nowMs = stamp.nowMs;
+    const liveFrame = async () => {
+      nowMs += 100;
+      const reply = await sim.dispatch({ op: 'tick', dt: 0.1, stamp: { nowMs, localHour: 10 }, includeSession: false });
+      expect(reply.session).toBeUndefined();
+    };
+    await liveFrame();
+    expect(sim.getSession().state.carcasses?.map((c) => c.id)).toEqual(['carcass-x']);
+    await liveFrame();
+    await liveFrame();
+    // Eaten: the body has left the copy too, not only the session that is being stepped.
+    expect(sim.getSession().state.carcasses).toEqual([]);
+    const doing = sim.getSession().state.entities.find((e) => e.id === feeder.id)?.activity;
+    const stepped = (await sim.dispatch({ op: 'pull', includeSession: true })).session!;
+    const really = stepped.state.entities.find((e) => e.id === feeder.id)?.activity;
+    expect(really).not.toBe('feeding');
+    expect(doing).toBe(really);
+  });
 });
+

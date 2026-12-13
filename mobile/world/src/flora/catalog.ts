@@ -287,6 +287,53 @@ export const FLORA_CATALOG: Record<FloraSpeciesId, FloraVisualSpec> = {
       'Slender smooth grey-barked mountain tree with an airy divided crown of pinnate sprays and heavy orange-red berry clusters.',
   },
 
+  crab_apple: {
+    id: 'crab_apple',
+    commonName: 'European Crab Apple',
+    scientificName: 'Malus sylvestris',
+    category: 'temperate_tree',
+    regionalPack: 'temperate',
+    wetlandZone: 'mesic_upland',
+    heightMeters: 8.0,
+    heightRangeMeters: [5.0, 10.0],
+    spreadMeters: 7.0,
+    spreadRangeMeters: [5.0, 9.0],
+    worldRenderScale: 2.1,
+    archetype: 'broadleaf_dome_tree',
+    leafPersistence: 'deciduous',
+    aquaticRole: 'none',
+    bloomSeasons: ['spring'],
+    fruitSeasons: ['summer', 'autumn'],
+    palette: {
+      bark: 0x5e4b3d,
+      barkSecondary: 0x44362c,
+      foliagePrimary: 0x417f3d,
+      foliageSecondary: 0x5f9a4e,
+      autumnTint: 0xc98a2e,
+      stressTint: 0x8a7848,
+      blossom: 0xf6dde2,
+      blossomSecondary: 0xe7a3b4,
+      fruitSeed: 0xd8483a,
+    },
+    tolerances: {
+      moisture: { min: 0.3, opt: 0.52, max: 0.72 },
+      temperature: { min: 0.2, opt: 0.46, max: 0.68 },
+      light: { min: 0.55, opt: 0.82, max: 1.0 },
+      soilPh: { min: 5.0, opt: 6.5, max: 7.8 },
+      pollutionTolerance: 0.55,
+      fireOrHeatResilience: 0.42,
+    },
+    forage: {
+      edibleParts: ['apples', 'blossom_nectar', 'leaves'],
+      forageValue: 0.9,
+      primaryConsumers: ['deer', 'bear', 'fox', 'bird'],
+      toxicity: 'non_toxic',
+      toxicityNotes: 'Small sour apples are eaten on the tree and as windfall by deer, bears, foxes and thrushes.',
+    },
+    growthFormNotes:
+      'Small, round-crowned woodland-edge tree with a short crooked trunk, pink-flushed white blossom and a heavy crop of small red and yellow apples.',
+  },
+
   // =========================================================================
   // 2. EAST ASIAN TREES (4) — natural mature wild silhouettes (not bonsai)
   // =========================================================================
@@ -525,6 +572,53 @@ export const FLORA_CATALOG: Record<FloraSpeciesId, FloraVisualSpec> = {
     },
     growthFormNotes:
       'Dense, spiny multi-stemmed thicket shrub covered in frothy white May blossoms and glossy red autumn haws.',
+  },
+
+  bramble: {
+    id: 'bramble',
+    commonName: 'Bramble',
+    scientificName: 'Rubus fruticosus agg.',
+    category: 'shrub',
+    regionalPack: 'temperate',
+    wetlandZone: 'mesic_upland',
+    heightMeters: 1.8,
+    heightRangeMeters: [1.0, 3.0],
+    spreadMeters: 3.0,
+    spreadRangeMeters: [2.0, 5.0],
+    worldRenderScale: 0.95,
+    archetype: 'woody_flowering_shrub',
+    leafPersistence: 'semi_evergreen',
+    aquaticRole: 'none',
+    bloomSeasons: ['summer'],
+    fruitSeasons: ['summer', 'autumn'],
+    palette: {
+      bark: 0x6a3f4a,
+      barkSecondary: 0x4a2d36,
+      foliagePrimary: 0x3d7a3a,
+      foliageSecondary: 0x5a9648,
+      autumnTint: 0xa8452e,
+      stressTint: 0x86734a,
+      blossom: 0xf4e9ee,
+      blossomSecondary: 0xe6b3c4,
+      fruitSeed: 0x2a1b3d,
+    },
+    tolerances: {
+      moisture: { min: 0.25, opt: 0.5, max: 0.75 },
+      temperature: { min: 0.2, opt: 0.48, max: 0.72 },
+      light: { min: 0.4, opt: 0.7, max: 1.0 },
+      soilPh: { min: 4.5, opt: 6.2, max: 7.8 },
+      pollutionTolerance: 0.7,
+      fireOrHeatResilience: 0.55,
+    },
+    forage: {
+      edibleParts: ['blackberries', 'leaves', 'young_shoots'],
+      forageValue: 0.9,
+      primaryConsumers: ['fox', 'bear', 'bird', 'deer', 'rabbit'],
+      toxicity: 'non_toxic',
+      toxicityNotes: 'Blackberries feed foxes, bears and birds through late summer; deer and rabbits browse the leaves all year.',
+    },
+    growthFormNotes:
+      'Low arching thicket of prickly purple-red canes with toothed leaflets, pale pink-white flowers and clusters of berries ripening from red to black.',
   },
 
   heather: {

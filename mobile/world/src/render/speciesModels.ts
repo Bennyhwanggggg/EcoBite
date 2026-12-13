@@ -5,7 +5,7 @@ import { buildFreshwaterSpecies } from './models/freshwaterFauna';
 import { buildPelagicSpecies } from './models/pelagicFauna';
 import { buildMarineSpecies } from './marineModels';
 import { consolidateRigMeshes } from './models/rigMerge';
-import { poseAnimalRig, type PoseRigOptions } from './models/rigPose';
+import { poseAnimalRig, type PoseRigOptions, type RigPosture } from './models/rigPose';
 import {
   buildRigAnimationClips,
   isRenderAnimalSpecies,
@@ -30,6 +30,7 @@ export {
   type AnimalActionState,
   type AnimalRig,
   type PoseRigOptions,
+  type RigPosture,
   type RenderAnimalSpeciesId,
   type SpeciesRenderSpec,
 };

@@ -3,10 +3,21 @@ import * as THREE from 'three';
 import { poseMarineAnimalRig } from '../marineModels';
 import type { AnimalActionState, AnimalRig } from './rigTypes';
 
+/**
+ * What the animal is doing beyond its gait: creeping up on prey, leaping onto it, running
+ * for its life, reaching up to browse, or pulling at a carcass.
+ */
+export type RigPosture = 'stalk' | 'pounce' | 'flee' | 'browse' | 'tear';
+
 export type PoseRigOptions = {
   strideLocked?: boolean;
   idlePhase?: number;
   bankRad?: number;
+  posture?: RigPosture;
+  /** Progress of the leap, 0 at take-off to 1 at the catch. */
+  pounceT?: number;
+  /** True for the high arcing pounce of a fox. Other hunters lunge low. */
+  highPounce?: boolean;
 };
 
 function restoreRot(obj: THREE.Object3D | undefined): void {
@@ -52,7 +63,9 @@ export function poseAnimalRig(
     rig.headPivot.rotation.x = rig.baseHeadRotX + 0.35 * p;
     setZ(rig.wingL, 0.5 * p);
     setZ(rig.wingR, -0.5 * p);
-    return { verticalOffset: -0.18 * p };
+    // Settles into the ground by a share of its own height, so a small animal lying where
+    // it fell is still there to see.
+    return { verticalOffset: -Math.min(0.18, rig.baseBodyY * 0.3) * p };
   }
 
   const id = rig.speciesId;
@@ -161,6 +174,59 @@ export function poseAnimalRig(
     return { verticalOffset: 0 };
   }
 
+  const posture = options?.posture;
+
+  if (posture === 'pounce' && (state === 'hunt' || state === 'run')) {
+    // The strike: off the hind legs, forelegs reaching, jaws open, nose coming down onto the prey.
+    const t = THREE.MathUtils.clamp(options?.pounceT ?? 0.5, 0, 1);
+    const arc = Math.sin(t * Math.PI);
+    const lift = options?.highPounce ? 1 : 0.4;
+    rig.bodyPivot.rotation.x = (-0.38 + 0.8 * t) * (0.5 + 0.5 * lift);
+    const reach = -0.95 + 0.5 * t;
+    const push = 0.85 * (1 - 0.6 * t);
+    setX(rig.legFL, reach); setX(rig.legFR, reach);
+    setX(rig.legBL, push); setX(rig.legBR, push);
+    setX(rig.neckPivot, rig.baseNeckRotX + 0.25 + 0.3 * t);
+    rig.headPivot.rotation.x = rig.baseHeadRotX + 0.1 + 0.25 * t;
+    setX(rig.jawPivot, 0.2 + 0.4 * arc);
+    setX(rig.tailPivot, -0.4);
+    addX(rig.earL, -0.3); addX(rig.earR, -0.3);
+    return { verticalOffset: arc * 0.42 * lift + 0.03 };
+  }
+
+  if (state === 'eat' && posture === 'browse') {
+    // Reaching into a bush or low branch: head level or raised, plucking.
+    const pluck = Math.sin(idlePhase * 3.6);
+    if (rig.neckPivot) {
+      rig.neckPivot.rotation.x = rig.baseNeckRotX - 0.22 + pluck * 0.07;
+      rig.headPivot.rotation.x = rig.baseHeadRotX + 0.12 + pluck * 0.1;
+    } else {
+      rig.bodyPivot.rotation.x = -0.16;
+      rig.headPivot.rotation.x = rig.baseHeadRotX - 0.12 + pluck * 0.1;
+    }
+    setX(rig.jawPivot, Math.max(0, pluck) * 0.3);
+    setY(rig.tailPivot, Math.sin(idlePhase * 1.8) * 0.18);
+    return { verticalOffset: 0 };
+  }
+
+  if (state === 'eat' && posture === 'tear') {
+    // At a carcass: head down, braced, pulling back and shaking.
+    const tug = Math.max(0, Math.sin(idlePhase * 3.2));
+    if (rig.neckPivot) {
+      rig.neckPivot.rotation.x = rig.baseNeckRotX + 0.78 - tug * 0.16;
+      rig.headPivot.rotation.x = rig.baseHeadRotX + 0.3;
+    } else {
+      rig.headPivot.rotation.x = rig.baseHeadRotX + 0.56 - tug * 0.14;
+      rig.bodyPivot.rotation.x = 0.16;
+    }
+    rig.headPivot.rotation.y = Math.sin(idlePhase * 6.4) * 0.2 * tug;
+    rig.bodyPivot.position.z = -tug * 0.04;
+    setX(rig.jawPivot, 0.12 + tug * 0.4);
+    setX(rig.legFL, -0.12); setX(rig.legFR, -0.12);
+    setY(rig.tailPivot, Math.sin(idlePhase * 2.2) * 0.3);
+    return { verticalOffset: 0 };
+  }
+
   if (state === 'eat' || (state === 'hunt' && speedNorm < 0.12)) {
     const nibble = Math.sin(idlePhase * 4.8);
     if (rig.neckPivot) {
@@ -188,7 +254,8 @@ export function poseAnimalRig(
     setX(rig.legBR, Math.sin(w) * 0.85 * moveAmp);
     addX(rig.shinBL, -hop * 0.5); addX(rig.shinBR, -hop * 0.5);
     if (id === 'rabbit') {
-      const earBack = -0.22 - (isRun ? 0.25 : 0.08) * moveAmp - hop * 0.15;
+      // Running for its life it lays its ears flat along its back.
+      const earBack = -0.22 - (posture === 'flee' ? 0.55 : isRun ? 0.25 : 0.08) * moveAmp - hop * 0.15;
       setX(rig.earL, earBack); setX(rig.earR, earBack);
     }
     return { verticalOffset: hop * (id === 'frog' ? 0.26 : 0.2) * (isRun ? 1.35 : 1) };
@@ -205,6 +272,14 @@ export function poseAnimalRig(
     rig.bodyPivot.position.y = rig.baseBodyY + Math.abs(Math.sin(w)) * 0.07 * moveAmp;
     setX(rig.neckPivot, rig.baseNeckRotX + (0.18 + Math.sin(w) * 0.08) * moveAmp);
     setX(rig.tailPivot, (-0.35 + Math.sin(w) * 0.18) * moveAmp);
+    if (posture === 'flee') {
+      // Flat out: neck stretched, ears pinned, and a deer's tail flagged upright.
+      setX(rig.neckPivot, rig.baseNeckRotX + (0.36 + Math.sin(w) * 0.06) * moveAmp);
+      rig.headPivot.rotation.x = rig.baseHeadRotX - 0.14 * moveAmp;
+      addX(rig.earL, -0.5 * moveAmp); addX(rig.earR, -0.5 * moveAmp);
+      setX(rig.tailPivot, (id === 'deer' ? -1.15 : 0.3) * moveAmp);
+      rig.bodyPivot.position.y += 0.02 * moveAmp;
+    }
   } else {
     const stride = (id === 'turtle' ? 0.34 : id === 'bear' ? 0.44 : 0.52) * moveAmp;
     const [sA, sB] = [Math.sin(w), Math.sin(w + Math.PI)];
@@ -217,6 +292,17 @@ export function poseAnimalRig(
     rig.headPivot.rotation.x = rig.baseHeadRotX + Math.sin(w * 2) * 0.05 * moveAmp;
     setY(rig.tailPivot, Math.sin(w) * 0.24 * moveAmp);
     setY(rig.tailTipPivot, Math.sin(w - 0.6) * 0.28 * moveAmp);
+    if (posture === 'stalk') {
+      // Creeping in: body low on bent legs, head held low and still, tail down.
+      rig.bodyPivot.position.y = rig.baseBodyY * 0.9;
+      rig.bodyPivot.rotation.z *= 0.4;
+      addX(rig.legFL, 0.34); addX(rig.legFR, 0.34); addX(rig.legBL, 0.34); addX(rig.legBR, 0.34);
+      addX(rig.shinFL, -0.68); addX(rig.shinFR, -0.68); addX(rig.shinBL, -0.68); addX(rig.shinBR, -0.68);
+      setX(rig.neckPivot, rig.baseNeckRotX + 0.5);
+      rig.headPivot.rotation.x = rig.baseHeadRotX - 0.28;
+      setX(rig.tailPivot, 0.22);
+      setY(rig.tailPivot, Math.sin(w) * 0.06 * moveAmp);
+    }
   }
   return { verticalOffset: 0 };
 }
