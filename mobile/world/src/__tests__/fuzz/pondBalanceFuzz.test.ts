@@ -8,6 +8,7 @@ import {
   deserializeSession,
   FIXED_DT,
   FLORA_SPECIES_SPECS,
+  growthHeadCount,
   setAttributes,
   SPENT_FLOATING_GROWTH,
   speciesCarryingCapacity,
@@ -48,19 +49,21 @@ function fishCount(session: GameSession): number {
   return session.state.entities.filter((e) => e.speciesId === 'fish').length;
 }
 
-function fishFed(session: GameSession): number {
+function fishCapacity(session: GameSession): number {
   const { state } = session;
-  return sustainableHeadCount(
-    speciesCarryingCapacity(
-      'fish',
-      state.landCover,
-      session.effectiveAttributes,
-      state.pondState,
-      state.marineState,
-      state.floraStands,
-      state.terrain,
-    ),
+  return speciesCarryingCapacity(
+    'fish',
+    state.landCover,
+    session.effectiveAttributes,
+    state.pondState,
+    state.marineState,
+    state.floraStands,
+    state.terrain,
   );
+}
+
+function fishFed(session: GameSession): number {
+  return sustainableHeadCount(fishCapacity(session));
 }
 
 function duckweedPatches(session: GameSession): number[] {
@@ -295,7 +298,10 @@ describe('Fuzz Suite 7: the pond holds its oxygen and its fish unless the diet t
         expect(Math.abs(pond.dissolvedOxygen - played.oxygen.at(-1)!), awayLabel).toBeLessThan(
           0.15,
         );
-        expect(fishCount(away), awayLabel).toBe(fishFed(away));
+        // Time away loses only the fish beyond what the pond feeds, and adds fish only with
+        // a little capacity to spare, as a birth or a migrant does in play.
+        expect(fishCount(away), awayLabel).toBeLessThanOrEqual(fishFed(away));
+        expect(fishCount(away), awayLabel).toBeGreaterThanOrEqual(growthHeadCount(fishCapacity(away)));
         expect(fishCount(away), awayLabel).toBeGreaterThanOrEqual(5);
       }
     } finally {

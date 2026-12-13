@@ -20,7 +20,7 @@ import {
   sanitizeEcologicalImpulse,
   spawnSpeciesCohortOnTerrain,
   speciesCarryingCapacity,
-  sustainableHeadCount,
+  catchUpHeadCount,
   tick,
 } from './engine';
 import {
@@ -847,7 +847,7 @@ function stepCoarseEcologicalSubstep(
       steppedFlora.floraStands,
       terrain,
     );
-    const desiredCount = sustainableHeadCount(cap);
+    const desiredCount = catchUpHeadCount(currentCohort.length, cap);
 
     // Logistic relaxation rate bounded to +2 / -3 individuals per planned substep. A folded
     // step keeps the bound of the substeps it replaces, so a slow device and a fast one

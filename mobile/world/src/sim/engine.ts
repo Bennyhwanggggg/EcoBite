@@ -158,8 +158,9 @@ export const SUBSISTENCE_HUNGER = 0.6;
 export const PREY_REFUGE_FRACTION = 0.8;
 
 /**
- * Head-count of a species its habitat can feed. The offline catch-up settles each species
- * on this number, and live play starves only the animals beyond it, so the two agree.
+ * Head-count of a species its habitat can feed. Live play starves only the animals beyond
+ * it, and the offline catch-up loses only those, so the two agree. Adding an animal asks
+ * for a little more capacity: see `growthHeadCount`.
  */
 export function sustainableHeadCount(capacity: number): number {
   if (!Number.isFinite(capacity) || capacity < 0.45) return 0;
@@ -172,6 +173,33 @@ export function sustainableHeadCount(capacity: number): number {
  */
 export function preyRefugeCount(capacity: number): number {
   return Math.max(2, Math.round(sustainableHeadCount(capacity) * PREY_REFUGE_FRACTION));
+}
+
+/**
+ * Spare capacity a species needs before an animal is added to it, in animals. A capacity
+ * that sits on a rounding edge moves across it and back as plants and water change. Without
+ * the margin an animal is added when it ticks up and starved when it ticks back down.
+ */
+export const GROWTH_CAPACITY_MARGIN = 0.1;
+
+/**
+ * Head-count a species can be added to, by a birth, by a migrant or by the offline catch-up:
+ * what the habitat feeds once the capacity is `GROWTH_CAPACITY_MARGIN` past the rounding
+ * edge. It is `sustainableHeadCount` or one fewer. Losing an animal does not read it: the
+ * starving of excess animals and the prey refuge read `sustainableHeadCount`.
+ */
+export function growthHeadCount(capacity: number): number {
+  return sustainableHeadCount(capacity - GROWTH_CAPACITY_MARGIN);
+}
+
+/**
+ * Head-count the offline catch-up settles a species on. Animals beyond what the habitat
+ * feeds are lost, as they starve in play. Animals are added, as births and migrants add them
+ * in play, up to `growthHeadCount`. Between the two a species keeps the animals it has.
+ */
+export function catchUpHeadCount(count: number, capacity: number): number {
+  const fed = sustainableHeadCount(capacity);
+  return count > fed ? fed : Math.max(count, growthHeadCount(capacity));
 }
 
 const MAX_SAMPLES = 120;
@@ -2066,7 +2094,7 @@ export function step(session: GameSession): GameSession {
           mateCooldownTimer <= 0 &&
           hunger < 0.48 &&
           reproductiveUrge >= 0.62 &&
-          currentSpeciesTotal < Math.max(2, Math.round(speciesCap)) &&
+          currentSpeciesTotal < Math.max(2, growthHeadCount(speciesCap)) &&
           totalPotential < MAX_TOTAL_ENTITIES;
 
         if (canSeekMate) {
@@ -2484,8 +2512,9 @@ export function step(session: GameSession): GameSession {
   // Recolonisation from beyond the patch, only where the habitat feeds more of a species
   // than it holds and the animals present cannot breed back on their own: fewer than two,
   // or all one sex. One migrant per step across all species, then a cooldown for that species.
-  // The offline catch-up restocks to the same head-count, so the two never disagree about
-  // whether a species belongs here.
+  // A migrant, like a birth, is added only up to `growthHeadCount`, and the offline catch-up
+  // adds animals up to the same number (`catchUpHeadCount`), so the two never disagree about
+  // whether a species belongs here or whether a lone animal gets a mate.
   const migrationTimers: Partial<Record<AnimalSpeciesId, number>> = {
     ...session.state.migrationTimers,
   };
@@ -2508,7 +2537,7 @@ export function step(session: GameSession): GameSession {
       const cap = capBySpecies.get(speciesId) ?? 0;
       const cannotBreed = count <= 1 || females === 0 || females === count;
 
-      if (cannotBreed && count < sustainableHeadCount(cap)) {
+      if (cannotBreed && count < growthHeadCount(cap)) {
         if (prevTimer <= 0 && !migratedThisStep) {
           const edgeTiles = collectCandidateTiles(terrain, speciesId, true);
           const pool =

@@ -4,6 +4,7 @@ import type { AttributeVector } from '../../attributes/types';
 import {
   advanceSessionToWallClock,
   ANIMAL_SPECIES,
+  catchUpHeadCount,
   createSession,
   deserializeSession,
   FIXED_DT,
@@ -32,19 +33,30 @@ function countBySpecies(session: GameSession): Map<AnimalSpeciesId, number> {
   return counts;
 }
 
-function sustainable(session: GameSession, speciesId: AnimalSpeciesId): number {
+function capacity(session: GameSession, speciesId: AnimalSpeciesId): number {
   const { state } = session;
-  return sustainableHeadCount(
-    speciesCarryingCapacity(
-      speciesId,
-      state.landCover,
-      session.effectiveAttributes,
-      state.pondState,
-      state.marineState,
-      state.floraStands,
-      state.terrain,
-    ),
+  return speciesCarryingCapacity(
+    speciesId,
+    state.landCover,
+    session.effectiveAttributes,
+    state.pondState,
+    state.marineState,
+    state.floraStands,
+    state.terrain,
   );
+}
+
+function sustainable(session: GameSession, speciesId: AnimalSpeciesId): number {
+  return sustainableHeadCount(capacity(session, speciesId));
+}
+
+/**
+ * What time away leaves of a species that held `held` animals: it loses the animals beyond
+ * what its habitat feeds, and gains animals only up to the head-count a birth or a migrant
+ * would add to in play, which asks for a little capacity to spare.
+ */
+function settledAfterAway(session: GameSession, held: number, speciesId: AnimalSpeciesId): number {
+  return catchUpHeadCount(held, capacity(session, speciesId));
 }
 
 type PlayLog = {
@@ -180,20 +192,26 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
 
     // A slow device reopens the same world: each species at what its habitat feeds, and
     // the totals within a couple of animals (it integrates plants and water more coarsely).
+    const held = countBySpecies(saved);
     for (const id of ANIMAL_SPECIES) {
       expect(countBySpecies(slow.session).get(id) ?? 0, `slow device, ${id}`).toBe(
-        sustainable(slow.session, id),
+        settledAfterAway(slow.session, held.get(id) ?? 0, id),
       );
     }
     expect(
       Math.abs(slow.session.state.entities.length - reopened.state.entities.length),
     ).toBeLessThanOrEqual(2);
 
-    // That number is what the habitat feeds, species by species.
+    // That number is what the habitat feeds, species by species, or one under it for a
+    // species whose capacity is less than the margin past a rounding edge: one wolf at 1.55,
+    // which feeds two from 1.6.
     const loaded = countBySpecies(reopened);
     for (const id of ANIMAL_SPECIES) {
-      expect(loaded.get(id) ?? 0, id).toBe(sustainable(reopened, id));
+      expect(loaded.get(id) ?? 0, id).toBe(settledAfterAway(reopened, held.get(id) ?? 0, id));
+      expect(loaded.get(id) ?? 0, id).toBeLessThanOrEqual(sustainable(reopened, id));
+      expect(loaded.get(id) ?? 0, id).toBeGreaterThanOrEqual(sustainable(reopened, id) - 1);
     }
+    expect(loaded.get('wolf')).toBe(1);
     const loadedTotal = reopened.state.entities.length;
     expect(loadedTotal).toBeGreaterThan(100);
 
