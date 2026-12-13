@@ -921,4 +921,94 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it('Journey 12: the inspector card stays whole on screen with the animal at every edge and corner, 360 to 430 wide, in both themes and with larger text', async () => {
+    type CardBox = { left: number; top: number; right: number; bottom: number };
+    type CardWindow = {
+      __ecobiteDebug: {
+        getSession: () => { state: { entities: { id: string }[] } };
+      };
+      __ecobiteWorld: {
+        selectCreature: (id: string | null) => unknown;
+        inspectorCardBoxAt: (clientX: number, clientY: number) => CardBox | null;
+      };
+    };
+    const SIDE_MARGIN = 12;
+    const TOP_BAR = 74;
+    const DOCK = 108;
+
+    await bootWorldPage();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({ type: 'shell:load', session: null, nowMs: Date.now() });
+
+    // What an Android WebView does to the card at the largest system font: the same box, bigger type.
+    await page.addStyleTag({
+      content: `
+        html[data-test-text="large"] .eb-creature-inspector__name { font-size: 26px !important; }
+        html[data-test-text="large"] .eb-creature-inspector__sub,
+        html[data-test-text="large"] .eb-creature-inspector__row-head { font-size: 20px !important; }
+      `,
+    });
+
+    const measure = () =>
+      page.evaluate(() => {
+        const w = window as unknown as CardWindow;
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        // Any animal will do: the card is then laid out as if it stood at each point.
+        const selected = w.__ecobiteDebug
+          .getSession()
+          .state.entities.some((entity) => w.__ecobiteWorld.selectCreature(entity.id) !== null);
+        const xs = [-40, 0, 24, width / 2, width - 24, width, width + 40];
+        const ys = [-40, 0, 90, height / 2, height - 60, height, height + 40];
+        const card = document.querySelector('.eb-creature-inspector') as HTMLElement;
+        const boxes: (CardBox & { x: number; y: number })[] = [];
+        let spills = 0;
+        for (const x of xs) {
+          for (const y of ys) {
+            const box = w.__ecobiteWorld.inspectorCardBoxAt(x, y);
+            if (box) boxes.push({ x, y, ...box });
+            // Nothing inside the card may stick out of it either.
+            if (card.scrollWidth > card.clientWidth) spills += 1;
+          }
+        }
+        return { selected, width, height, boxes, spills, points: xs.length * ys.length };
+      });
+
+    for (const width of [360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const scheme of ['light', 'dark'] as const) {
+        await postFromShell({ type: 'shell:theme', scheme });
+        for (const text of ['default', 'large'] as const) {
+          await page.evaluate(
+            (value) => document.documentElement.setAttribute('data-test-text', value),
+            text,
+          );
+          // Let the canvas take its new size before the card is placed against it.
+          await page.evaluate(
+            () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+          );
+          const result = await measure();
+          const at = `${width} wide, ${scheme}, ${text} text`;
+          expect(result.selected, at).toBe(true);
+          expect(result.width, at).toBe(width);
+          expect(result.boxes, at).toHaveLength(result.points);
+          expect(result.spills, at).toBe(0);
+          for (const box of result.boxes) {
+            const where = `${at}, animal at (${box.x}, ${box.y})`;
+            expect(box.left, where).toBeGreaterThanOrEqual(SIDE_MARGIN);
+            expect(box.right, where).toBeLessThanOrEqual(width - SIDE_MARGIN);
+            expect(box.top, where).toBeGreaterThanOrEqual(TOP_BAR);
+            expect(box.bottom, where).toBeLessThanOrEqual(result.height - DOCK);
+          }
+        }
+      }
+    }
+
+    await page.evaluate(() => document.documentElement.removeAttribute('data-test-text'));
+    await postFromShell({ type: 'shell:theme', scheme: 'light' });
+    await page.setViewportSize({ width: 430, height: 932 });
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, GESTURE_JOURNEY_TIMEOUT_MS);
 });
