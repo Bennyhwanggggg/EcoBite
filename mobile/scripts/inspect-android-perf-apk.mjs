@@ -7,19 +7,14 @@
  * folds the flag. An installed build prints the same line once at launch:
  * `EcoBitePerf build enabled=0` or `enabled=1`.
  */
-import { execFileSync } from 'node:child_process';
+import { Buffer } from 'node:buffer';
+import { spawn } from 'node:child_process';
 
 export const PERF_ON_MARKER = 'EcoBitePerf build enabled=1';
 export const PERF_OFF_MARKER = 'EcoBitePerf build enabled=0';
 
-function latin1(bytes) {
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 1) text += String.fromCharCode(bytes[i]);
-  return text;
-}
-
 export function perfVariantFromBytes(bytes) {
-  const text = typeof bytes === 'string' ? bytes : latin1(bytes);
+  const text = typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('latin1');
   const on = text.includes(PERF_ON_MARKER);
   const off = text.includes(PERF_OFF_MARKER);
   if (on && off) return 'both';
@@ -28,8 +23,26 @@ export function perfVariantFromBytes(bytes) {
   return 'missing';
 }
 
-function bundleFromApk(apkPath) {
-  const listing = execFileSync('unzip', ['-Z1', apkPath], { encoding: 'utf8' });
+function unzip(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('unzip', args);
+    const out = [];
+    const err = [];
+    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.stderr.on('data', (chunk) => err.push(chunk));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(Buffer.concat(err).toString() || `unzip exited ${code}`));
+        return;
+      }
+      resolve(Buffer.concat(out));
+    });
+  });
+}
+
+async function bundleFromApk(apkPath) {
+  const listing = (await unzip(['-Z1', apkPath])).toString('utf8');
   const names = listing
     .split('\n')
     .map((line) => line.trim())
@@ -37,19 +50,12 @@ function bundleFromApk(apkPath) {
   if (names.length === 0) {
     throw new Error(`No index.android.bundle in ${apkPath}`);
   }
-  const chunks = names.map((name) => execFileSync('unzip', ['-p', apkPath, name]));
-  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out;
+  const chunks = await Promise.all(names.map((name) => unzip(['-p', apkPath, name])));
+  return Buffer.concat(chunks);
 }
 
-export function inspectApk(apkPath) {
-  return perfVariantFromBytes(bundleFromApk(apkPath));
+export async function inspectApk(apkPath) {
+  return perfVariantFromBytes(await bundleFromApk(apkPath));
 }
 
 function report(variant, apkPath) {
@@ -80,5 +86,10 @@ if (isDirectRun) {
     console.error('Usage: node scripts/inspect-android-perf-apk.mjs <app.apk>');
     process.exit(1);
   }
-  process.exit(report(inspectApk(apkPath), apkPath));
+  inspectApk(apkPath)
+    .then((variant) => process.exit(report(variant, apkPath)))
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : error);
+      process.exit(1);
+    });
 }
