@@ -12,6 +12,7 @@ import {
   plateGoalFor,
   rankIndexFor,
   TEEMING_ANIMALS,
+  UNLOCKS,
   worldGoalFor,
 } from './catalog';
 import {
@@ -24,6 +25,7 @@ import {
   PROGRESSION_VERSION,
   type Earned,
   type GoalId,
+  type PlacedReading,
   type ProgressContext,
   type ProgressionState,
   type ProgressResult,
@@ -110,6 +112,9 @@ export function createProgression(world: WorldIdentity, nowMs: number = Date.now
       goalsOffered: GOALS_PER_WEEK,
       visitDays: 0,
       lastVisitDay: null,
+      placed: 0,
+      fullGrown: false,
+      visitorsSeen: false,
     },
     week: newWeek(now),
     worldRecord: newWorldRecord(),
@@ -645,6 +650,74 @@ export function worldObserved(
 
   if (!draft.changed && earned.length === 0) return { state, earned };
   settle(draft, context, earned, ringsBefore, options.credited === true);
+  return finish(state, draft, earned);
+}
+
+/**
+ * The player tapped an animal in the world. The first tap of a species stamps it
+ * Spotted in the field guide. A species the guide has not recorded yet is recorded now.
+ */
+export function speciesSpotted(
+  state: ProgressionState,
+  speciesId: string,
+  ctx: ProgressContext,
+): ProgressResult {
+  const [id] = cleanSpeciesIds([speciesId]);
+  if (!id) return { state, earned: [] };
+  const existing = state.worldRecord.species[id];
+  if (existing?.spottedAt !== undefined) return { state, earned: [] };
+  if (!existing && Object.keys(state.worldRecord.species).length >= MAX_TRACKED_SPECIES) {
+    return { state, earned: [] };
+  }
+  const now = safeNow(ctx.nowMs);
+  const today = dayKey(now);
+  const draft: Draft = { state: cloneState(state), changed: true };
+  const earned: Earned[] = [];
+  const ringsBefore = totalRings(state);
+  draft.state.worldRecord.species[id] = {
+    ...(existing ?? { first: today, days: 1, last: today }),
+    spottedAt: now,
+  };
+  settle(draft, { ...ctx, nowMs: now }, earned, ringsBefore, false);
+  return finish(state, draft, earned);
+}
+
+/** The world accepted an item the player placed. */
+export function itemPlaced(state: ProgressionState, ctx: ProgressContext): ProgressResult {
+  const now = safeNow(ctx.nowMs);
+  const draft: Draft = { state: cloneState(state), changed: true };
+  const earned: Earned[] = [];
+  const ringsBefore = totalRings(state);
+  draft.state.lifetime.placed += 1;
+  settle(draft, { ...ctx, nowMs: now }, earned, ringsBefore, false);
+  return finish(state, draft, earned);
+}
+
+/**
+ * The world reported what is placed. The journal notes the first planting seen at
+ * full size and the first visitors, and is returned untouched otherwise.
+ */
+export function placesObserved(
+  state: ProgressionState,
+  items: readonly PlacedReading[],
+  ctx: ProgressContext,
+): ProgressResult {
+  const plantings = new Set(
+    UNLOCKS.filter((unlock) => unlock.effect.type === 'place' && unlock.effect.kind === 'planting').map(
+      (unlock) => unlock.id,
+    ),
+  );
+  const grown =
+    !state.lifetime.fullGrown && items.some((item) => plantings.has(item.kind) && item.growth >= 1);
+  const visited = !state.lifetime.visitorsSeen && items.some((item) => item.visitors > 0);
+  if (!grown && !visited) return { state, earned: [] };
+  const now = safeNow(ctx.nowMs);
+  const draft: Draft = { state: cloneState(state), changed: true };
+  const earned: Earned[] = [];
+  const ringsBefore = totalRings(state);
+  if (grown) draft.state.lifetime.fullGrown = true;
+  if (visited) draft.state.lifetime.visitorsSeen = true;
+  settle(draft, { ...ctx, nowMs: now }, earned, ringsBefore, false);
   return finish(state, draft, earned);
 }
 

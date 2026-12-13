@@ -61,6 +61,12 @@ export type ProgressionState = {
     /** Days the world was opened. */
     visitDays: number;
     lastVisitDay: DayKey | null;
+    /** Items the player has placed in a world, counting ones since removed. */
+    placed: number;
+    /** A planting of theirs has been seen at full size. */
+    fullGrown: boolean;
+    /** Visitors have been seen at one of their places. */
+    visitorsSeen: boolean;
   };
   week: {
     /** The Monday that starts this week. */
@@ -129,6 +135,13 @@ export type WorldObservation = {
   species: readonly string[];
   /** Whole days the world has existed. */
   worldDay: number;
+};
+
+/** What the journal reads from one placed item. */
+export type PlacedReading = {
+  kind: string;
+  growth: number;
+  visitors: number;
 };
 
 export type Earned =

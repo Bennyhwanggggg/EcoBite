@@ -7,7 +7,7 @@ import type { GoalId, ProgressionState } from './types';
  */
 
 /** Placing earned items and spotting animals need the world's player layer, which arrives after the Journal. */
-export const WORLD_LAYER_AVAILABLE = false;
+export const WORLD_LAYER_AVAILABLE = true;
 
 export type Rank = {
   name: string;
@@ -670,6 +670,34 @@ export const MILESTONES: readonly MilestoneDef[] = [
     detail: 'Find every species in your field guide and tap it.',
     rings: 3,
     progress: (s) => ({ value: speciesSpotted(s), target: Math.max(1, speciesRecorded(s)) }),
+    needsWorldLayer: true,
+  },
+  // Places
+  {
+    id: 'first-place',
+    group: 'places',
+    title: 'First place',
+    detail: 'Place something you have earned in your world.',
+    rings: 1,
+    progress: count(1, (s) => s.lifetime.placed),
+    needsWorldLayer: true,
+  },
+  {
+    id: 'full-grown',
+    group: 'places',
+    title: 'Full grown',
+    detail: 'See a planting of yours reach its full size.',
+    rings: 1,
+    progress: flag((s) => s.lifetime.fullGrown),
+    needsWorldLayer: true,
+  },
+  {
+    id: 'visitors',
+    group: 'places',
+    title: 'Visitors',
+    detail: 'See visitors arrive at one of your places.',
+    rings: 1,
+    progress: flag((s) => s.lifetime.visitorsSeen),
     needsWorldLayer: true,
   },
 ];

@@ -152,6 +152,10 @@ export function sanitizeProgression(
     goalsOffered: Math.max(GOALS_PER_WEEK, count(life.goalsOffered)),
     visitDays: count(life.visitDays),
     lastVisitDay: dayOrNull(life.lastVisitDay, todayKey),
+    // Absent in a journal saved before placement existed.
+    placed: count(life.placed),
+    fullGrown: life.fullGrown === true,
+    visitorsSeen: life.visitorsSeen === true,
   };
 
   const savedWeek = raw.week;

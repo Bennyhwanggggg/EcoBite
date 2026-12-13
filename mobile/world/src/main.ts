@@ -25,6 +25,7 @@ import {
   nextStandingNotice,
   type StandingConditions,
 } from './insights/standingNotices';
+import { createPlacing, type Placing } from './placing';
 import type { CameraMode } from './render/cameraControls';
 import { createWorld } from './render/createWorld';
 import { RENDER_HORIZONTAL_SCALE } from './render/palette';
@@ -236,6 +237,8 @@ function start(): void {
     return { nowMs, localHour: cycle.localHour };
   };
 
+  let placing: Placing | null = null;
+
   // The worker keeps the session. A frame sends dt and gets a picture back only when the
   // 10 Hz visual bucket changes, not a copy of the session.
   const host = createSimHost({
@@ -243,6 +246,7 @@ function start(): void {
       const snapStart = performance.now();
       world.applySnapshot(snapshot);
       window.__ecobiteSnapMs = performance.now() - snapStart;
+      placing?.onLayer(snapshot.playerLayer);
     },
     onStep: (tickMs) => {
       window.__ecobiteSimMs = tickMs;
@@ -286,6 +290,14 @@ function start(): void {
       session: blob,
     });
   };
+
+  placing = createPlacing({
+    world: () => world,
+    session: sessionNow,
+    dispatch: (command) => host.dispatch(command),
+    post: postToShell,
+    autosave: () => emitAutosave(),
+  });
 
   const maybePushCallout = (id: string, text: string, simTime: number): boolean => {
     const last = callouts[callouts.length - 1];
@@ -423,8 +435,12 @@ function start(): void {
         preset?: unknown;
         target?: unknown;
         biome?: BiomeFocusTarget;
+        kind?: unknown;
+        allowance?: unknown;
+        id?: unknown;
       };
       if (typeof message.type !== 'string') return;
+      if (await placing?.onShellMessage({ ...message, type: message.type })) return;
 
       if (message.type === 'shell:load') {
         const nowMs =
@@ -472,6 +488,7 @@ function start(): void {
         simClock.syncAnchor(nowMs);
         prevAttrs = { ...loaded.attributes };
         noteTimeAway(caughtUpSec);
+        placing?.announce(loaded.playerLayer);
         await emitInsights(loaded);
         if (world.getMode() === 'play' && caughtUpSec >= 10) {
           await emitAutosave(nowMs);
@@ -557,6 +574,7 @@ function start(): void {
         simClock.syncAnchor(nowMs);
         callouts.length = 0;
         prevAttrs = { ...created.attributes };
+        placing?.announce(created.playerLayer);
         await emitInsights(created);
         await emitAutosave(nowMs);
       }
@@ -671,6 +689,8 @@ function start(): void {
         })
         .catch(() => {});
     }
+
+    placing?.onFrame(performance.now());
 
     const view = host.getView();
     const cycle = world.getDayCycleState();
