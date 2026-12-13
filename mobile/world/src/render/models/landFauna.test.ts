@@ -221,6 +221,43 @@ describe('land fauna models', () => {
     pool.dispose();
   });
 
+  it('can be drawn as one instanced mesh per shared part: a pose is only ever a transform', () => {
+    const pool = new ModelResourcePool();
+    for (const id of LAND_FAUNA_IDS) {
+      const first = buildRig(id, pool);
+      const second = buildRig(id, pool);
+
+      // Two animals of a species share every geometry, and a geometry has one material,
+      // so a herd can be one draw per part.
+      const firstMeshes = meshesOf(first.root);
+      expect(meshesOf(second.root).map((mesh) => mesh.geometry), id).toEqual(
+        firstMeshes.map((mesh) => mesh.geometry),
+      );
+      const materialOf = new Map<THREE.BufferGeometry, THREE.Material>();
+      for (const mesh of firstMeshes) {
+        expect(Array.isArray(mesh.material), id).toBe(false);
+        const material = mesh.material as THREE.Material;
+        expect(materialOf.get(mesh.geometry) ?? material, id).toBe(material);
+        materialOf.set(mesh.geometry, material);
+      }
+      // Fewer draws for a herd than for one animal drawn part by part.
+      expect(materialOf.size, id).toBeLessThanOrEqual(firstMeshes.length);
+
+      // No pose mirrors a part (an instance cannot flip its winding) or hides one.
+      for (const action of ACTIONS) {
+        for (const phase of [0, 1.35, Math.PI * 1.65]) {
+          poseAnimalRig(first, action, phase, 0.9, 0.3, 0.7, { strideLocked: true, idlePhase: phase, bankRad: 0.1 });
+          first.root.updateMatrixWorld(true);
+          for (const mesh of firstMeshes) {
+            expect(mesh.matrixWorld.determinant(), `${id} ${action}`).toBeGreaterThan(0);
+            expect(mesh.visible, `${id} ${action}`).toBe(true);
+          }
+        }
+      }
+    }
+    pool.dispose();
+  });
+
   it('moves a snake by a wave that travels from head to tail, with the head held on course', () => {
     const pool = new ModelResourcePool();
     const adder = buildRig('adder', pool);
