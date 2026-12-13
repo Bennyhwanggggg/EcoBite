@@ -357,4 +357,47 @@ describe('23-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
     expect(instances).toBe(visibleParts);
     system.dispose();
   });
+
+  it('grows a part batch past 256 instances instead of dropping animals', () => {
+    const visibleParts = (system: ReturnType<typeof createAnimalSystem>) => {
+      let count = 0;
+      for (const agent of system.agents) {
+        if (!agent.root.visible || agent.speciesId !== 'seagull') continue;
+        agent.root.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.isMesh && mesh.visible && mesh.geometry) count += 1;
+        });
+      }
+      return count;
+    };
+    const batches = (system: ReturnType<typeof createAnimalSystem>) =>
+      system.group.children.filter(
+        (child): child is THREE.InstancedMesh => child.name === 'animal-batch:seagull',
+      );
+    const instanceTotal = (system: ReturnType<typeof createAnimalSystem>) =>
+      batches(system).reduce((sum, mesh) => sum + mesh.count, 0);
+
+    const system = createAnimalSystem({ seed: 11 });
+    system.syncCounts({ seagull: 1 });
+    system.update(0.05, false);
+    const oncePerAnimal = batches(system).filter((mesh) => mesh.count === 1);
+    expect(oncePerAnimal.length).toBeGreaterThan(0);
+
+    system.syncCounts({ seagull: 256 });
+    system.update(0.05, false);
+    expect(system.getVisibleCount('seagull')).toBe(256);
+    expect(instanceTotal(system)).toBe(visibleParts(system));
+    for (const mesh of oncePerAnimal) {
+      expect(mesh.count).toBe(256);
+      expect(mesh.instanceMatrix.count).toBe(256);
+    }
+
+    system.syncCounts({ seagull: 257 });
+    system.update(0.05, false);
+    expect(instanceTotal(system)).toBe(visibleParts(system));
+    const grown = batches(system).filter((mesh) => mesh.count === 257);
+    expect(grown.length).toBe(oncePerAnimal.length);
+    for (const mesh of grown) expect(mesh.instanceMatrix.count).toBeGreaterThan(256);
+    system.dispose();
+  });
 });

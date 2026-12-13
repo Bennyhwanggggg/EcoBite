@@ -277,6 +277,7 @@ export function createAnimalSystem(options?: {
    * camera does not draw.
    */
   const PART_LAYER = 1;
+  /** First buffer. A herd that needs more instances gets a larger mesh, not a silent drop. */
   const BATCH_CAPACITY = 256;
   type AnimalBatch = { mesh: THREE.InstancedMesh; cursor: number };
   const animalBatches = new Map<string, AnimalBatch>();
@@ -312,6 +313,27 @@ export function createAnimalSystem(options?: {
     return batch;
   }
 
+  function growAnimalBatch(batch: AnimalBatch, source: THREE.Mesh): void {
+    const material = source.material;
+    if (Array.isArray(material)) {
+      throw new Error(`Animal part ${source.name} has more than one material`);
+    }
+    const nextCapacity = batch.mesh.instanceMatrix.count * 2;
+    const mesh = new THREE.InstancedMesh(source.geometry, material, nextCapacity);
+    mesh.name = batch.mesh.name;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.identity();
+    group.add(mesh);
+    mesh.updateMatrixWorld(true);
+    for (let i = 0; i < batch.cursor; i += 1) {
+      batch.mesh.getMatrixAt(i, batchInstance);
+      mesh.setMatrixAt(i, batchInstance);
+    }
+    group.remove(batch.mesh);
+    batch.mesh = mesh;
+  }
+
   function publishAnimalDraws(): void {
     for (const batch of animalBatches.values()) batch.cursor = 0;
     group.updateMatrixWorld(true);
@@ -323,7 +345,7 @@ export function createAnimalSystem(options?: {
         if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
         if (!mesh.layers.isEnabled(PART_LAYER)) return;
         const batch = ensureAnimalBatch(agent.speciesId, mesh);
-        if (batch.cursor >= BATCH_CAPACITY) return;
+        if (batch.cursor >= batch.mesh.instanceMatrix.count) growAnimalBatch(batch, mesh);
         batchInverse.copy(batch.mesh.matrixWorld).invert();
         batchInstance.multiplyMatrices(batchInverse, mesh.matrixWorld);
         batch.mesh.setMatrixAt(batch.cursor, batchInstance);
