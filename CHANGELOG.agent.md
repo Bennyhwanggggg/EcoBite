@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Add the Journal: weekly goals, milestones, ranks and a field guide (45 files) (PR #73)
+
+- **What:** Add the Journal: weekly goals, milestones, ranks and a field guide (45 files)
+- **Why:** Players log meals and watch the world respond, and have nothing to aim at, no record of progress and no reason to open the app tomorrow. This is phase 1 of the rewards work: the Journal, in the app shell only.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (41), docs (3), AGENTS.md (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Give the 2,500-tick fuzz test two minutes (2 files) (PR #74)
 
 - **What:** Give the 2,500-tick fuzz test two minutes (2 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Implement multi-axis plant ecology, wetland zonation, pond oxygen balance, and wildlife foraging (10 files)
 - **Why:** Add EcoBite's canonical multi-axis botanical simulation across all 11 groups (`FLORA_SPECIES_IDS` / `FLORA_SPECIES_SPECS` in `mobile/world/src/sim/floraProfiles.ts` & `mobile/world/src/sim/flora.ts`), matching the 3D botanical catalog 1:1 w
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (10). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files) (PR #12)
-
-- **What:** Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files)
-- **Why:** Upgrades EcoBite's Three.js world renderer (`mobile/world/`), spherical multi-biome mountain terrain, 14-species articulated low-poly animal models & animations, and mobile WebView touch camera controls — wired directly to PR #10's Ecosyste
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
 
