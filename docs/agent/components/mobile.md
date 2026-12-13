@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Give EcoBite a game-like design system and adopt it across the app (84 files) (PR #53). Touched components: mobile. Top path buckets: mobile (73), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Regenerate the embedded world bundle after #51 (1 files) (PR #52). Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Stop per-frame globe samples from hitching animal updates (11 files) (PR #51). Touched components: mobile. Top path buckets: mobile (11). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Clear spent floating patches from the pond, a few at a time (7 files) (PR #50). Touched components: mobile. Top path buckets: mobile (5), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-10** — Shade the ground and water surface per pixel in the material (4 files) (PR #41). Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Lay out land and ecology from one set of rules, and generate each world once (40 files) (PR #36). Touched components: mobile. Top path buckets: mobile (37), AGENTS.md (1), docs (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Give every logged meal an event-history row and keep fatal errors on screen (19 files) (PR #37). Touched components: mobile. Top path buckets: mobile (18), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-10** — Move world notifications behind a top-bar bell with an event history (23 files) (PR #35). Touched components: mobile. Top path buckets: mobile (22), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

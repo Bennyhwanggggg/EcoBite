@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Give EcoBite a game-like design system and adopt it across the app (84 files) (PR #53)
+
+- **What:** Give EcoBite a game-like design system and adopt it across the app (84 files)
+- **Why:** What changes for the player
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (73), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-10 — Regenerate the embedded world bundle after #51 (1 files) (PR #52)
 
 - **What:** Regenerate the embedded world bundle after #51 (1 files)
