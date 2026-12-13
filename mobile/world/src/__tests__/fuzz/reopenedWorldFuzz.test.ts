@@ -333,14 +333,27 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
   }, 240_000);
 });
 
+/**
+ * The save caught up after its time away, as a fast device does it. The catch-up folds its
+ * remaining steps into one when it runs out of CPU time, so the clock it reads is held
+ * still: otherwise a slow runner reopens a slightly different world.
+ */
+function reopenedAfter(saved: GameSession, awaySec: number): GameSession {
+  const anchor = saved.lastSimulatedAtMs!;
+  const spy = vi.spyOn(performance, 'now').mockImplementation(() => 0);
+  try {
+    return advanceSessionToWallClock(saved, { lastSimulatedAtMs: anchor, nowMs: anchor + awaySec * 1000 }).session;
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 describe('Fuzz Suite 6B: predation and regrowth are gradual in the simulator save', () => {
   it('takes a few animals a minute, no herd faster than it breeds, and lets no birth follow a kill closely', async () => {
     const saved = deserializeSession(reopenedWorldSave());
-    const anchor = saved.lastSimulatedAtMs!;
-    const nowMs = anchor + REOPENED_WORLD_AWAY_SECONDS * 1000;
     let session: GameSession = {
-      ...advanceSessionToWallClock(saved, { lastSimulatedAtMs: anchor, nowMs }).session,
-      lastSimulatedAtMs: nowMs,
+      ...reopenedAfter(saved, REOPENED_WORLD_AWAY_SECONDS),
+      lastSimulatedAtMs: saved.lastSimulatedAtMs! + REOPENED_WORLD_AWAY_SECONDS * 1000,
       localHour: 12,
     };
 
@@ -370,13 +383,14 @@ describe('Fuzz Suite 6B: predation and regrowth are gradual in the simulator sav
     for (let w = 0; w < WINDOWS; w += 1) {
       const eaten = new Map<AnimalSpeciesId, number>();
       // What each species could lose in the window: the animals above its refuge when it
-      // began, and the births its breeding interval allows in that time.
+      // began, and the births its breeding interval allows in that time. Three births fit
+      // in four minutes at a 96-second interval when the first comes early, so it rounds up.
       const allowance = new Map<AnimalSpeciesId, number>();
       const now = countBySpecies(session);
       for (const id of ANIMAL_SPECIES) {
         const cap = capacity(session, id);
         const surplus = Math.max(0, (now.get(id) ?? 0) - preyRefugeCount(cap));
-        allowance.set(id, surplus + Math.floor((WINDOW_MIN * 60) / breedingIntervalSec(id)));
+        allowance.set(id, surplus + Math.ceil((WINDOW_MIN * 60) / breedingIntervalSec(id)));
       }
       for (let i = 0; i < WINDOW_MIN * STEPS_PER_MINUTE; i += 1) {
         const before = session;
@@ -453,12 +467,7 @@ describe('Fuzz Suite 6B: predation and regrowth are gradual in the simulator sav
     ['opened after 2.26 days away, with open ground', REOPENED_WORLD_AWAY_SECONDS, 6],
   ] as const)('tops the home patch up to twelve fruiting plants over minutes, %s', async (_how, awaySec, minutes) => {
     const saved = deserializeSession(reopenedWorldSave());
-    const anchor = saved.lastSimulatedAtMs!;
-    let session: GameSession =
-      awaySec > 0
-        ? advanceSessionToWallClock(saved, { lastSimulatedAtMs: anchor, nowMs: anchor + awaySec * 1000 }).session
-        : saved;
-    session = { ...session, localHour: 12 };
+    let session: GameSession = { ...(awaySec > 0 ? reopenedAfter(saved, awaySec) : saved), localHour: 12 };
     const food = (s: GameSession) => s.state.floraStands.filter((f) => FOOD_PLANT_SPECIES.includes(f.speciesId)).length;
     const kinds = (s: GameSession) => {
       const m = new Map<string, number>();
