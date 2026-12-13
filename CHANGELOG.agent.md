@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Let a hunter digest its kill, make a birth wait for its place, and top older worlds up with fruiting plants over minutes (16 files) (PR #77)
+
+- **What:** Let a hunter digest its kill, make a birth wait for its place, and top older worlds up with fruiting plants over minutes (16 files)
+- **Why:** Follows the first watch of #65 in Benny's save: 46 animals killed in four minutes, 21 of them sardines from a school of about 13, and twelve fruiting plants appearing in under two minutes. Both were the rules working as written, at a pace t
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Let players place what their ranks unlock, and stamp animals they tap as Spotted (47 files) (PR #76)
 
 - **What:** Let players place what their ranks unlock, and stamp animals they tap as Spotted (47 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Simplify HUD top status pill, live local clock, and +/- zoom controls (8 files)
 - **Why:** **Remove Play-mode quick-jump area bar**: Removes the horizontal biome quick-jump chip row (`Forest`, `Lake`, `Mountains`, `Volcano`) and transient `Autosaved` sub-pill below the top status bar in `HudChrome.tsx` while keeping underlying `s
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (8). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Add closed 360° looping sphere terrain, sculpted mountains, and great-circle pinch camera (22 files) (PR #20)
-
-- **What:** Add closed 360° looping sphere terrain, sculpted mountains, and great-circle pinch camera (22 files)
-- **Why:** **Closed 360° Watertight Sphere (`sphereMath.ts`, `sim/terrain.ts`, `render/terrain.ts`, `render/biome.ts`)**:
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
 
