@@ -116,6 +116,9 @@ describe('Title preview flora journey (embedded world bundle, phone viewports)',
         const postFromShell = async (msg: ShellToWorldMessage): Promise<void> => {
           await page.evaluate((script) => {
             (0, eval)(script);
+            const debug = (window as unknown as { __ecobiteDebug?: { idle?: () => Promise<void> } })
+              .__ecobiteDebug;
+            return debug?.idle?.();
           }, buildShellDispatchScript(msg));
         };
         /** Lets the scene draw, so the camera, streamed plants and every species have caught up. */

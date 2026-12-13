@@ -38,6 +38,9 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     await page.evaluate((script) => {
       // Matches `WorldWebView.injectJavaScript` behavior 1:1.
       (0, eval)(script);
+      const debug = (window as unknown as { __ecobiteDebug?: { idle?: () => Promise<void> } })
+        .__ecobiteDebug;
+      return debug?.idle?.();
     }, buildShellDispatchScript(msg));
   };
 
@@ -117,6 +120,11 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
 
   it('boots embedded 3D diorama cleanly at 430x932 with gl.getError() === 0, emits world:ready, and transitions into Play + 24h catch-up + gradual diet inertia', async () => {
     expect(worldMessages.some((m) => m.type === 'world:ready')).toBe(true);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __ecobiteSimThread?: string }).__ecobiteSimThread,
+      ),
+    ).toBe('worker');
 
     // 1. Preview diorama mode check
     await postFromShell({ type: 'shell:mode', mode: 'preview' });
@@ -153,21 +161,21 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     // 2. Enter Play mode. Offline catch-up pace is the median of several 24h
     // resumes against the same 80ms ceiling, plus the substep cap.
     await postFromShell({ type: 'shell:mode', mode: 'play' });
-    const catchUpSamples = await page.evaluate((repeats) => {
+    const catchUpSamples = await page.evaluate(async (repeats) => {
       const dbg = (
         window as unknown as {
           __ecobiteDebug: {
-            simulateOfflineSeconds: (s: number) => {
+            simulateOfflineSeconds: (s: number) => Promise<{
               elapsedWallSec: number;
               cpuDurationMs: number;
               integratedSubsteps: number;
-            };
+            }>;
           };
         }
       ).__ecobiteDebug;
       const samples = [];
       for (let repeat = 0; repeat < repeats; repeat += 1) {
-        samples.push(dbg.simulateOfflineSeconds(86_400));
+        samples.push(await dbg.simulateOfflineSeconds(86_400));
       }
       return samples;
     }, CATCH_UP_PACE_REPEATS);
@@ -186,7 +194,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       source: 'diet',
     });
 
-    const inertiaDiag = await page.evaluate((script) => {
+    const inertiaDiag = await page.evaluate(async (script) => {
       const dbg = (
         window as unknown as {
           __ecobiteDebug: {
@@ -195,24 +203,27 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
               effectiveAttributes: { pollution: number };
               state: { landCover: { lavaArea: number } };
             };
-            advanceSeconds: (s: number) => void;
+            advanceSeconds: (s: number) => Promise<void>;
+            idle: () => Promise<void>;
           };
         }
       ).__ecobiteDebug;
 
+      await dbg.idle();
       const before = dbg.getSession();
       const beforePollution = before.effectiveAttributes.pollution;
       const beforeLava = before.state.landCover.lavaArea;
 
-      // Dispatch `shell:setAttributes` and inspect frame-0 state synchronously (zero IPC lag).
+      // The diet is applied before any later step, so frame 0 is the state the shell just set.
       (0, eval)(script);
+      await dbg.idle();
 
       const s0 = dbg.getSession();
       const frame0Pollution = s0.effectiveAttributes.pollution;
       const frame0Target = s0.attributes.pollution;
       const frame0Lava = s0.state.landCover.lavaArea;
 
-      dbg.advanceSeconds(18);
+      await dbg.advanceSeconds(18);
       const s18 = dbg.getSession();
       return {
         beforePollution,
