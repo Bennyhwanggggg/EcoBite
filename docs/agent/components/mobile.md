@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Spread flora updates across three frames (3 files) (PR #58). Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Add a dark theme and a Light, Dark or system choice in Settings (71 files) (PR #57). Touched components: mobile. Top path buckets: mobile (60), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Log frame times from a release build when the perf env is set (2 files) (PR #56). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Draw each animal with one mesh per joint and pose only the rigs on screen (12 files) (PR #55). Touched components: mobile. Top path buckets: mobile (11), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-10** — Report time away only after ten minutes, on load and on return from the background (6 files) (PR #48). Touched components: mobile. Top path buckets: mobile (5), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Keep the open sea blue at every hour (4 files) (PR #49). Touched components: mobile. Top path buckets: mobile (4). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Keep the pond's oxygen and fish in a balanced world (10 files) (PR #47). Touched components: mobile. Top path buckets: mobile (8), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-10** — Keep a reopened world's species: live play holds what the habitat feeds (19 files) (PR #46). Touched components: mobile. Top path buckets: mobile (17), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

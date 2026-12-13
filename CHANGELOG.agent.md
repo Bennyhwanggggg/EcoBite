@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Spread flora updates across three frames (3 files) (PR #58)
+
+- **What:** Spread flora updates across three frames (3 files)
+- **Why:** On the Pixel, world JS is about 10–14 ms every frame. Flora was a large part of that: about 3,250 stands are damped every frame, and because a snapshot arrives at 10 Hz some stand is always still damping, so every instance matrix was rebuil
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Add a dark theme and a Light, Dark or system choice in Settings (71 files) (PR #57)
 
 - **What:** Add a dark theme and a Light, Dark or system choice in Settings (71 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Implement EcoBite app UI and single autosave (35 files)
 - **Why:** Ships MVP app chrome on the Expo shell: title/onboarding, diet (≥5 food groups), food-photo + health mocks via `RandomAttributeProvider`, insights (counts, land areas, charts, rate-limited callouts), settings (audio, reduce motion, credits,
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (35). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-28 — Sphere world renderer greybox (P0-5 / P0-6) (15 files) (PR #5)
-
-- **What:** Sphere world renderer greybox (P0-5 / P0-6) (15 files)
-- **Why:** Implements the EcoBite Three.js **sphere world renderer** greybox on top of the food-web sim from #4.
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (15). Re-read AGENTS.md index + component notes before follow-up work.
 
