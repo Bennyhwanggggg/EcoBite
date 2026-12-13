@@ -31,6 +31,7 @@ const CATEGORIES: readonly WorldEventCategory[] = [
   'land',
   'water',
   'time',
+  'journal',
   'system',
 ];
 

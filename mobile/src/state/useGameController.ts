@@ -31,6 +31,7 @@ import {
 import {
   adoptEvents,
   appendEvent,
+  appendRefEvent,
   categorizeCallout,
   createEmptyEventLog,
   markEventLogRead,
@@ -67,8 +68,29 @@ import {
   saveShellSave,
   type PersistenceWriteResult,
 } from '../persistence/autosave';
+import { readProgression, saveProgression } from '../persistence/progressionStore';
 import type { AppSettings, ShellSave } from '../persistence/types';
-import { DEFAULT_SETTINGS } from '../persistence/types';
+import { DEFAULT_SETTINGS, DEFAULT_WORLD_SEED } from '../persistence/types';
+import { creditFromHistory } from '../progression/credit';
+import {
+  describeCredit,
+  describeEarned,
+  describeEarnedNotice,
+  JOURNAL_REBUILT_EVENT,
+  type JournalEvent,
+} from '../progression/journalEvents';
+import { observeWorld } from '../progression/observe';
+import {
+  advance,
+  createProgression,
+  markSeen,
+  mealCorrected,
+  mealLogged,
+  mealRemoved,
+  worldObserved,
+  worldReset,
+} from '../progression/progressionModel';
+import type { ProgressContext, ProgressionState, ProgressResult } from '../progression/types';
 import type { SheetId } from '../ui/HudChrome';
 import { ONBOARDING_STEP_COUNT } from '../ui/OnboardingTour';
 import { describeFatalError, type FatalError } from './fatalError';
@@ -76,6 +98,19 @@ import { describeFatalError, type FatalError } from './fatalError';
 export { isLegacyExtinctSave, shouldHydrateSavedInsights };
 
 export type GamePhase = 'loading' | 'title' | 'tour' | 'play';
+
+/** The Journal and the sheets that open from it. */
+const JOURNAL_SHEETS: readonly SheetId[] = ['journal', 'milestones', 'field-guide', 'unlocks'];
+
+/** The journal held until the stored one has been read. Nothing is earned or written from it. */
+function blankProgression(): ProgressionState {
+  return createProgression({ seed: DEFAULT_WORLD_SEED, createdAt: 0 });
+}
+
+export type JournalNotice = {
+  title: string;
+  body: string;
+};
 
 /** Meal weights decay with real time, so an open session re-derives this often. */
 export const ENVIRONMENT_REFRESH_INTERVAL_MS = 10 * 60_000;
@@ -139,6 +174,11 @@ export function useGameController({
     world: null,
   });
   const whisperTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const progressionRef = useRef<ProgressionState>(blankProgression());
+  /** False until the stored journal has been read, or built from the save's history. */
+  const progressionReadyRef = useRef(false);
+  /** False when the journal could not be read from the device: it is not written over this session. */
+  const progressionWritableRef = useRef(true);
 
   const [phase, setPhaseState] = useState<GamePhase>('loading');
   const [hasSavedWorld, setHasSavedWorld] = useState(false);
@@ -154,6 +194,9 @@ export function useGameController({
   const [activeBiome, setActiveBiome] = useState<BiomeFocusId | null>(null);
   const [autosavedWhisper, setAutosavedWhisper] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
+  const [progression, setProgressionState] = useState<ProgressionState>(blankProgression);
+  const [journalNotice, setJournalNotice] = useState<JournalNotice | null>(null);
+  const [journalNewIds, setJournalNewIds] = useState<string[]>([]);
 
   const clearTrackedTimers = useCallback(() => {
     if (whisperTimerRef.current) {
@@ -198,6 +241,66 @@ export function useGameController({
       setEventsNewSinceSeq(0);
     }
   }, [commitEventLog]);
+
+  /** Keep the journal in memory and write it to its own storage key. Never throws. */
+  const storeProgression = useCallback((next: ProgressionState) => {
+    if (next === progressionRef.current) return;
+    progressionRef.current = next;
+    if (mountedRef.current) setProgressionState(next);
+    if (progressionWritableRef.current) saveProgression(next).catch(() => undefined);
+  }, []);
+
+  /** File one Journal row behind the bell. A row already filed under the same name is not added again. */
+  const recordJournalEvent = useCallback(
+    (event: JournalEvent) => {
+      commitEventLog(
+        appendRefEvent(
+          saveRef.current.eventLog,
+          { category: 'journal', text: event.text, ref: event.ref },
+          Date.now(),
+        ),
+      );
+    },
+    [commitEventLog],
+  );
+
+  /**
+   * Take what a journal rule returned: keep the new journal, and tell the player
+   * once, behind the bell, about whatever it earned. `notice` also shows it in the
+   * sheet the player is in, for something their own action just earned.
+   */
+  const commitProgress = useCallback(
+    (result: ProgressResult, options?: { notice?: boolean }) => {
+      storeProgression(result.state);
+      // The note is about the latest meal: one that earned nothing clears the last one.
+      if (options?.notice && mountedRef.current) {
+        setJournalNotice(describeEarnedNotice(result.earned));
+      }
+      if (result.earned.length === 0) return;
+      const event = describeEarned(result.earned, result.state, Date.now());
+      if (event) recordJournalEvent(event);
+    },
+    [recordJournalEvent, storeProgression],
+  );
+
+  /** What the journal's rules need to know about the game right now. */
+  const progressContext = useCallback(
+    (meals: readonly MealRecord[] = saveRef.current.meals): ProgressContext => ({
+      nowMs: Date.now(),
+      meals,
+      legacyBaseline: saveRef.current.legacyBaseline,
+    }),
+    [],
+  );
+
+  /** Bring the journal up to the clock. `visit` counts today as a day the world was opened. */
+  const advanceProgression = useCallback(
+    (visit: boolean) => {
+      if (!progressionReadyRef.current) return;
+      commitProgress(advance(progressionRef.current, progressContext(), { visit }));
+    },
+    [commitProgress, progressContext],
+  );
 
   /**
    * Crash-proof persistence helper:
@@ -273,11 +376,22 @@ export function useGameController({
       if (next === 'events' || prev === 'events') {
         persist().catch(() => undefined);
       }
+      // Opening the Journal marks what was earned as seen, and keeps the list from
+      // just before so its sheets can still flag what is new.
+      const wasInJournal = prev !== null && JOURNAL_SHEETS.includes(prev);
+      if (next !== null && JOURNAL_SHEETS.includes(next) && !wasInJournal) {
+        if (mountedRef.current) setJournalNewIds(progressionRef.current.unseen);
+        storeProgression(markSeen(progressionRef.current));
+      }
+      // The note about what a meal earned belongs to the Meals sheet it appeared in.
+      if (prev === 'meals' && next !== 'meals' && mountedRef.current) {
+        setJournalNotice(null);
+      }
       if (mountedRef.current) {
         setSheetState(next);
       }
     },
-    [commitEventLog, persist],
+    [commitEventLog, persist, storeProgression],
   );
 
   /**
@@ -557,6 +671,51 @@ export function useGameController({
   }, [applyEnvironment, deriveTarget]);
 
   /**
+   * Read the journal, or build it. A player with no stored journal is credited
+   * for the meals and the world their save already holds, and told so in one row.
+   * A journal that cannot be used is rebuilt the same way: it never blocks the game.
+   */
+  const loadProgression = useCallback(
+    async (isStale: () => boolean) => {
+      // A second read in one session (a retried load, a hot update) keeps the journal in memory.
+      if (progressionReadyRef.current) return;
+      const save = saveRef.current;
+      const world = { seed: save.environment.seed, createdAt: save.environment.createdAt };
+      const read = await readProgression(world).catch(
+        (): Awaited<ReturnType<typeof readProgression>> => ({ status: 'storage' }),
+      );
+      if (isStale() || progressionReadyRef.current) return;
+
+      let next: ProgressionState;
+      if (read.status === 'loaded') {
+        next = read.state;
+      } else {
+        const now = Date.now();
+        const insights = saveRef.current.lastInsights;
+        const credit = creditFromHistory(
+          {
+            world,
+            meals: saveRef.current.meals,
+            legacyBaseline: saveRef.current.legacyBaseline,
+            observation: insights ? observeWorld(insights) : null,
+            worldDay: Math.floor(Math.max(0, now - world.createdAt) / 86_400_000),
+          },
+          now,
+        );
+        next = credit.state;
+        // A journal the device could not read may still be there: leave it alone.
+        progressionWritableRef.current = read.status !== 'storage';
+        if (read.status === 'damaged') recordJournalEvent(JOURNAL_REBUILT_EVENT);
+        if (credit.summary) recordJournalEvent(describeCredit(credit.summary));
+      }
+      progressionReadyRef.current = true;
+      storeProgression(next);
+      commitProgress(advance(next, progressContext()));
+    },
+    [commitProgress, progressContext, recordJournalEvent, storeProgression],
+  );
+
+  /**
    * Read the saved game and bring the title screen up. A save that exists but
    * cannot be opened raises a fatal error and leaves the game on the loading
    * phase, so nothing is written over it until the player chooses what to do.
@@ -598,12 +757,14 @@ export function useGameController({
         }
         attrsRef.current = loaded.session?.attributes ?? deriveTarget();
       }
+      await loadProgression(isStale);
+      if (isStale()) return;
       setPhase('title');
       if (worldReadyRef.current) {
         syncTitlePreview();
       }
     },
-    [deriveTarget, raiseFatalError, setPhase, syncTitlePreview],
+    [deriveTarget, loadProgression, raiseFatalError, setPhase, syncTitlePreview],
   );
 
   useEffect(() => {
@@ -656,11 +817,13 @@ export function useGameController({
       if (next === 'active') {
         bridgeRef.current?.post({ type: 'shell:resume' });
         refreshEnvironment();
+        // A new day or week may have begun while the app was in the background.
+        advanceProgression(phaseRef.current === 'play' || phaseRef.current === 'tour');
       }
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => sub.remove();
-  }, [bridgeRef, persist, refreshEnvironment]);
+  }, [advanceProgression, bridgeRef, persist, refreshEnvironment]);
 
   const onWorldMessage = useCallback(
     (message: WorldToShellMessage) => {
@@ -736,6 +899,13 @@ export function useGameController({
         }
         ingestWorldCallouts(cleanSnapshot.callouts, isPlayOrTour);
 
+        if (isPlayOrTour && progressionReadyRef.current) {
+          // The title preview is not the player's world, so only play counts.
+          commitProgress(
+            worldObserved(progressionRef.current, observeWorld(cleanSnapshot), progressContext()),
+          );
+        }
+
         if (isPlayOrTour) {
           const now = Date.now();
           if (now - lastInsightsPersistRef.current >= AUTOSAVE_INTERVAL_MS) {
@@ -764,11 +934,20 @@ export function useGameController({
         });
       }
     },
-    [ingestWorldCallouts, persist, raiseFatalError, syncPlaySession, syncTitlePreview],
+    [
+      commitProgress,
+      ingestWorldCallouts,
+      persist,
+      progressContext,
+      raiseFatalError,
+      syncPlaySession,
+      syncTitlePreview,
+    ],
   );
 
   const startPlay = useCallback(() => {
     syncPlaySession();
+    advanceProgression(true);
     if (!saveRef.current.onboardingComplete) {
       const clampedStep = Math.max(
         0,
@@ -780,7 +959,7 @@ export function useGameController({
       return;
     }
     setPhase('play');
-  }, [persist, setPhase, syncPlaySession]);
+  }, [advanceProgression, persist, setPhase, syncPlaySession]);
 
   const finishTour = useCallback(() => {
     setPhase('play');
@@ -821,7 +1000,11 @@ export function useGameController({
    * the history, so the bell never shows an effect the Meals sheet no longer does.
    */
   const commitMeals = useCallback(
-    (nextMeals: MealRecord[], mealRows: (log: EventLog) => EventLog = (log) => log) => {
+    (
+      nextMeals: MealRecord[],
+      mealRows: (log: EventLog) => EventLog = (log) => log,
+      progress?: (current: ProgressionState, ctx: ProgressContext) => ProgressResult,
+    ) => {
       if (mountedRef.current) setMeals(nextMeals);
       commitEventLog(
         syncMealEvents(
@@ -830,9 +1013,15 @@ export function useGameController({
           saveRef.current.legacyBaseline,
         ),
       );
+      // The journal's row follows the meal's own, and both are in the save written next.
+      if (progress && progressionReadyRef.current) {
+        commitProgress(progress(progressionRef.current, progressContext(nextMeals)), {
+          notice: true,
+        });
+      }
       applyEnvironment({ meals: nextMeals });
     },
-    [applyEnvironment, commitEventLog],
+    [applyEnvironment, commitEventLog, commitProgress, progressContext],
   );
 
   /** Add a meal to the history. The world eases toward the re-derived attributes. */
@@ -841,8 +1030,11 @@ export function useGameController({
       if (!draft || typeof draft !== 'object') return null;
       const record = createMealRecord(draft, Date.now());
       const nextMeals = appendMeal(saveRef.current.meals, record);
-      commitMeals(nextMeals, (log) =>
-        recordMealLogged(log, nextMeals, saveRef.current.legacyBaseline, record.id, record.at),
+      commitMeals(
+        nextMeals,
+        (log) =>
+          recordMealLogged(log, nextMeals, saveRef.current.legacyBaseline, record.id, record.at),
+        (current, ctx) => mealLogged(current, record, ctx, { visit: true }),
       );
       return record;
     },
@@ -853,10 +1045,13 @@ export function useGameController({
   const correctMeal = useCallback(
     (mealId: string, foodIds: readonly unknown[]): boolean => {
       const food = buildCorrectedFood(Array.isArray(foodIds) ? foodIds : []);
-      if (!food || !saveRef.current.meals.some((meal) => meal.id === mealId)) {
+      const before = saveRef.current.meals.find((meal) => meal.id === mealId);
+      if (!food || !before) {
         return false;
       }
-      commitMeals(replaceMealFood(saveRef.current.meals, mealId, food));
+      const nextMeals = replaceMealFood(saveRef.current.meals, mealId, food);
+      const after = nextMeals.find((meal) => meal.id === mealId) ?? before;
+      commitMeals(nextMeals, undefined, (current, ctx) => mealCorrected(current, before, after, ctx));
       return true;
     },
     [commitMeals],
@@ -864,9 +1059,12 @@ export function useGameController({
 
   const removeMeal = useCallback(
     (mealId: string): boolean => {
-      if (!saveRef.current.meals.some((meal) => meal.id === mealId)) return false;
-      commitMeals(removeMealRecord(saveRef.current.meals, mealId), (log) =>
-        removeMealEvent(log, mealId),
+      const removed = saveRef.current.meals.find((meal) => meal.id === mealId);
+      if (!removed) return false;
+      commitMeals(
+        removeMealRecord(saveRef.current.meals, mealId),
+        (log) => removeMealEvent(log, mealId),
+        (current, ctx) => mealRemoved(current, removed, ctx),
       );
       return true;
     },
@@ -967,7 +1165,12 @@ export function useGameController({
     if (worldReadyRef.current) {
       syncTitlePreview();
     }
-  }, [setFatalError, setPhase, syncTitlePreview]);
+    // The journal has its own key and may be fine even though the save was not.
+    const epoch = resetEpochRef.current;
+    loadProgression(() => !mountedRef.current || epoch !== resetEpochRef.current).catch(
+      () => undefined,
+    );
+  }, [loadProgression, setFatalError, setPhase, syncTitlePreview]);
 
   const resetWorld = useCallback(async () => {
     resetEpochRef.current += 1;
@@ -989,6 +1192,13 @@ export function useGameController({
     attrsRef.current = { ...NEUTRAL_ATTRIBUTES };
     lastEnvironmentSyncRef.current = Date.now();
     clearEventLog();
+    // A new world, not a new player: the journal keeps what was earned.
+    storeProgression(
+      worldReset(progressionRef.current, {
+        seed: empty.environment.seed,
+        createdAt: empty.environment.createdAt,
+      }),
+    );
     setFatalError('save', null);
     setFatalError('world', null);
 
@@ -1000,6 +1210,8 @@ export function useGameController({
       setSettings(empty.settings);
       setInsights(null);
       setStorageWarning(false);
+      setJournalNotice(null);
+      setJournalNewIds([]);
     }
     setSheet(null);
     setPhase('play');
@@ -1030,6 +1242,7 @@ export function useGameController({
     setFatalError,
     setPhase,
     setSheet,
+    storeProgression,
   ]);
 
   return {
@@ -1045,6 +1258,9 @@ export function useGameController({
     eventLog,
     eventsNewSinceSeq,
     clearEventLog,
+    progression,
+    journalNotice,
+    journalNewIds,
     fatalError,
     retryAfterFatalError,
     startNewAfterFailedLoad,

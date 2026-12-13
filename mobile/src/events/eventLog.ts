@@ -11,6 +11,8 @@ export type WorldEventCategory =
   | 'land'
   | 'water'
   | 'time'
+  /** Goals, milestones and ranks from the Journal. */
+  | 'journal'
   | 'system';
 
 export type WorldEvent = {
@@ -78,6 +80,7 @@ const CATEGORIES: readonly WorldEventCategory[] = [
   'land',
   'water',
   'time',
+  'journal',
   'system',
 ];
 

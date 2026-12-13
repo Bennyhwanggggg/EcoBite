@@ -1,5 +1,6 @@
 import type { CameraAction, InsightsSnapshot } from '../bridge/messages';
 import { buildInsightsViewModel } from '../insights/insightsModel';
+import { spacing } from '../theme';
 
 export type HudClockIconKind = 'sun' | 'moon';
 
@@ -33,6 +34,42 @@ export const HUD_ZOOM_CONTROLS: readonly {
   { action: 'zoomIn', symbol: '+', accessibilityLabel: 'Zoom in' },
   { action: 'zoomOut', symbol: '−', accessibilityLabel: 'Zoom out' },
 ] as const;
+
+export type HudDockItemId = 'meals' | 'food' | 'health' | 'insights' | 'journal';
+
+/**
+ * The five places a player can go, left to right. The label under each emblem is
+ * one word, so five fit across a 360pt phone. Screen readers get the full name.
+ */
+export const HUD_DOCK_ITEMS: readonly {
+  id: HudDockItemId;
+  label: string;
+  accessibilityLabel: string;
+}[] = [
+  { id: 'meals', label: 'Meals', accessibilityLabel: 'Meals' },
+  { id: 'food', label: 'Scan', accessibilityLabel: 'Food Scan' },
+  { id: 'health', label: 'Health', accessibilityLabel: 'Health Sync' },
+  { id: 'insights', label: 'Insights', accessibilityLabel: 'Insights' },
+  { id: 'journal', label: 'Journal', accessibilityLabel: 'Journal' },
+] as const;
+
+/** Space between the dock and each side of the screen, and inside the dock's own edge. */
+export const HUD_DOCK_MARGIN = spacing.md;
+export const HUD_DOCK_PADDING = spacing.sm;
+/** Room kept clear on each side of a label inside its slot. */
+export const HUD_DOCK_LABEL_INSET = spacing.xxs;
+
+/**
+ * A dock label never wraps or loses its end. At a large system font on a narrow
+ * phone it shrinks to fit its slot instead, by at most this much.
+ */
+export const HUD_DOCK_LABEL_MIN_SCALE = 0.75;
+
+/** Width each dock item gets on a screen `windowWidth` points wide. */
+export function hudDockSlotWidth(windowWidth: number, itemCount = HUD_DOCK_ITEMS.length): number {
+  const width = Number.isFinite(windowWidth) && windowWidth > 0 ? windowWidth : 390;
+  return (width - 2 * HUD_DOCK_MARGIN - 2 * HUD_DOCK_PADDING) / Math.max(1, itemCount);
+}
 
 export type HudTopBarDensity = 'roomy' | 'regular' | 'compact';
 

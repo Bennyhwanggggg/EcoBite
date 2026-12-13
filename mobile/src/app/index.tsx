@@ -11,12 +11,16 @@ import { HudChrome } from '../ui/HudChrome';
 import { OnboardingTour } from '../ui/OnboardingTour';
 import { TitleScreen } from '../ui/TitleScreen';
 import { EventHistorySheet } from '../ui/sheets/EventHistorySheet';
+import { FieldGuideSheet } from '../ui/sheets/FieldGuideSheet';
 import { FoodSheet } from '../ui/sheets/FoodSheet';
 import { HealthSheet } from '../ui/sheets/HealthSheet';
 import { InsightsSheet } from '../ui/sheets/InsightsSheet';
+import { JournalSheet } from '../ui/sheets/JournalSheet';
 import { MealEntrySheet } from '../ui/sheets/MealEntrySheet';
 import { MealHistorySheet } from '../ui/sheets/MealHistorySheet';
+import { MilestonesSheet } from '../ui/sheets/MilestonesSheet';
 import { SettingsSheet } from '../ui/sheets/SettingsSheet';
+import { UnlocksSheet } from '../ui/sheets/UnlocksSheet';
 
 export default function HomeScreen() {
   const { colors, scheme } = useTheme();
@@ -33,6 +37,9 @@ export default function HomeScreen() {
     insights,
     eventLog,
     eventsNewSinceSeq,
+    progression,
+    journalNotice,
+    journalNewIds,
     fatalError,
     retryAfterFatalError,
     startNewAfterFailedLoad,
@@ -107,6 +114,7 @@ export default function HomeScreen() {
             visible
             meals={meals}
             legacyBaseline={legacyBaseline}
+            journalNotice={journalNotice}
             onClose={() => setSheet(null)}
             onScanMeal={() => setSheet('food')}
             onEnterMeal={() => {
@@ -190,6 +198,40 @@ export default function HomeScreen() {
               resetWorld().catch(() => undefined);
             }}
           />
+        ) : null}
+
+        {sheet === 'journal' ? (
+          <JournalSheet
+            visible
+            progression={progression}
+            meals={meals}
+            onClose={() => setSheet(null)}
+            onOpenMilestones={() => setSheet('milestones')}
+            onOpenFieldGuide={() => setSheet('field-guide')}
+            onOpenUnlocks={() => setSheet('unlocks')}
+          />
+        ) : null}
+
+        {/* The three sheets that open from the Journal close back to it. */}
+        {sheet === 'milestones' ? (
+          <MilestonesSheet
+            visible
+            progression={progression}
+            newIds={journalNewIds}
+            onClose={() => setSheet('journal')}
+          />
+        ) : null}
+
+        {sheet === 'field-guide' ? (
+          <FieldGuideSheet
+            visible
+            progression={progression}
+            onClose={() => setSheet('journal')}
+          />
+        ) : null}
+
+        {sheet === 'unlocks' ? (
+          <UnlocksSheet visible progression={progression} onClose={() => setSheet('journal')} />
         ) : null}
 
         {sheet === 'events' ? (

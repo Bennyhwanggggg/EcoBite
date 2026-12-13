@@ -14,6 +14,7 @@ export const EVENT_CATEGORY_LABELS: Record<WorldEventCategory, string> = {
   land: 'Land stress',
   water: 'Water quality',
   time: 'While you were away',
+  journal: 'Journal',
   system: 'App',
 };
 

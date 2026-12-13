@@ -1,0 +1,165 @@
+# Rewards and the Journal
+
+How EcoBite rewards a player: weekly goals, one-off milestones, a rank, a field guide, and what each rank unlocks for their world. Why it is shaped this way is in the research summary at the end. The code is in [`mobile/src/progression/`](../mobile/src/progression/).
+
+This page describes what is built. Placing unlocked items in the world is designed and not built yet: see [What is not built yet](#what-is-not-built-yet).
+
+## Rules that hold everywhere
+
+1. **Nothing earned is taken away.** Rings, ranks, unlocks and milestones only grow. Removing a meal lowers the counts it fed and leaves what was already earned.
+2. **No streaks.** Goals run Monday to Sunday with slack built in ("on 4 days", never "every day"). A missed day or week costs nothing and is not mentioned.
+3. **No food is graded.** There are no calories, weights, colours or scores for a meal. A heavier meal is simply not counted toward the one goal about lighter plates. Nothing is deducted for it.
+4. **Rewards come from what the player does and what their world does.** Logging meals, steady weeks, variety, diet over time, and the world's animals and forest. Nothing is bought, random, or timed to an appointment.
+5. **Events go behind the bell.** Whatever one action earns is one row in the event history, category `Journal`. Nothing pops up over the world. The reward for a meal is also shown as a note at the top of the Meals sheet the player lands on.
+6. **The Journal never blocks the game.** It has its own storage key. If it cannot be read it is rebuilt from the save.
+
+## The pieces
+
+| Piece | What it is |
+| --- | --- |
+| Ring | The unit of progress. A growth ring. |
+| Weekly goal | Three a week, one ring each, all optional. |
+| Milestone | A one-off achievement, one to three rings. |
+| Steward rank | Set by total rings. Each rank unlocks two items and more places. |
+| Place | A slot for one placed item in the world. Not usable yet. |
+| Field guide | A page per animal species recorded in the player's world. |
+
+### Ranks
+
+| Rank | Rings | Places | Unlocks |
+| --- | --- | --- | --- |
+| Visitor | 0 | 0 | |
+| Seed Sower | 2 | 1 | Wildflower patch, Stone cairn |
+| Path Finder | 6 | 2 | Birch sapling, Log pile |
+| Grove Keeper | 12 | 3 | Oak sapling, Nest box |
+| Pond Warden | 20 | 4 | Reed bed, Jetty |
+| Meadow Ranger | 30 | 5 | Berry bush, Beehive |
+| Forest Guardian | 44 | 6 | Pine sapling, Lookout hide |
+| Biosphere Steward | 62 | 8 | Willow, Lighthouse |
+| Planet Elder | 84 | 10 | |
+
+Past Planet Elder, every 20 rings adds a place, up to 12. The first meal is worth two rings, so a new player reaches Seed Sower in their first session.
+
+### Weekly goals
+
+The week is Monday to Sunday in the phone's local time. The goal in each slot is fixed by the week's number, so nothing random is stored.
+
+| Slot | Goal | Done when |
+| --- | --- | --- |
+| Rhythm, every week | Steady week | Meals logged on 4 different days |
+| Plate, rotating | World-friendly plates | 5 world-friendly meals logged |
+| | Wide menu | 6 different foods logged |
+| | Full days | 2 or more meals logged on 3 days |
+| World, rotating | Lively days | 110 or more animals seen alive on 3 days |
+| | Green days | Forest seen covering 18% or more of the home patch on 3 days |
+| | Field visits | The world opened on 4 days |
+| World, swapped in | Turn the tide | Balance seen 3 points above where the week began |
+
+Turn the tide replaces Lively days or Green days when the week's first look at the world shows that goal is out of reach (fewer than 110 animals, or under 18% forest). A player whose world is strained gets a goal they can reach from there.
+
+"Seen" means while the app is open in Play. A day counts once.
+
+**World-friendly meal.** A meal whose own effect is lighter than the balanced reference plate: summed over land use, water draw, wildlife pressure and pollution (lower is lighter) and recovery (higher is lighter), it beats the balanced plate by 0.05 (`mealScore.ts`). With today's food profiles that is the salads, legumes and vegetable dishes, 30 of the 144 foods on their own, and any mixed meal that leans that way. A meal the app could not identify counts as a balanced plate: it counts for logging and is neither friendly nor unfriendly.
+
+### Milestones
+
+Thirty-six can be earned today.
+
+| Group | Milestones (rings) |
+| --- | --- |
+| Logging | First meal (2). 10, 25 meals (1 each). 50, 100 meals (2 each). 250 meals (3) |
+| Variety | 10, 25 foods (1 each). 50 foods (2). Both ways: one meal by photo and one by hand (1) |
+| Diet over time | 10, 50, 150 world-friendly meals (1, 2, 3). Lighter week, Lighter month: 7 and 30 days on which the meals that shape the world now, taken together, are lighter than the balanced plate, with at least 3 meals counting (2, 3) |
+| Rhythm | 1, 4, 12, 26 steady weeks, not necessarily in a row (1, 2, 3, 3). 30, 100 logging days (1, 2). Welcome back: a meal after 7 or more days without one (1) |
+| Your world | World 7, 30, 100 days old (1, 2, 3). Lively world: 110 animals (1). Teeming world: 135 animals (2). 7, 30 lively days (1, 3). Deep forest: 25% forest (2). 7 deep forest days (2). Recovery: a lively world that fell to 105 animals or fewer is back at 110 (2). Clear pond: back to Oxygenated after a low-oxygen watch (1) |
+| Field guide | 10 settled (1). All settled (2). All established (3) |
+
+Three more, for spotting animals by tapping them, are defined and hidden until the world can report a tap.
+
+Until a meal has been logged in a world, that world's condition is not the player's doing and earns nothing. Visits and the field guide count from the start.
+
+### Why animals and forest, and not the balance word
+
+The HUD's balance word stays "Thriving" (68% and up) for every diet a player can log. A week of red meat at every meal reads 80% to 88%, and a week of plants 91% to 95%. So the word cannot carry a goal. Animals alive and forest cover do move with the diet. A week in, with the world opened once a day, on the first world's seed and one other:
+
+| Diet | Animals | Forest |
+| --- | --- | --- |
+| Plant-forward | 142 to 143 | 28% to 30% |
+| Balanced reference | 126 to 130 | 20% |
+| Red meat every meal | 99 to 100 | 13% to 16% |
+
+A world opened less often settles a few animals lower (balanced about 122, plant-forward 134 to 137), which is why the lines sit clear of both: lively at 110, teeming at 135, green at 18% forest, deep forest at 25%.
+
+`src/__tests__/fuzz/worldCalibrationFuzz.test.ts` plays those three diets for a week on two seeds, in the real simulation, and fails if the lines stop separating them. They will need moving when the world gains species: change the constants in `catalog.ts`, do not loosen the test.
+
+### Field guide
+
+A page for each animal species recorded in the player's world, grouped by habitat. The roster comes from the species the world reports, so a species the app has no entry for still gets a page.
+
+| Stamp | Earned when |
+| --- | --- |
+| Recorded | The species is present |
+| Settled | Present on 7 days the player visited |
+| Established | Present on 30 days the player visited |
+| Spotted | The player tapped one in the world. Not built yet |
+
+A species the world can no longer feed stops counting days until it returns.
+
+## Where it lives
+
+- **Dock.** A fifth item, Journal. The five labels are one word each (Meals, Scan, Health, Insights, Journal), with the full names kept for screen readers, so five fit on a 360pt phone. A label never wraps: at a large system font it shrinks to fit, by at most a quarter.
+- **Sheets.** `JournalSheet` (rank, this week, record), and from it `MilestonesSheet`, `FieldGuideSheet` and `UnlocksSheet`. Each closes back to the Journal.
+- **Bell.** Category `journal` in the event log.
+- **Meals sheet.** A note at the top, once, for what the meal just logged earned.
+- **Settings.** The reset notice says the Journal keeps what was earned.
+
+## Storage
+
+Key `ecobite:progression`, apart from the game save (`persistence/progressionStore.ts`). JSON, version 1.
+
+- `lifetime`: meals, foods, logging days, steady weeks, lighter days, visits. Survives a world reset.
+- `week`: the current week's key, its world goal, and the days counted toward world goals. Goals that depend on meals are worked out from the meal history each time, so a corrected or removed meal shows at once.
+- `worldRecord`: the world's age, lively and deep forest days, peaks, and the field guide. Belongs to one world.
+- `milestones`: id, when, and whether it was credited from history.
+- Rank, places and the unlock list are worked out from rings and are not stored.
+
+**A world reset** keeps everything earned (rings, rank, unlocks, every milestone) and starts `worldRecord` again.
+
+**Credit for history.** A player with a save and no journal gets one built on first launch: their saved meals are replayed through the same rules, each at the time it was logged, and the world adds its age and what it shows now. They hold exactly what those meals would have earned. What the save cannot show (which days the world was lively) is not invented. Credited milestones are marked as such, nothing is flagged as new, and one row behind the bell says what was credited.
+
+**Damage.** A stored journal that is not usable is rebuilt the same way, with a row that says so. A journal the device could not read at all is left untouched for the session.
+
+## Extending it
+
+- **A new milestone or goal:** add it to `catalog.ts`. Ids are saved, so never reuse or rename one. An id a build does not know is dropped on load, so its rings stop counting.
+- **A new unlock:** add it to `UNLOCKS` with a rank. An unlock's `effect` is `place` today. `species` is reserved for "this species may arrive once earned": the type and the Unlocks sheet accept it, and nothing in the world acts on it.
+- **Thresholds:** `LIVELY_ANIMALS`, `TEEMING_ANIMALS`, `GREEN_FOREST_PCT`, `DEEP_FOREST_PCT` in `catalog.ts`, checked against the simulation by the calibration fuzz test.
+
+## What is not built yet
+
+- **Placing.** The Unlocks sheet lists what each rank has earned and says placing arrives later. The design keeps placed items as the player's own layer: the generated world never changes because of them, they feed nothing back into the simulation, and a planting is checked by the same ground rules as generated plants.
+- **Spotted** stamps and milestones, which need the world to report a tapped animal.
+- **A celebration animation** and a tour step for the Journal.
+
+## Tests
+
+| Suite | Enforces |
+| --- | --- |
+| `src/progression/*.test.ts` | The rules: goals, week rollover, milestones, ranks, removal and correction, world readings, recovery, credit, wording, view models |
+| `src/persistence/progressionStore.test.ts` | Own key, single-flight writes, disk-full, sanitising, another world's journal |
+| `src/state/journalController.test.tsx` | The controller: first meal, credit once, rebuild, unreadable journal left alone, preview not counted, reset, week rollover, welcome back |
+| `src/ui/sheets/JournalSheets.test.tsx`, `src/ui/HudChrome.test.tsx` | Every sheet and the five-item dock, in light and dark, at 360, 390 and 430pt |
+| `src/__tests__/fuzz/progressionFuzz.test.ts` | 12,000 random steps: rings, ranks and milestones never fall, nothing is earned twice, stored journals come back as saved, damaged ones never throw |
+| `src/__tests__/fuzz/worldCalibrationFuzz.test.ts` | The world thresholds against a week of real simulation on three diets |
+| `src/__tests__/journeys/mobileUserJourneys.test.tsx`, Journey 14 | New player to first rank, the note in Meals, the bell row, every sheet, dark theme, relaunch, world reset |
+| `src/__tests__/journeys/dockFitJourney.test.ts` | Dock label widths measured in a browser with the bundled font, at the largest HUD text size |
+
+## Research behind it
+
+The full review, with sources, is kept with the project documents. In short:
+
+- Logging and returning are the behaviours with evidence behind them. A photo food-logging app kept 2.58% of 189,770 downloads active (Helander et al. 2014, <https://doi.org/10.2196/jmir.3084>).
+- A broken streak lowers engagement (Silverman and Barasch 2023, <https://doi.org/10.1093/jcr/ucac029>), a missed day does not harm a habit (Lally et al. 2010, <https://doi.org/10.1002/ejsp.674>), and goals with slack are pursued longer (Sharif and Shu 2017, <https://doi.org/10.1509/jmr.15.0231>).
+- A living display tied to a health behaviour should encourage and not punish (Lin et al. 2006, <https://doi.org/10.1007/11853565_16>; Consolvo et al. 2008, <https://doi.org/10.1145/1409635.1409644>).
+- Calorie tracking and food guilt are linked with disordered eating and worse outcomes (Levinson et al. 2017, <https://doi.org/10.1016/j.eatbeh.2017.08.003>; Kuijer and Boyce 2014, <https://doi.org/10.1016/j.appet.2013.11.013>).
+- Points alone raise activity and not interest. Feedback that informs, and things the player builds, do better (Mekler et al. 2017, <https://doi.org/10.1016/j.chb.2015.08.048>; Norton et al. 2012, <https://doi.org/10.1016/j.jcps.2011.08.002>).

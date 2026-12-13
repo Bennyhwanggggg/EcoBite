@@ -32,6 +32,15 @@ vi.mock('react-native-safe-area-context', () => ({
 vi.mock('react-native-svg', () => buildSvgMockModule());
 
 const { HudChrome } = await import('./HudChrome');
+const { themes } = await import('../theme');
+const { ThemeContext } = await import('../theme/ThemeContext');
+const {
+  HUD_DOCK_ITEMS,
+  HUD_DOCK_LABEL_INSET,
+  HUD_DOCK_LABEL_MIN_SCALE,
+  hudDockSlotWidth,
+} = await import('./hudModel');
+const { touch } = await import('../theme');
 
 const snapshot: InsightsSnapshot = {
   simTime: 360,
@@ -161,7 +170,72 @@ describe('HudChrome top bar and notification bell', () => {
       'Food Scan',
       'Health Sync',
       'Insights',
+      'Journal',
     ]);
+  });
+
+  it.each(['light', 'dark'] as const)(
+    'fits five dock items from 360pt up in the %s theme, the Journal last',
+    async (scheme) => {
+      const colors = themes[scheme];
+      for (const width of [360, 390, 430]) {
+        windowWidth = width;
+        opened.length = 0;
+        hud = await mountMobileElement(
+          React.createElement(
+            ThemeContext.Provider,
+            { value: { scheme, colors, preference: scheme, setPreference: () => undefined } },
+            React.createElement(HudChrome, {
+              insights: snapshot,
+              eventLog: createEmptyEventLog(),
+              onControlCamera: () => undefined,
+              onOpen: (sheet) => {
+                opened.push(sheet);
+              },
+            }),
+          ),
+        );
+        const journal = hud.findByLabel('Journal')!;
+        const dock = journal.parentElement!;
+        // The dock is drawn from the theme in use, and holds exactly the five items.
+        expect(dock.getAttribute('data-bg')).toBe(colors.surface.hud);
+        const items = Array.from(dock.children);
+        expect(items.map((el) => el.getAttribute('aria-label'))).toEqual([
+          'Meals',
+          'Food Scan',
+          'Health Sync',
+          'Insights',
+          'Journal',
+        ]);
+        // One word under each emblem, in the theme's ink. Screen readers keep the full name.
+        expect(items.map((el) => el.textContent)).toEqual(['Meals', 'Scan', 'Health', 'Insights', 'Journal']);
+        for (const item of items) {
+          expect(item.querySelector('svg')).not.toBeNull();
+          expect(item.querySelector('span')!.getAttribute('data-color')).toBe(colors.text.primary);
+        }
+        // Each item's slot is wide enough for its emblem, which is the touch target.
+        expect(hudDockSlotWidth(width)).toBeGreaterThanOrEqual(touch.min + 2 * HUD_DOCK_LABEL_INSET);
+
+        for (const item of HUD_DOCK_ITEMS) {
+          expect(await hud.pressByLabel(item.accessibilityLabel)).toBe(true);
+        }
+        expect(opened).toEqual(['meals', 'food', 'health', 'insights', 'journal']);
+        await hud.unmount();
+        hud = null;
+      }
+    },
+  );
+
+  it('gives each of the five dock items 64pt on a 360pt phone and lets a label shrink, never wrap', () => {
+    expect(HUD_DOCK_ITEMS).toHaveLength(5);
+    expect(hudDockSlotWidth(360)).toBe(64);
+    expect(hudDockSlotWidth(390)).toBe(70);
+    expect(hudDockSlotWidth(430)).toBe(78);
+    expect(hudDockSlotWidth(Number.NaN)).toBe(70);
+    expect(HUD_DOCK_LABEL_MIN_SCALE).toBeGreaterThanOrEqual(0.7);
+    expect(HUD_DOCK_LABEL_MIN_SCALE).toBeLessThan(1);
+    // Every visible label is a single word: nothing to wrap.
+    expect(HUD_DOCK_ITEMS.every((item) => /^[A-Z][a-z]+$/.test(item.label))).toBe(true);
   });
 
   it('always shows balance %, creature count, local time and elapsed days, whatever the width', async () => {
