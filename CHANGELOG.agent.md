@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Have predators chase, prey flee, and plant eaters walk to the plants they eat (49 files) (PR #65)
+
+- **What:** Have predators chase, prey flee, and plant eaters walk to the plants they eat (49 files)
+- **Why:** **Not to be merged yet.** It merges in the world-bundle queue after #64, #68 with #66, and #71.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (47), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Run the ecosystem step on a worker that keeps the session (14 files) (PR #71)
 
 - **What:** Run the ecosystem step on a worker that keeps the session (14 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files)
 - **Why:** Refactors the 1,820-line monolithic `mobile/world/src/render/speciesModels.ts` into a thin `= 14` sculpted child meshes per species, finite geometry & hierarchy world matrices across `locoPhase` / `idlePhase` sweeps, zero foot-slip when sta
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (11). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Calibrate realistic species locomotion kinematics and real-world simulation time (22 files) (PR #17)
-
-- **What:** Calibrate realistic species locomotion kinematics and real-world simulation time (22 files)
-- **Why:** Replaces EcoBite's uniform greybox animal velocities, continuous sliding motion, and fixed `1/60` frame counter with **biologically calibrated multi-tier species locomotion kinematics** across all EcoBite fauna (`11` inland terrestrial/fres
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
 
