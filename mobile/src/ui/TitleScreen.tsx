@@ -1,10 +1,20 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { InsightsSnapshot } from '../bridge/messages';
 import { buildInsightsViewModel } from '../insights/insightsModel';
-import { colors, fonts, radii, spacing, touch } from '../theme/tokens';
+import {
+  borderWidth,
+  colors,
+  elevation,
+  fontScaleLimit,
+  radii,
+  spacing,
+} from '../theme';
 import { LeafPairIcon, PawIcon, SproutCrestIcon } from './Icons';
+import { AppText, Button } from './kit';
+import { balanceTone } from './statusTone';
 
 type Props = {
   onPlay: () => void;
@@ -21,13 +31,7 @@ export function TitleScreen({ onPlay, hasSavedWorld, insights }: Props) {
   const insets = useSafeAreaInsets();
   const vm = buildInsightsViewModel(insights);
   const ctaLabel = hasSavedWorld ? 'Continue World' : 'Enter Ecosystem';
-
-  const statusTone =
-    vm.health.status === 'Thriving'
-      ? colors.meadow
-      : vm.health.status === 'Balanced'
-        ? colors.sand
-        : colors.coral;
+  const statusTone = balanceTone(vm.health.status);
 
   return (
     <View
@@ -35,83 +39,112 @@ export function TitleScreen({ onPlay, hasSavedWorld, insights }: Props) {
       style={styles.root}
       accessibilityLabel="EcoBite title screen"
     >
-      {/* Subtle atmospheric top sky mist + bottom earthy vignette — never blocks touches */}
-      <View pointerEvents="none" style={styles.topAtmosphere} />
-      <View pointerEvents="none" style={styles.topAtmosphereSoft} />
-      <View pointerEvents="none" style={styles.bottomVignette} />
+      {/* Paper wash behind the wordmark, fading into the world; never blocks touches */}
+      <View pointerEvents="none" style={styles.topVeil}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
+          <Defs>
+            <LinearGradient id="titleVeil" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={colors.surface.sheet} stopOpacity={0.94} />
+              <Stop offset="0.62" stopColor={colors.surface.sheet} stopOpacity={0.8} />
+              <Stop offset="1" stopColor={colors.surface.sheet} stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="1" height="1" fill="url(#titleVeil)" />
+        </Svg>
+      </View>
 
       <View
         pointerEvents="box-none"
         style={[
           styles.content,
           {
-            paddingTop: insets.top + spacing.lg,
-            paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.md,
+            paddingTop: insets.top + spacing.xl,
+            paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.lg,
           },
         ]}
       >
-        {/* Top expressive brand block + live ecosystem status pill */}
+        {/* Brand block + live ecosystem status pill */}
         <View pointerEvents="none" style={styles.headerBlock}>
           <View style={styles.crestBadge}>
-            <SproutCrestIcon size={20} color={colors.moss} />
-            <Text style={styles.crestLabel}>LIVING BIOSPHERE</Text>
+            <SproutCrestIcon size={18} color={colors.tone.good.fg} />
+            <AppText variant="overline" tone="good" maxFontSizeMultiplier={fontScaleLimit.hud}>
+              LIVING BIOSPHERE
+            </AppText>
           </View>
 
           <View style={styles.wordmarkRow}>
-            <Text style={styles.brandEco}>Eco</Text>
-            <Text style={styles.brandBite}>Bite</Text>
+            <AppText
+              variant="wordmark"
+              color={colors.brand.eco}
+              maxFontSizeMultiplier={fontScaleLimit.wordmark}
+              style={styles.wordmark}
+            >
+              Eco
+            </AppText>
+            <AppText
+              variant="wordmark"
+              color={colors.brand.bite}
+              maxFontSizeMultiplier={fontScaleLimit.wordmark}
+              style={styles.wordmark}
+            >
+              Bite
+            </AppText>
             <View style={styles.wordmarkSprout}>
-              <SproutCrestIcon size={22} color={colors.leaf} />
+              <SproutCrestIcon size={24} color={colors.tone.good.solid} />
             </View>
           </View>
 
-          <Text style={styles.tagline}>
+          <AppText variant="heading" align="center" style={styles.tagline}>
             Watch your bites reshape a living world.
-          </Text>
+          </AppText>
 
-          {/* Refined live ecosystem telemetry pill */}
           <View style={styles.livePill}>
-            <View style={[styles.liveDot, { backgroundColor: statusTone }]} />
-            <PawIcon size={13} color={colors.meadow} />
-            <Text style={styles.livePillPrimary}>
+            <View style={[styles.liveDot, { backgroundColor: colors.tone[statusTone].solid }]} />
+            <PawIcon size={14} color={colors.tone.good.fg} />
+            <AppText variant="numeric" maxFontSizeMultiplier={fontScaleLimit.hud}>
               {vm.hasWorldData
                 ? `${vm.totalWildlife} Wildlife`
                 : 'Live Diorama'}
-            </Text>
-            <Text style={styles.liveDivider}>·</Text>
-            <Text style={[styles.liveHealthBadge, { color: statusTone }]}>
+            </AppText>
+            <AppText variant="numeric" tone="secondary">
+              ·
+            </AppText>
+            <AppText
+              variant="numeric"
+              tone={vm.hasWorldData ? statusTone : 'secondary'}
+              maxFontSizeMultiplier={fontScaleLimit.hud}
+            >
               {vm.hasWorldData
                 ? `${vm.health.status} ${vm.health.score}%`
                 : 'Awakening…'}
-            </Text>
+            </AppText>
           </View>
         </View>
 
         {/* Center viewport stays completely open so terrestrial, aquatic, amphibious & sky wildlife shine */}
         <View pointerEvents="none" style={styles.spacer} />
 
-        {/* Bottom tactile CTA panel */}
         <View pointerEvents="box-none" style={styles.bottomCluster}>
-          <Pressable
+          <Button
+            label={ctaLabel}
+            size="lg"
+            leadingIcon={LeafPairIcon}
+            trailingIcon={LeafPairIcon}
             onPress={onPlay}
-            accessibilityRole="button"
-            accessibilityLabel={ctaLabel}
             accessibilityHint="Enters the interactive 3D biosphere"
-            style={({ pressed }) => [
-              styles.playButton,
-              pressed && styles.playButtonPressed,
-            ]}
-          >
-            <View style={styles.playInnerGlow}>
-              <LeafPairIcon size={20} color={colors.meadow} />
-              <Text style={styles.playLabel}>{ctaLabel}</Text>
-              <LeafPairIcon size={20} color={colors.meadow} />
-            </View>
-          </Pressable>
+            style={styles.playButton}
+          />
 
-          <Text pointerEvents="none" style={styles.touchHint}>
-            Drag & pinch the live world · Single autosave active
-          </Text>
+          <View pointerEvents="none" style={styles.hintPill}>
+            <AppText
+              variant="captionStrong"
+              tone="secondary"
+              align="center"
+              maxFontSizeMultiplier={fontScaleLimit.hud}
+            >
+              Drag & pinch the live world · Single autosave active
+            </AppText>
+          </View>
         </View>
       </View>
     </View>
@@ -123,176 +156,87 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     zIndex: 20,
   },
-  topAtmosphere: {
+  topVeil: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: '34%',
-    backgroundColor: 'rgba(215, 232, 242, 0.78)',
-  },
-  topAtmosphereSoft: {
-    position: 'absolute',
-    top: '24%',
-    left: 0,
-    right: 0,
-    height: '16%',
-    backgroundColor: 'rgba(215, 232, 242, 0.34)',
-  },
-  bottomVignette: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '24%',
-    backgroundColor: 'rgba(22, 39, 30, 0.48)',
+    height: '46%',
   },
   content: {
     flex: 1,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.xl,
     justifyContent: 'space-between',
   },
   headerBlock: {
     alignItems: 'center',
-    gap: 8,
-    marginTop: spacing.xs,
+    gap: spacing.sm,
   },
   crestBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    gap: spacing.xs + 2,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 1,
     borderRadius: radii.pill,
-    backgroundColor: 'rgba(242, 246, 243, 0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(47, 107, 79, 0.24)',
-  },
-  crestLabel: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10.5,
-    letterSpacing: 1.4,
-    color: colors.moss,
+    backgroundColor: colors.surface.card,
+    borderWidth: borderWidth.regular,
+    borderColor: colors.tone.good.border,
   },
   wordmarkRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'center',
-    marginTop: 2,
   },
-  brandEco: {
-    fontFamily: fonts.display,
-    fontSize: 54,
-    lineHeight: 60,
-    color: colors.mossDark,
-    letterSpacing: -0.8,
-    textShadowColor: 'rgba(242, 246, 243, 0.85)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
-  },
-  brandBite: {
-    fontFamily: fonts.display,
-    fontSize: 54,
-    lineHeight: 60,
-    color: colors.earth,
-    letterSpacing: -0.8,
-    textShadowColor: 'rgba(242, 246, 243, 0.85)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
+  wordmark: {
+    textShadowColor: colors.brand.outline,
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 0,
   },
   wordmarkSprout: {
-    marginLeft: 2,
-    transform: [{ translateY: -18 }],
+    marginLeft: spacing.xxs,
+    transform: [{ translateY: -22 }],
   },
   tagline: {
-    fontFamily: fonts.displaySoft,
-    fontSize: 16.5,
-    lineHeight: 23,
-    color: colors.ink,
-    textAlign: 'center',
-    maxWidth: 295,
-    textShadowColor: 'rgba(242, 246, 243, 0.8)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    maxWidth: 300,
   },
   livePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginTop: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    gap: spacing.sm - 1,
+    marginTop: spacing.xs + 2,
+    paddingHorizontal: spacing.lg - 2,
+    paddingVertical: spacing.sm,
     borderRadius: radii.pill,
-    backgroundColor: colors.glassDark,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
+    backgroundColor: colors.surface.hud,
+    borderWidth: borderWidth.regular,
+    borderColor: colors.border.hud,
+    ...elevation.floating,
   },
   liveDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-  },
-  livePillPrimary: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12.5,
-    color: colors.mist,
-    fontVariant: ['tabular-nums'],
-  },
-  liveDivider: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    color: 'rgba(242, 246, 243, 0.45)',
-  },
-  liveHealthBadge: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12.5,
-    fontVariant: ['tabular-nums'],
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    borderWidth: borderWidth.hairline,
+    borderColor: colors.border.strong,
   },
   spacer: {
     flex: 1,
   },
   bottomCluster: {
     alignItems: 'center',
-    gap: 10,
+    gap: spacing.md,
   },
   playButton: {
     alignSelf: 'stretch',
-    minHeight: touch.min + 14,
-    borderRadius: radii.lg,
-    backgroundColor: colors.mossOlive,
-    borderWidth: 2,
-    borderColor: colors.goldBorder,
-    shadowColor: '#0C1A12',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.32,
-    shadowRadius: 12,
-    elevation: 6,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
+    ...elevation.floating,
   },
-  playButtonPressed: {
-    transform: [{ scale: 0.985 }],
-    opacity: 0.93,
-  },
-  playInnerGlow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  playLabel: {
-    fontFamily: fonts.display,
-    fontSize: 21,
-    color: colors.mist,
-    letterSpacing: 0.3,
-  },
-  touchHint: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12,
-    color: 'rgba(242, 246, 243, 0.88)',
-    textAlign: 'center',
-    textShadowColor: 'rgba(0, 0, 0, 0.45)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+  hintPill: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 1,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface.hud,
+    borderWidth: borderWidth.hairline,
+    borderColor: colors.border.hud,
   },
 });

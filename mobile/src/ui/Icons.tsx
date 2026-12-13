@@ -4,10 +4,11 @@ import type { HabitatDomainId } from '../insights/insightsModel';
 
 type IconProps = {
   size?: number;
-  color?: string;
+  /** A colour token from `theme`. Icons have no colour of their own. */
+  color: string;
 };
 
-export function LeafPairIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
+export function LeafPairIcon({ size = 20, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -28,7 +29,7 @@ export function LeafPairIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
   );
 }
 
-export function SproutCrestIcon({ size = 22, color = '#5FA86B' }: IconProps) {
+export function SproutCrestIcon({ size = 22, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -57,7 +58,7 @@ export function SproutCrestIcon({ size = 22, color = '#5FA86B' }: IconProps) {
   );
 }
 
-export function FoodScanIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
+export function FoodScanIcon({ size = 20, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -82,7 +83,7 @@ export function FoodScanIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
   );
 }
 
-export function HeartLeafIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
+export function HeartLeafIcon({ size = 20, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -102,7 +103,7 @@ export function HeartLeafIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
   );
 }
 
-export function ChartBarsIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
+export function ChartBarsIcon({ size = 20, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Rect x={4.5} y={13} width={3.6} height={6.5} rx={1.2} stroke={color} strokeWidth={1.8} />
@@ -112,7 +113,7 @@ export function ChartBarsIcon({ size = 20, color = '#F2F6F3' }: IconProps) {
   );
 }
 
-export function GearIcon({ size = 18, color = '#F2F6F3' }: IconProps) {
+export function GearIcon({ size = 18, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx={12} cy={12} r={3.4} stroke={color} strokeWidth={1.8} />
@@ -126,7 +127,7 @@ export function GearIcon({ size = 18, color = '#F2F6F3' }: IconProps) {
   );
 }
 
-export function BellIcon({ size = 19, color = '#F2F6F3' }: IconProps) {
+export function BellIcon({ size = 19, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -145,7 +146,7 @@ export function BellIcon({ size = 19, color = '#F2F6F3' }: IconProps) {
   );
 }
 
-export function PineTreeIcon({ size = 15, color = '#A8C96B' }: IconProps) {
+export function PineTreeIcon({ size = 15, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polygon
@@ -159,7 +160,7 @@ export function PineTreeIcon({ size = 15, color = '#A8C96B' }: IconProps) {
   );
 }
 
-export function WaterDropIcon({ size = 15, color = '#3A8BB8' }: IconProps) {
+export function WaterDropIcon({ size = 15, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -172,7 +173,7 @@ export function WaterDropIcon({ size = 15, color = '#3A8BB8' }: IconProps) {
   );
 }
 
-export function MountainIcon({ size = 15, color = '#D7E8F2' }: IconProps) {
+export function MountainIcon({ size = 15, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Polygon
@@ -185,7 +186,7 @@ export function MountainIcon({ size = 15, color = '#D7E8F2' }: IconProps) {
   );
 }
 
-export function VolcanoIcon({ size = 15, color = '#E07A5F' }: IconProps) {
+export function VolcanoIcon({ size = 15, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -204,7 +205,7 @@ export function VolcanoIcon({ size = 15, color = '#E07A5F' }: IconProps) {
   );
 }
 
-export function PawIcon({ size = 15, color = '#A8C96B' }: IconProps) {
+export function PawIcon({ size = 15, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx={7.2} cy={8.5} r={1.8} fill={color} />
@@ -218,7 +219,7 @@ export function PawIcon({ size = 15, color = '#A8C96B' }: IconProps) {
   );
 }
 
-export function SunCycleIcon({ size = 15, color = '#E8C547' }: IconProps) {
+export function SunCycleIcon({ size = 15, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx={12} cy={12} r={4.2} stroke={color} strokeWidth={1.8} />
@@ -232,7 +233,7 @@ export function SunCycleIcon({ size = 15, color = '#E8C547' }: IconProps) {
   );
 }
 
-export function MoonCrescentIcon({ size = 15, color = '#A8D0E6' }: IconProps) {
+export function MoonCrescentIcon({ size = 15, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -248,7 +249,7 @@ export function MoonCrescentIcon({ size = 15, color = '#A8D0E6' }: IconProps) {
   );
 }
 
-export function CompassResetIcon({ size = 16, color = '#F2F6F3' }: IconProps) {
+export function CompassResetIcon({ size = 16, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx={12} cy={12} r={8} stroke={color} strokeWidth={1.75} />
@@ -258,7 +259,7 @@ export function CompassResetIcon({ size = 16, color = '#F2F6F3' }: IconProps) {
   );
 }
 
-export function CameraShutterIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
+export function CameraShutterIcon({ size = 20, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -272,21 +273,7 @@ export function CameraShutterIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
   );
 }
 
-export function LockLinkIcon({ size = 16, color = '#5C534C' }: IconProps) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x={5.5} y={11} width={13} height={9.5} rx={2.2} stroke={color} strokeWidth={1.8} />
-      <Path
-        d="M8.5 11V8C8.5 6.1 10.1 4.5 12 4.5C13.9 4.5 15.5 6.1 15.5 8V11"
-        stroke={color}
-        strokeWidth={1.8}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-export function ArrowRightIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+export function ArrowRightIcon({ size = 18, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -303,11 +290,11 @@ export function ArrowRightIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
 export function DomainHabitatIcon({
   domain,
   size = 17,
-  color = '#2F6B4F',
+  color,
 }: {
   domain: HabitatDomainId;
   size?: number;
-  color?: string;
+  color: string;
 }) {
   if (domain === 'water') {
     return (
@@ -351,7 +338,7 @@ export function DomainHabitatIcon({
   return <PawIcon size={size} color={color} />;
 }
 
-export function PencilNoteIcon({ size = 18, color = '#2F6B4F' }: IconProps) {
+export function PencilNoteIcon({ size = 18, color }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -361,6 +348,77 @@ export function PencilNoteIcon({ size = 18, color = '#2F6B4F' }: IconProps) {
         strokeLinejoin="round"
       />
       <Path d="M14 7L17 10" stroke={color} strokeWidth={1.85} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/** A filled triangle for "went up" or "went down". Pair it with a signed number. */
+export function TrendArrowIcon({
+  direction,
+  size = 10,
+  color,
+}: IconProps & { direction: 'up' | 'down' }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 12 12">
+      <Polygon
+        points={direction === 'up' ? '6,1.5 11,10 1,10' : '1,2 11,2 6,10.5'}
+        fill={color}
+        stroke={color}
+        strokeWidth={1}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function CheckIcon({ size = 14, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M5 12.5L10 17.5L19.5 7"
+        stroke={color}
+        strokeWidth={3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function CloseIcon({ size = 14, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6 6L18 18M18 6L6 18"
+        stroke={color}
+        strokeWidth={3}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function AlertIcon({ size = 20, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 5V14" stroke={color} strokeWidth={3.2} strokeLinecap="round" />
+      <Circle cx={12} cy={19} r={1.9} fill={color} />
+    </Svg>
+  );
+}
+
+export function PlusIcon({ size = 18, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 5V19M5 12H19" stroke={color} strokeWidth={3} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function MinusIcon({ size = 18, color }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M5 12H19" stroke={color} strokeWidth={3} strokeLinecap="round" />
     </Svg>
   );
 }

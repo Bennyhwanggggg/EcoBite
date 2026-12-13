@@ -1,12 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import {
-  AppState,
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type {
@@ -16,7 +9,17 @@ import type {
 } from '../bridge/messages';
 import { buildNotificationBellModel } from '../events/eventHistoryModel';
 import type { EventLog } from '../events/eventLog';
-import { colors, fonts, radii, spacing, touch } from '../theme/tokens';
+import {
+  borderWidth,
+  colors,
+  elevation,
+  fontScaleLimit,
+  motion,
+  radii,
+  spacing,
+  touch,
+  type ToneName,
+} from '../theme';
 import {
   BellIcon,
   ChartBarsIcon,
@@ -33,6 +36,17 @@ import {
   HUD_ZOOM_CONTROLS,
   resolveHudTopBarDensity,
 } from './hudModel';
+import {
+  AppText,
+  BellButton,
+  Gem,
+  TopBarButton,
+  TopBarDivider,
+  TopBarPill,
+  TopBarSegment,
+  type IconComponent,
+} from './kit';
+import { balanceTone } from './statusTone';
 
 export type SheetId =
   | 'meals'
@@ -53,33 +67,14 @@ type Props = {
 const DOCK_ITEMS: {
   id: SheetId;
   label: string;
-  renderIcon: () => ReactNode;
+  icon: IconComponent;
+  tone: ToneName;
 }[] = [
-  {
-    id: 'meals',
-    label: 'Meals',
-    renderIcon: () => <LeafPairIcon size={21} color={colors.mist} />,
-  },
-  {
-    id: 'food',
-    label: 'Food Scan',
-    renderIcon: () => <FoodScanIcon size={21} color={colors.mist} />,
-  },
-  {
-    id: 'health',
-    label: 'Health Sync',
-    renderIcon: () => <HeartLeafIcon size={21} color={colors.mist} />,
-  },
-  {
-    id: 'insights',
-    label: 'Insights',
-    renderIcon: () => <ChartBarsIcon size={21} color={colors.mist} />,
-  },
+  { id: 'meals', label: 'Meals', icon: LeafPairIcon, tone: 'good' },
+  { id: 'food', label: 'Food Scan', icon: FoodScanIcon, tone: 'warn' },
+  { id: 'health', label: 'Health Sync', icon: HeartLeafIcon, tone: 'info' },
+  { id: 'insights', label: 'Insights', icon: ChartBarsIcon, tone: 'neutral' },
 ];
-
-const TOP_BAR_BTN_SIZE = 40;
-/** Extends each 40pt top-bar button to a 52pt touch target. */
-const TOP_BAR_BTN_HIT_SLOP = 6;
 
 /**
  * Minimal in-world HUD overlay.
@@ -125,105 +120,89 @@ export function HudChrome({
   const topStatus = buildHudTopStatusModel(insights, clockTick);
   const bell = buildNotificationBellModel(eventLog);
 
-  const healthColor =
-    topStatus.balanceStatus === 'Thriving'
-      ? colors.meadow
-      : topStatus.balanceStatus === 'Balanced'
-        ? colors.sand
-        : colors.coral;
+  const statusTone = balanceTone(topStatus.balanceStatus);
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {/* Top translucent ecosystem status bar + quick settings */}
+      {/* Top bar: ecosystem status, settings, notification bell */}
       <View
         pointerEvents="box-none"
         style={[styles.topArea, { paddingTop: insets.top + spacing.xs + 2 }]}
       >
         <View pointerEvents="box-none" style={styles.topBarRow}>
-          <Pressable
+          <TopBarPill
             onPress={() => onOpen('insights')}
-            accessibilityRole="button"
             accessibilityLabel={topStatus.accessibilityLabel}
-            style={({ pressed }) => [
-              styles.statusPill,
-              pressed && styles.subtlePressed,
-            ]}
           >
-            <View style={styles.statusSegment}>
+            <TopBarSegment>
               <View
-                style={[styles.healthDot, { backgroundColor: healthColor }]}
+                style={[styles.healthDot, { backgroundColor: colors.tone[statusTone].solid }]}
               />
-              <Text style={styles.statusPrimary}>
+              <AppText variant="label" maxFontSizeMultiplier={fontScaleLimit.hud}>
                 {topStatus.balancePercentLabel}
-              </Text>
+              </AppText>
               {density === 'roomy' ? (
-                <Text style={[styles.statusBadgeText, { color: healthColor }]}>
+                <AppText
+                  variant="captionStrong"
+                  tone={statusTone}
+                  maxFontSizeMultiplier={fontScaleLimit.hud}
+                >
                   {topStatus.balanceStatusLabel}
-                </Text>
+                </AppText>
               ) : null}
-            </View>
+            </TopBarSegment>
 
-            <View style={styles.divider} />
+            <TopBarDivider />
 
-            <View style={styles.statusSegment}>
-              <PawIcon size={13} color={colors.meadow} />
-              <Text style={styles.statusPrimary}>
+            <TopBarSegment>
+              <PawIcon size={13} color={colors.tone.good.fg} />
+              <AppText variant="label" maxFontSizeMultiplier={fontScaleLimit.hud}>
                 {topStatus.creatureCountLabel}
-              </Text>
-            </View>
+              </AppText>
+            </TopBarSegment>
 
-            <View style={styles.divider} />
+            <TopBarDivider />
 
-            <View style={styles.statusTimeSegment}>
+            <TopBarSegment shrink>
               {density === 'compact' ? null : topStatus.clockIcon === 'moon' ? (
-                <MoonCrescentIcon size={13} color="#A8D0E6" />
+                <MoonCrescentIcon size={13} color={colors.tone.info.fg} />
               ) : (
-                <SunCycleIcon size={13} color={colors.sand} />
+                <SunCycleIcon size={13} color={colors.tone.warn.fg} />
               )}
-              <Text style={styles.statusSecondary} numberOfLines={1}>
+              {/* The clock and day count are never cut off: at a large system font they shrink to fit. */}
+              <AppText
+                variant="captionStrong"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                maxFontSizeMultiplier={fontScaleLimit.hud}
+                style={styles.clock}
+              >
                 {topStatus.timeAndDaysLabel}
-              </Text>
-            </View>
-          </Pressable>
+              </AppText>
+            </TopBarSegment>
+          </TopBarPill>
 
-          <Pressable
+          <TopBarButton
+            icon={GearIcon}
             onPress={() => onOpen('settings')}
-            style={({ pressed }) => [
-              styles.topBarBtn,
-              pressed && styles.subtlePressed,
-            ]}
-            accessibilityRole="button"
             accessibilityLabel="Settings"
-            hitSlop={TOP_BAR_BTN_HIT_SLOP}
-          >
-            <GearIcon size={19} color={colors.mist} />
-          </Pressable>
+          />
 
-          <Pressable
+          <BellButton
+            icon={BellIcon}
             onPress={() => onOpen('events')}
-            style={({ pressed }) => [
-              styles.topBarBtn,
-              pressed && styles.subtlePressed,
-            ]}
-            accessibilityRole="button"
             accessibilityLabel={bell.accessibilityLabel}
             accessibilityHint="Opens the event history"
-            hitSlop={TOP_BAR_BTN_HIT_SLOP}
-          >
-            <BellIcon size={19} color={colors.mist} />
-            {bell.badgeLabel ? (
-              <View style={styles.bellBadge} pointerEvents="none">
-                <Text style={styles.bellBadgeText}>{bell.badgeLabel}</Text>
-              </View>
-            ) : null}
-          </Pressable>
+            badgeLabel={bell.badgeLabel}
+          />
         </View>
       </View>
 
-      {/* Right-edge +/- zoom helper pill (Simulator scroll does not emit DOM wheel zoom on iOS WKWebView) */}
+      {/* Right-edge +/- zoom control (Simulator scroll does not emit DOM wheel zoom on iOS WKWebView) */}
       <View
         pointerEvents="box-none"
-        style={[styles.cameraClusterWrap, { top: insets.top + 62 }]}
+        style={[styles.cameraClusterWrap, { top: insets.top + 64 }]}
       >
         <View style={styles.cameraCluster}>
           {HUD_ZOOM_CONTROLS.map((ctrl, idx) => (
@@ -233,20 +212,18 @@ export function HudChrome({
                 onPress={() => onControlCamera(ctrl.action)}
                 accessibilityRole="button"
                 accessibilityLabel={ctrl.accessibilityLabel}
-                hitSlop={6}
-                style={({ pressed }) => [
-                  styles.camBtn,
-                  pressed && styles.subtlePressed,
-                ]}
+                style={({ pressed }) => [styles.camBtn, pressed && styles.pressed]}
               >
-                <Text style={styles.camBtnSymbol}>{ctrl.symbol}</Text>
+                <AppText variant="title" maxFontSizeMultiplier={fontScaleLimit.hud}>
+                  {ctrl.symbol}
+                </AppText>
               </Pressable>
             </View>
           ))}
         </View>
       </View>
 
-      {/* Bottom area: floating glass dock */}
+      {/* Bottom dock: the four places a player can go */}
       <View
         pointerEvents="box-none"
         style={[
@@ -255,23 +232,29 @@ export function HudChrome({
         ]}
       >
         <View style={styles.dock}>
-          {DOCK_ITEMS.map((item) => (
-            <Pressable
-              key={item.id}
-              onPress={() => onOpen(item.id)}
-              style={({ pressed }) => [
-                styles.dockItem,
-                pressed && styles.dockItemPressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={item.label}
-            >
-              <View style={styles.dockOrb}>{item.renderIcon()}</View>
-              <Text style={styles.dockLabel} numberOfLines={1}>
-                {item.label}
-              </Text>
-            </Pressable>
-          ))}
+          {DOCK_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => onOpen(item.id)}
+                style={({ pressed }) => [styles.dockItem, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+              >
+                <Gem tone={item.tone} size={touch.min}>
+                  {(color) => <Icon size={21} color={color} />}
+                </Gem>
+                <AppText
+                  variant="captionStrong"
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={fontScaleLimit.hud}
+                >
+                  {item.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
     </View>
@@ -290,90 +273,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
-  },
-  statusPill: {
-    flex: 1,
-    minHeight: touch.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: radii.pill,
-    backgroundColor: colors.glassDark,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-  },
-  statusSegment: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  statusTimeSegment: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    gap: spacing.sm - 2,
   },
   healthDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: borderWidth.hairline,
+    borderColor: colors.border.strong,
   },
-  statusPrimary: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    color: colors.mist,
-    fontVariant: ['tabular-nums'],
-  },
-  statusBadgeText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11.5,
-  },
-  statusSecondary: {
+  clock: {
     flexShrink: 1,
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12,
-    color: 'rgba(242, 246, 243, 0.88)',
-    fontVariant: ['tabular-nums'],
-  },
-  divider: {
-    width: 1,
-    height: 14,
-    backgroundColor: 'rgba(242, 246, 243, 0.2)',
-  },
-  topBarBtn: {
-    width: TOP_BAR_BTN_SIZE,
-    height: TOP_BAR_BTN_SIZE,
-    borderRadius: TOP_BAR_BTN_SIZE / 2,
-    backgroundColor: colors.glassDark,
-    borderWidth: 1,
-    borderColor: colors.glassBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bellBadge: {
-    position: 'absolute',
-    top: -3,
-    right: -3,
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 4,
-    borderRadius: 9,
-    backgroundColor: colors.coral,
-    borderWidth: 1.5,
-    borderColor: colors.mossDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bellBadgeText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10.5,
-    lineHeight: 13,
-    color: colors.card,
-    fontVariant: ['tabular-nums'],
   },
   cameraClusterWrap: {
     position: 'absolute',
@@ -382,79 +292,48 @@ const styles = StyleSheet.create({
   },
   cameraCluster: {
     borderRadius: radii.pill,
-    backgroundColor: 'rgba(22, 39, 30, 0.62)',
-    borderWidth: 1,
-    borderColor: 'rgba(242, 246, 243, 0.22)',
-    overflow: 'hidden',
+    backgroundColor: colors.surface.hud,
+    borderWidth: borderWidth.regular,
+    borderColor: colors.border.hud,
+    ...elevation.floating,
   },
   camBtn: {
-    width: 40,
-    height: 40,
+    width: touch.min,
+    height: touch.min,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  camBtnSymbol: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 19,
-    lineHeight: 22,
-    color: colors.mist,
-  },
   camDivider: {
-    height: 1,
-    backgroundColor: 'rgba(242, 246, 243, 0.16)',
+    height: borderWidth.hairline,
+    backgroundColor: colors.border.strong,
   },
   bottomArea: {
     position: 'absolute',
     left: spacing.md,
     right: spacing.md,
     bottom: 0,
-    gap: 10,
   },
   dock: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    borderRadius: radii.xl + 4,
-    backgroundColor: colors.glassDark,
-    borderWidth: 1.2,
-    borderColor: colors.glassBorder,
-    shadowColor: '#07120C',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.34,
-    shadowRadius: 14,
-    elevation: 7,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderRadius: radii.xl,
+    backgroundColor: colors.surface.hud,
+    borderWidth: borderWidth.regular,
+    borderColor: colors.border.hud,
+    ...elevation.floating,
   },
   dockItem: {
     flex: 1,
-    minHeight: touch.min + 12,
+    minHeight: touch.min + 16,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: spacing.xs,
   },
-  dockItemPressed: {
-    transform: [{ scale: 0.95 }],
-    opacity: 0.9,
-  },
-  dockOrb: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(95, 168, 107, 0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(168, 201, 107, 0.48)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dockLabel: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11.5,
-    color: colors.mist,
-    letterSpacing: 0.1,
-  },
-  subtlePressed: {
-    opacity: 0.86,
-    transform: [{ scale: 0.97 }],
+  pressed: {
+    opacity: motion.press.opacity,
+    transform: [{ scale: motion.press.scale }],
   },
 });

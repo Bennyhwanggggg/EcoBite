@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import {
   buildCorrectedFood,
@@ -11,11 +11,11 @@ import {
 import { formatMealTime } from '../../meals/mealHistoryModel';
 import { previewMealImpact } from '../../meals/mealModel';
 import type { LegacyBaseline, MealDraft, MealRecord } from '../../meals/types';
-import { colors, fonts, radii, touch } from '../../theme/tokens';
-import { PencilNoteIcon } from '../Icons';
+import { borderWidth, colors, spacing } from '../../theme';
+import { CloseIcon, PencilNoteIcon } from '../Icons';
+import { AppText, Button, Card, Chip, SectionLabel } from '../kit';
 import { FoodPicker } from '../meals/FoodPicker';
 import { ImpactChips } from '../meals/ImpactChips';
-import { PrimaryButton } from '../PrimaryButton';
 import { BottomSheet } from './BottomSheet';
 
 type Props = {
@@ -97,10 +97,10 @@ export function MealEntrySheet({
       onClose={onClose}
       disclaimer="Foods are matched on this device against EcoBite's built-in food list. Nothing is sent anywhere."
       footer={
-        <PrimaryButton
+        <Button
           label={correcting ? 'Save Food' : 'Add Meal'}
           disabled={!canSubmit}
-          leadingIcon={<PencilNoteIcon size={18} color={colors.mist} />}
+          leadingIcon={PencilNoteIcon}
           onPress={() => {
             if (submittedRef.current || !canSubmit) return;
             if (correcting && editingMeal) {
@@ -115,14 +115,14 @@ export function MealEntrySheet({
       }
     >
       {correcting && editingMeal ? (
-        <View style={styles.card}>
-          <Text style={styles.sectionCaps}>MEAL TO CORRECT</Text>
-          <Text style={styles.mealName}>{editingMeal.name}</Text>
-          <Text style={styles.body}>
+        <Card>
+          <SectionLabel>MEAL TO CORRECT</SectionLabel>
+          <AppText variant="subheading">{editingMeal.name}</AppText>
+          <AppText variant="body" tone="secondary">
             {formatMealTime(editingMeal.at, openedAt)} ·{' '}
             {editingMeal.source === 'photo' ? 'Photo scan' : 'Manual entry'}
-          </Text>
-        </View>
+          </AppText>
+        </Card>
       ) : null}
 
       <FoodPicker
@@ -135,130 +135,71 @@ export function MealEntrySheet({
           correcting ? 'Search foods, e.g. lentil soup' : 'e.g. chicken curry with rice'
         }
       >
-        <View style={styles.card}>
-          <Text style={styles.sectionCaps}>
+        <Card>
+          <SectionLabel>
             {correcting ? 'THIS MEAL WILL COUNT AS' : 'WE WILL COUNT THIS AS'}
-          </Text>
+          </SectionLabel>
           {picked.length > 0 ? (
             <View style={styles.pickedWrap}>
               {picked.map((food) => (
-                <Pressable
+                <Chip
                   key={food.id}
+                  selected
+                  label={food.name}
                   onPress={() => togglePicked(food)}
-                  accessibilityRole="button"
                   accessibilityLabel={`Remove chosen food ${food.name}`}
-                  style={({ pressed }) => [styles.pickedChip, pressed && styles.pressed]}
-                >
-                  <Text style={styles.pickedChipText}>{food.name}</Text>
-                  <Text style={styles.pickedChipX}>×</Text>
-                </Pressable>
+                  trailing={<CloseIcon size={12} color={colors.selected.label} />}
+                />
               ))}
             </View>
           ) : countedNames.length > 0 ? (
             <>
-              <Text style={styles.mealName}>{countedNames.join(' + ')}</Text>
-              <Text style={styles.body}>
+              <AppText variant="subheading">{countedNames.join(' + ')}</AppText>
+              <AppText variant="body" tone="secondary">
                 Matched from your words. Choose a food below if that is not right.
-              </Text>
+              </AppText>
             </>
           ) : draft ? (
-            <Text style={styles.body}>
+            <AppText variant="body" tone="secondary">
               Nothing in the food list matches “{draft.name}” yet. Choose a food below, or add it as
               a neutral estimate (an average, balanced meal) and correct it later.
-            </Text>
+            </AppText>
           ) : (
-            <Text style={styles.body}>
+            <AppText variant="body" tone="secondary">
               {correcting
                 ? 'Choose up to four foods from the list below.'
                 : 'Start typing, or choose up to four foods from the list below.'}
-            </Text>
+            </AppText>
           )}
 
           {impact ? (
             <View style={styles.impactBlock}>
-              <Text style={styles.impactCaps}>ESTIMATED EFFECT ON YOUR WORLD</Text>
+              <SectionLabel>ESTIMATED EFFECT ON YOUR WORLD</SectionLabel>
               <ImpactChips
                 badges={impact.badges}
               />
-              <Text style={styles.footnote}>Your world eases toward this gradually.</Text>
+              <AppText variant="caption" tone="secondary">
+                Your world eases toward this gradually.
+              </AppText>
             </View>
           ) : null}
-        </View>
+        </Card>
       </FoodPicker>
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 7,
-  },
-  sectionCaps: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-    letterSpacing: 1.1,
-    color: colors.ash,
-  },
-  mealName: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 15.5,
-    color: colors.ink,
-  },
-  body: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 18.5,
-    color: colors.ash,
-  },
   pickedWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 7,
-  },
-  pickedChip: {
-    minHeight: touch.min - 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 12,
-    borderRadius: radii.pill,
-    backgroundColor: colors.moss,
-  },
-  pickedChipText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    color: colors.mist,
-  },
-  pickedChipX: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 15,
-    color: 'rgba(242, 246, 243, 0.8)',
+    gap: spacing.sm,
   },
   impactBlock: {
-    gap: 6,
-    marginTop: 4,
-    paddingTop: 9,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(47, 107, 79, 0.18)',
-  },
-  impactCaps: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 10,
-    letterSpacing: 1,
-    color: colors.ash,
-  },
-  footnote: {
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: colors.ash,
-  },
-  pressed: {
-    opacity: 0.84,
-    transform: [{ scale: 0.97 }],
+    gap: spacing.sm - 2,
+    marginTop: spacing.xs,
+    paddingTop: spacing.sm + 2,
+    borderTopWidth: borderWidth.hairline,
+    borderTopColor: colors.border.subtle,
   },
 });

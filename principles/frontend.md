@@ -15,6 +15,7 @@ Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stac
 - Feedback must be **visible on the sphere world** within a short, predictable delay; pair with concise non-blocking status text when needed.
 - Prefer progressive disclosure: advanced ecology detail behind secondary screens, not the main play surface.
 - Motion explains state change (ecosystem response); avoid decorative animation that costs battery or distracts from causality.
+- Build UI from the design system: tokens in `mobile/src/theme`, components in `mobile/src/ui/kit`, rules in [`docs/design-system.md`](../docs/design-system.md). No raw colours, font names or font sizes in screens or in the world's DOM overlays.
 - Copy stays plain-language; ecology terms appear with short in-context explanation, not walls of text.
 - **Mock food/health attributes** in MVP: show plausible placeholders that support the learning loop — do not build clinical nutrition tracking or calorie-coach UX.
 

@@ -27,6 +27,7 @@ import type {
   TimeSeriesLandSample,
   TimeSeriesSample,
 } from '../bridge/messages';
+import { habitatColor, speciesColor, terrainColor } from '../theme';
 import { mergeCallouts } from './callouts';
 
 export type HabitatDomainId = 'land' | 'water' | 'amphibious' | 'sky';
@@ -75,60 +76,60 @@ export const HABITAT_DOMAINS: {
     id: 'land',
     label: 'Land',
     subtitle: 'Forest, meadow & mountain fauna',
-    accent: '#2F6B4F',
+    accent: habitatColor.land,
   },
   {
     id: 'water',
     label: 'Water',
     subtitle: 'Freshwater lake & pelagic life',
-    accent: '#3A8BB8',
+    accent: habitatColor.water,
   },
   {
     id: 'amphibious',
     label: 'Amphibious',
     subtitle: 'Shoreline & wetland bridge species',
-    accent: '#5FA86B',
+    accent: habitatColor.amphibious,
   },
   {
     id: 'sky',
     label: 'Sky',
     subtitle: 'Canopy & coastal avian species',
-    accent: '#8B6A4A',
+    accent: habitatColor.sky,
   },
 ];
 
 /** Canonical 23-species roster (11 inland/freshwater + 12 coastal/marine) across Land, Water, Amphibious, and Sky. */
 export const WILDLIFE_ROSTER: readonly SpeciesMeta[] = [
   // Land (5)
-  { id: 'rabbit', label: 'Rabbit', domain: 'land', role: 'Herbivore', color: '#8B6A4A' },
-  { id: 'deer', label: 'Deer', domain: 'land', role: 'Herbivore', color: '#5FA86B', dash: '6 3' },
-  { id: 'fox', label: 'Fox', domain: 'land', role: 'Mesopredator', color: '#D4763B' },
-  { id: 'wolf', label: 'Wolf', domain: 'land', role: 'Apex predator', color: '#5C534C', dash: '4 3' },
-  { id: 'bear', label: 'Bear', domain: 'land', role: 'Omnivore', color: '#4A3728' },
+  { id: 'rabbit', label: 'Rabbit', domain: 'land', role: 'Herbivore', color: speciesColor.rabbit },
+  { id: 'deer', label: 'Deer', domain: 'land', role: 'Herbivore', color: speciesColor.deer, dash: '6 3' },
+  { id: 'fox', label: 'Fox', domain: 'land', role: 'Mesopredator', color: speciesColor.fox },
+  { id: 'wolf', label: 'Wolf', domain: 'land', role: 'Apex predator', color: speciesColor.wolf, dash: '4 3' },
+  { id: 'bear', label: 'Bear', domain: 'land', role: 'Omnivore', color: speciesColor.bear },
 
   // Water (9: 1 freshwater + 8 marine)
-  { id: 'fish', label: 'Pond Fish', domain: 'water', role: 'Freshwater forage', color: '#3A8BB8' },
-  { id: 'clownfish', label: 'Clownfish', domain: 'water', role: 'Reef damselfish', color: '#F06A2B' },
-  { id: 'sardine', label: 'Sardine', domain: 'water', role: 'Marine forage school', color: '#4D8BB3', dash: '5 2' },
-  { id: 'moon_jellyfish', label: 'Moon Jellyfish', domain: 'water', role: 'Planktivore', color: '#9C82C4', dash: '2 3' },
-  { id: 'common_octopus', label: 'Reef Octopus', domain: 'water', role: 'Benthic predator', color: '#C25F3F' },
-  { id: 'manta_ray', label: 'Manta Ray', domain: 'water', role: 'Reef filter feeder', color: '#324B5E', dash: '6 2' },
-  { id: 'dolphin', label: 'Dolphin', domain: 'water', role: 'Marine predator', color: '#276B91', dash: '6 3' },
-  { id: 'shark', label: 'Shark', domain: 'water', role: 'Apex marine', color: '#1E4A5C', dash: '3 3' },
-  { id: 'humpback_whale', label: 'Humpback Whale', domain: 'water', role: 'Pelagic baleen', color: '#243C4F' },
+  { id: 'fish', label: 'Pond Fish', domain: 'water', role: 'Freshwater forage', color: speciesColor.fish },
+  { id: 'clownfish', label: 'Clownfish', domain: 'water', role: 'Reef damselfish', color: speciesColor.clownfish },
+  { id: 'sardine', label: 'Sardine', domain: 'water', role: 'Marine forage school', color: speciesColor.sardine, dash: '5 2' },
+  { id: 'moon_jellyfish', label: 'Moon Jellyfish', domain: 'water', role: 'Planktivore', color: speciesColor.moon_jellyfish, dash: '2 3' },
+  { id: 'common_octopus', label: 'Reef Octopus', domain: 'water', role: 'Benthic predator', color: speciesColor.common_octopus },
+  { id: 'manta_ray', label: 'Manta Ray', domain: 'water', role: 'Reef filter feeder', color: speciesColor.manta_ray, dash: '6 2' },
+  { id: 'dolphin', label: 'Dolphin', domain: 'water', role: 'Marine predator', color: speciesColor.dolphin, dash: '6 3' },
+  { id: 'shark', label: 'Shark', domain: 'water', role: 'Apex marine', color: speciesColor.shark, dash: '3 3' },
+  { id: 'humpback_whale', label: 'Humpback Whale', domain: 'water', role: 'Pelagic baleen', color: speciesColor.humpback_whale },
 
   // Amphibious (6: 3 freshwater + 3 coastal/marine)
-  { id: 'turtle', label: 'Pond Turtle', domain: 'amphibious', role: 'Wetland grazer', color: '#4F8A63' },
-  { id: 'crocodile', label: 'Crocodile', domain: 'amphibious', role: 'Riparian predator', color: '#3D6347', dash: '6 3' },
-  { id: 'frog', label: 'Frog', domain: 'amphibious', role: 'Wetland indicator', color: '#84B858', dash: '3 3' },
-  { id: 'shore_crab', label: 'Shore Crab', domain: 'amphibious', role: 'Intertidal scavenger', color: '#C8523B' },
-  { id: 'sea_turtle', label: 'Sea Turtle', domain: 'amphibious', role: 'Seagrass / reef', color: '#3F7C62', dash: '5 3' },
-  { id: 'sea_otter', label: 'Sea Otter', domain: 'amphibious', role: 'Kelp keystone', color: '#6E4C36', dash: '4 2' },
+  { id: 'turtle', label: 'Pond Turtle', domain: 'amphibious', role: 'Wetland grazer', color: speciesColor.turtle },
+  { id: 'crocodile', label: 'Crocodile', domain: 'amphibious', role: 'Riparian predator', color: speciesColor.crocodile, dash: '6 3' },
+  { id: 'frog', label: 'Frog', domain: 'amphibious', role: 'Wetland indicator', color: speciesColor.frog, dash: '3 3' },
+  { id: 'shore_crab', label: 'Shore Crab', domain: 'amphibious', role: 'Intertidal scavenger', color: speciesColor.shore_crab },
+  { id: 'sea_turtle', label: 'Sea Turtle', domain: 'amphibious', role: 'Seagrass / reef', color: speciesColor.sea_turtle, dash: '5 3' },
+  { id: 'sea_otter', label: 'Sea Otter', domain: 'amphibious', role: 'Kelp keystone', color: speciesColor.sea_otter, dash: '4 2' },
 
   // Sky (3)
-  { id: 'bird', label: 'Songbird', domain: 'sky', role: 'Pollinator / seed', color: '#A8C96B' },
-  { id: 'falcon', label: 'Falcon', domain: 'sky', role: 'Aerial raptor', color: '#C45A2A', dash: '6 3' },
-  { id: 'seagull', label: 'Seagull', domain: 'sky', role: 'Coastal seabird', color: '#6E8CA0', dash: '3 3' },
+  { id: 'bird', label: 'Songbird', domain: 'sky', role: 'Pollinator / seed', color: speciesColor.bird },
+  { id: 'falcon', label: 'Falcon', domain: 'sky', role: 'Aerial raptor', color: speciesColor.falcon, dash: '6 3' },
+  { id: 'seagull', label: 'Seagull', domain: 'sky', role: 'Coastal seabird', color: speciesColor.seagull, dash: '3 3' },
 ] as const;
 
 export const FLORA_SPECIES_IDS = new Set(['grass', 'shrubs', 'trees', 'flowers']);
@@ -267,12 +268,12 @@ function capitalizeSpecies(id: string): string {
 export function extractTerrainMetrics(land: LandCover | null | undefined): TerrainMetric[] {
   if (!land) {
     return [
-      { id: 'forest', label: 'Forest', fraction: 0, percent: 0, color: '#2F6B4F', reportedByWorld: false },
-      { id: 'meadow', label: 'Meadow / Grass', fraction: 0, percent: 0, color: '#A8C96B', dash: '6 3', reportedByWorld: false },
-      { id: 'water', label: 'Water', fraction: 0, percent: 0, color: '#3A8BB8', dash: '4 3', reportedByWorld: false },
-      { id: 'mountain', label: 'Mountain', fraction: 0, percent: 0, color: '#6E675F', dash: '8 3', reportedByWorld: false },
-      { id: 'dirt', label: 'Dirt', fraction: 0, percent: 0, color: '#8B6A4A', dash: '3 3', reportedByWorld: false },
-      { id: 'lava', label: 'Lava', fraction: 0, percent: 0, color: '#C45A2A', dash: '2 3', reportedByWorld: false },
+      { id: 'forest', label: 'Forest', fraction: 0, percent: 0, color: terrainColor.forest, reportedByWorld: false },
+      { id: 'meadow', label: 'Meadow / Grass', fraction: 0, percent: 0, color: terrainColor.meadow, dash: '6 3', reportedByWorld: false },
+      { id: 'water', label: 'Water', fraction: 0, percent: 0, color: terrainColor.water, dash: '4 3', reportedByWorld: false },
+      { id: 'mountain', label: 'Mountain', fraction: 0, percent: 0, color: terrainColor.mountain, dash: '8 3', reportedByWorld: false },
+      { id: 'dirt', label: 'Dirt', fraction: 0, percent: 0, color: terrainColor.dirt, dash: '3 3', reportedByWorld: false },
+      { id: 'lava', label: 'Lava', fraction: 0, percent: 0, color: terrainColor.lava, dash: '2 3', reportedByWorld: false },
     ];
   }
 
@@ -295,7 +296,7 @@ export function extractTerrainMetrics(land: LandCover | null | undefined): Terra
       label: 'Forest',
       fraction: clamp(forestRaw),
       percent: pct(forestRaw),
-      color: '#2F6B4F',
+      color: terrainColor.forest,
       reportedByWorld: true,
     },
     {
@@ -303,7 +304,7 @@ export function extractTerrainMetrics(land: LandCover | null | undefined): Terra
       label: 'Meadow / Grass',
       fraction: clamp(meadowRaw),
       percent: pct(meadowRaw),
-      color: '#A8C96B',
+      color: terrainColor.meadow,
       dash: '6 3',
       reportedByWorld: typeof meadowSource === 'number',
     },
@@ -312,7 +313,7 @@ export function extractTerrainMetrics(land: LandCover | null | undefined): Terra
       label: 'Water',
       fraction: clamp(waterRaw),
       percent: pct(waterRaw),
-      color: '#3A8BB8',
+      color: terrainColor.water,
       dash: '4 3',
       reportedByWorld: true,
     },
@@ -321,7 +322,7 @@ export function extractTerrainMetrics(land: LandCover | null | undefined): Terra
       label: 'Mountain',
       fraction: clamp(mountainRaw),
       percent: pct(mountainRaw),
-      color: '#6E675F',
+      color: terrainColor.mountain,
       dash: '8 3',
       reportedByWorld: hasMountain,
     },
@@ -330,7 +331,7 @@ export function extractTerrainMetrics(land: LandCover | null | undefined): Terra
       label: 'Dirt',
       fraction: clamp(dirtRaw),
       percent: pct(dirtRaw),
-      color: '#8B6A4A',
+      color: terrainColor.dirt,
       dash: '3 3',
       reportedByWorld: true,
     },
@@ -339,7 +340,7 @@ export function extractTerrainMetrics(land: LandCover | null | undefined): Terra
       label: 'Lava',
       fraction: clamp(lavaRaw),
       percent: pct(lavaRaw),
-      color: '#C45A2A',
+      color: terrainColor.lava,
       dash: '2 3',
       reportedByWorld: true,
     },
@@ -657,7 +658,7 @@ export function buildInsightsViewModel(snapshot: InsightsSnapshot | null): Insig
       label: capitalizeSpecies(speciesId),
       domain: 'land',
       role: 'Wildlife',
-      color: '#2F6B4F',
+      color: speciesColor.unknown,
       count: toExactCount(rawCount),
       reportedByWorld: true,
     });

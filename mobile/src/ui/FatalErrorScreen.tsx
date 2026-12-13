@@ -1,9 +1,10 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { describeFatalError, type FatalError } from '../state/fatalError';
-import { colors, fonts, radii, spacing } from '../theme/tokens';
-import { PrimaryButton } from './PrimaryButton';
+import { colors, spacing } from '../theme';
+import { AlertIcon } from './Icons';
+import { AppText, Button, Card, Gem } from './kit';
 
 type Props = {
   error: FatalError;
@@ -31,22 +32,22 @@ export function FatalErrorScreen({ error, onRetry, onStartNew }: Props) {
       ]}
       accessibilityViewIsModal
     >
-      <View style={styles.card} accessibilityRole="alert">
-        <View style={styles.mark}>
-          <Text style={styles.markText}>!</Text>
-        </View>
-        <Text style={styles.title} accessibilityRole="header">
+      <Card variant="floating" style={styles.card} accessibilityRole="alert">
+        <Gem tone="bad" size={48}>
+          {(color) => <AlertIcon size={24} color={color} />}
+        </Gem>
+        <AppText variant="title" accessibilityRole="header">
           {view.title}
-        </Text>
-        <Text style={styles.body}>{view.body}</Text>
+        </AppText>
+        <AppText variant="bodyLarge">{view.body}</AppText>
         {view.detail ? (
-          <Text style={styles.detail} numberOfLines={3}>
+          <AppText variant="caption" tone="secondary" numberOfLines={3}>
             Details: {view.detail}
-          </Text>
+          </AppText>
         ) : null}
         <View style={styles.actions}>
           {view.actions.map((action, index) => (
-            <PrimaryButton
+            <Button
               key={action.id}
               label={action.label}
               variant={index === 0 ? 'primary' : 'secondary'}
@@ -55,7 +56,7 @@ export function FatalErrorScreen({ error, onRetry, onStartNew }: Props) {
             />
           ))}
         </View>
-      </View>
+      </Card>
     </View>
   );
 }
@@ -67,53 +68,17 @@ const styles = StyleSheet.create({
     // dock and cards, which would otherwise draw and take touches over this screen.
     zIndex: 100,
     elevation: 24,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.xl,
     alignItems: 'stretch',
     justifyContent: 'center',
-    backgroundColor: 'rgba(14, 26, 20, 0.88)',
+    backgroundColor: colors.surface.blocking,
   },
   card: {
-    backgroundColor: colors.mist,
-    borderRadius: radii.xl,
-    padding: spacing.lg,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(224, 122, 95, 0.4)',
-  },
-  mark: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(224, 122, 95, 0.16)',
-  },
-  markText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 22,
-    lineHeight: 26,
-    color: '#B4553D',
-  },
-  title: {
-    fontFamily: fonts.display,
-    fontSize: 22,
-    lineHeight: 27,
-    color: colors.ink,
-  },
-  body: {
-    fontFamily: fonts.body,
-    fontSize: 14.5,
-    lineHeight: 21,
-    color: colors.ink,
-  },
-  detail: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.ash,
+    padding: spacing.xl,
+    gap: spacing.md,
   },
   actions: {
-    marginTop: 6,
-    gap: 10,
+    marginTop: spacing.xs,
+    gap: spacing.md,
   },
 });

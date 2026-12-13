@@ -10,13 +10,17 @@ import {
   mountMobileElement,
   type MountedMobileHarness,
 } from '../__tests__/helpers/mobileTestHarness';
-import { buildReactNativeMockModule } from '../__tests__/helpers/rnComponentMocks';
+import {
+  buildReactNativeMockModule,
+  buildSvgMockModule,
+} from '../__tests__/helpers/rnComponentMocks';
 import type { FatalError } from '../state/fatalError';
 
 vi.mock('react-native', () => buildReactNativeMockModule(new MockAppStateController()));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
 }));
+vi.mock('react-native-svg', () => buildSvgMockModule());
 
 const { FatalErrorScreen } = await import('./FatalErrorScreen');
 

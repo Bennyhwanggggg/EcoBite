@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Svg, {
   Circle,
   Polygon,
@@ -7,7 +7,8 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 
-import { colors, fonts, radii } from '../../theme/tokens';
+import { borderWidth, chart, colors, fontFamily, spacing } from '../../theme';
+import { AppText, Card } from '../kit';
 
 export type ChartSeries = {
   id: string;
@@ -80,23 +81,23 @@ export function SimpleLineChart({
   const gridLevels = [0, 0.5, 1];
 
   return (
-    <View style={styles.card} accessibilityRole="image" accessibilityLabel={label}>
+    <Card accessibilityRole="image" accessibilityLabel={label}>
       <View style={styles.headerRow}>
         <View style={styles.headerText}>
-          {label ? <Text style={styles.label}>{label}</Text> : null}
-          {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+          {label ? <AppText variant="subheading">{label}</AppText> : null}
+          {subtitle ? (
+            <AppText variant="caption" tone="secondary">
+              {subtitle}
+            </AppText>
+          ) : null}
         </View>
         {primaryLatest != null ? (
-          <View
-            style={[
-              styles.latestPill,
-              { backgroundColor: `${primary!.color}1C` },
-            ]}
-          >
-            <Text style={[styles.latestPillText, { color: primary!.color }]}>
+          <View style={styles.latestPill}>
+            <View style={[styles.swatch, { backgroundColor: primary!.color }]} />
+            <AppText variant="numeric">
               {Math.round(primaryLatest)}
               {unit}
-            </Text>
+            </AppText>
           </View>
         ) : null}
       </View>
@@ -113,7 +114,7 @@ export function SimpleLineChart({
               y1={y}
               x2={width - padRight}
               y2={y}
-              stroke={colors.ash}
+              stroke={chart.grid}
               strokeWidth={1}
               strokeDasharray={lvl === 0 ? undefined : '3 3'}
               opacity={lvl === 0 ? 0.32 : 0.16}
@@ -127,9 +128,10 @@ export function SimpleLineChart({
             <SvgText
               key={`ylabel-${lvl}`}
               x={padLeft - 6}
-              y={y + 3.5}
-              fontSize={9.5}
-              fill={colors.ash}
+              y={y + 4}
+              fontSize={chart.axisLabelSize}
+              fontFamily={fontFamily.bodyBold}
+              fill={chart.axisLabel}
               textAnchor="end"
             >
               {val}
@@ -176,7 +178,7 @@ export function SimpleLineChart({
               cy={y}
               r={3.6}
               fill={s.color}
-              stroke="#FFFFFF"
+              stroke={chart.pointStroke}
               strokeWidth={1.2}
             />
           );
@@ -198,76 +200,49 @@ export function SimpleLineChart({
                   },
                 ]}
               />
-              <Text style={styles.legendText}>
+              <AppText variant="caption">
                 {s.label ?? s.id}
                 {latest != null ? ` (${Math.round(latest)}${unit})` : ''}
-              </Text>
+              </AppText>
             </View>
           );
         })}
       </View>
-    </View>
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radii.lg,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-    gap: 8,
-  },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: spacing.sm,
   },
   headerText: {
     flex: 1,
-    gap: 1,
-  },
-  label: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 14,
-    color: colors.ink,
-  },
-  subtitle: {
-    fontFamily: fonts.body,
-    fontSize: 11.5,
-    color: colors.ash,
+    gap: spacing.xxs,
   },
   latestPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-  },
-  latestPillText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs + 1,
   },
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: spacing.sm + 2,
   },
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: spacing.xs + 1,
   },
   swatch: {
     width: 10,
     height: 10,
     borderRadius: 3,
-  },
-  legendText: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 11.5,
-    color: colors.ink,
-    fontVariant: ['tabular-nums'],
+    borderWidth: borderWidth.hairline,
+    borderColor: colors.border.strong,
   },
 });

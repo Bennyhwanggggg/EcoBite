@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { MAX_FOODS_PER_MEAL, searchFoods, type CatalogFood } from '../../meals/foodCatalog';
-import { colors, fonts, radii, touch } from '../../theme/tokens';
+import { colors, spacing } from '../../theme';
+import { CheckIcon } from '../Icons';
+import { AppText, ListRow, SectionLabel, TextField } from '../kit';
 
 type Props = {
   query: string;
@@ -37,55 +39,46 @@ export function FoodPicker({
 
   return (
     <View style={styles.root}>
-      <TextInput
+      <TextField
         value={query}
         onChangeText={(text) => onQueryChange(text.slice(0, 80))}
         placeholder={placeholder}
-        placeholderTextColor={colors.ash}
         maxLength={80}
         autoCorrect={false}
         returnKeyType="search"
         accessibilityLabel={inputLabel}
-        style={styles.input}
       />
 
       {children}
 
-      <Text style={styles.heading}>
-        {trimmed.length === 0 ? emptyQueryHeading : 'MATCHING FOODS'}
-      </Text>
+      <SectionLabel>{trimmed.length === 0 ? emptyQueryHeading : 'MATCHING FOODS'}</SectionLabel>
 
       {results.length === 0 ? (
-        <Text style={styles.noMatch}>
+        <AppText variant="body" tone="secondary">
           No food in the list matches that yet. Try a simpler word, like “chicken” or “rice”.
-        </Text>
+        </AppText>
       ) : (
         <View style={styles.list}>
           {results.map((food) => {
             const selected = selectedIds.includes(food.id);
-            const disabled = !selected && atLimit;
             return (
-              <Pressable
+              <ListRow
                 key={food.id}
+                variant="boxed"
+                title={food.name}
                 onPress={() => onToggle(food)}
-                disabled={disabled}
-                accessibilityRole="button"
-                accessibilityState={{ selected, disabled }}
+                selected={selected}
+                disabled={!selected && atLimit}
                 accessibilityLabel={`${selected ? 'Remove' : 'Choose'} ${food.name}`}
-                style={({ pressed }) => [
-                  styles.row,
-                  selected && styles.rowSelected,
-                  disabled && styles.rowDisabled,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={[styles.rowName, selected && styles.rowNameSelected]}>
-                  {food.name}
-                </Text>
-                <Text style={[styles.rowMark, selected && styles.rowNameSelected]}>
-                  {selected ? '✓ Chosen' : 'Choose'}
-                </Text>
-              </Pressable>
+                trailing={
+                  <View style={styles.mark}>
+                    {selected ? <CheckIcon color={colors.selected.label} /> : null}
+                    <AppText variant="captionStrong" tone={selected ? 'inverse' : 'action'}>
+                      {selected ? 'Chosen' : 'Choose'}
+                    </AppText>
+                  </View>
+                }
+              />
             );
           })}
         </View>
@@ -96,72 +89,14 @@ export function FoodPicker({
 
 const styles = StyleSheet.create({
   root: {
-    gap: 10,
-  },
-  input: {
-    minHeight: touch.min + 4,
-    borderRadius: radii.sm,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: 'rgba(47, 107, 79, 0.28)',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontFamily: fonts.body,
-    fontSize: 15,
-    color: colors.ink,
-  },
-  heading: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 11,
-    letterSpacing: 1.1,
-    color: colors.ash,
-    marginTop: 2,
-  },
-  noMatch: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 18.5,
-    color: colors.ash,
+    gap: spacing.md,
   },
   list: {
-    gap: 6,
+    gap: spacing.sm,
   },
-  row: {
-    minHeight: touch.min,
+  mark: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radii.sm,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-  },
-  rowSelected: {
-    backgroundColor: colors.moss,
-    borderColor: colors.moss,
-  },
-  rowDisabled: {
-    opacity: 0.45,
-  },
-  rowName: {
-    flex: 1,
-    fontFamily: fonts.bodyBold,
-    fontSize: 14,
-    color: colors.ink,
-  },
-  rowNameSelected: {
-    color: colors.mist,
-  },
-  rowMark: {
-    fontFamily: fonts.bodyMedium,
-    fontSize: 12.5,
-    color: colors.moss,
-  },
-  pressed: {
-    opacity: 0.84,
-    transform: [{ scale: 0.985 }],
+    gap: spacing.xs,
   },
 });
