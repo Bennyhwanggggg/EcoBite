@@ -343,6 +343,8 @@ export function createFloraSystem(options?: {
   let currentSeason: FloraSeason = 'spring';
   let needsMatrixUpload = false;
   let hasSyncedOnce = false;
+  /** Cleared on a full sync (load, restored save, title preview) so the next frame uploads every species before slicing. */
+  let floraSliceArmed = false;
   let lastElapsedTime = 0;
   const viewAnchorDir = new THREE.Vector3(0, 1, 0);
 
@@ -1077,6 +1079,10 @@ export function createFloraSystem(options?: {
     }
     const immediate = (syncOpts?.immediate ?? false) || !hasSyncedOnce;
     hasSyncedOnce = true;
+    // Load, a restored save, and the title preview all sync with immediate.
+    // The next frame must upload every species before any slice, or a crown
+    // can be missing while the trunk is already drawn.
+    if (immediate) floraSliceArmed = false;
 
     const seenIds = new Set<string>();
     const homeLimit = Math.min(stands.length, maxStands);
@@ -1410,7 +1416,8 @@ export function createFloraSystem(options?: {
         continue;
       }
 
-      if (!speciesInFloraSlice(stand.speciesId)) continue;
+      const catchUp = !floraSliceArmed;
+      if (!catchUp && !speciesInFloraSlice(stand.speciesId)) continue;
 
       const prevBlend = stand.spawnBlend;
       const prevG = stand.displayGrowth;
@@ -1419,7 +1426,7 @@ export function createFloraSystem(options?: {
       const prevFr = stand.displayFruiting;
       const prevBl = stand.displayBleaching;
 
-      const stepDt = dt * FLORA_FRAME_SLICES;
+      const stepDt = catchUp ? dt : dt * FLORA_FRAME_SLICES;
       const targetBlend = stand.senescing ? 0 : 1;
       stand.spawnBlend = THREE.MathUtils.damp(prevBlend, targetBlend, 3.2, stepDt);
       stand.displayGrowth = THREE.MathUtils.damp(prevG, stand.targetGrowth, 3.8, stepDt);
@@ -1450,6 +1457,14 @@ export function createFloraSystem(options?: {
       if (anyDamped || needsMatrixUpload) {
         uploadInstances(elapsedTime, true);
       }
+      return;
+    }
+
+    // The frame after load, a restored save, or the title preview uploads
+    // every species (trunk and crown together). Slicing starts the frame after.
+    if (!floraSliceArmed) {
+      uploadInstances(elapsedTime, false);
+      floraSliceArmed = true;
       return;
     }
 

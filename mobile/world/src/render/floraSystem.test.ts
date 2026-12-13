@@ -279,11 +279,25 @@ describe('3D world 49-species flora & pond rendering integration', () => {
       return total;
     };
 
+    const part = (speciesId: string, suffix: string) =>
+      flora.group.getObjectByName(`flora:${speciesId}:${suffix}`) as { count: number };
+
+    // Immediate sync is how load, a restored save, and the title preview
+    // publish stands. Drop the crowns, then the first frame must put both
+    // species back (trunk and crown) before any slice.
+    part('english_oak', 'foliage').count = 0;
+    part('japanese_mountain_cherry', 'foliage').count = 0;
+    flora.update(0.05, 0.05, false);
+    for (const speciesId of ['english_oak', 'japanese_mountain_cherry']) {
+      expect(part(speciesId, 'structure').count).toBeGreaterThan(0);
+      expect(part(speciesId, 'foliage').count).toBeGreaterThan(0);
+    }
+
     let oakSum = sum('english_oak');
     let cherrySum = sum('japanese_mountain_cherry');
     let oakWrites = 0;
     let cherryWrites = 0;
-    let t = 0;
+    let t = 0.05;
     for (let frame = 0; frame < 3; frame += 1) {
       t += 0.05;
       flora.update(0.05, t, false);
@@ -296,6 +310,15 @@ describe('3D world 49-species flora & pond rendering integration', () => {
     }
     expect(oakWrites).toBe(1);
     expect(cherryWrites).toBe(1);
+
+    // A later non-immediate sync (the 10 Hz visual tick) must not upload
+    // every species again. Oak is not in the next slice, so a cleared crown
+    // stays cleared for that one frame.
+    flora.syncStands([oak, cherry], { season: 'summer' });
+    part('english_oak', 'foliage').count = 0;
+    flora.update(0.05, t + 0.05, false);
+    expect(part('english_oak', 'foliage').count).toBe(0);
+    expect(part('japanese_mountain_cherry', 'foliage').count).toBeGreaterThan(0);
 
     flora.syncStands(
       [{ ...oak, growth: 0.95, health: 0.95 }, { ...cherry, growth: 0.95, health: 0.95 }],
