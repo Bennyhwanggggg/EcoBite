@@ -328,4 +328,33 @@ describe('23-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
 
     system.dispose();
   });
+
+  it('draws a herd with one instanced mesh per shared part', () => {
+    const system = createAnimalSystem({ seed: 7 });
+    system.syncCounts({ deer: 3 });
+    system.update(0.05, false);
+    const deer = system.agents.filter((agent) => agent.root.visible && agent.speciesId === 'deer');
+    expect(deer.length).toBe(3);
+
+    let visibleParts = 0;
+    const geometries = new Set<string>();
+    for (const agent of deer) {
+      agent.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+        visibleParts += 1;
+        geometries.add(mesh.geometry.uuid);
+      });
+    }
+
+    const batches = system.group.children.filter(
+      (child): child is THREE.InstancedMesh => child.name.startsWith('animal-batch:deer'),
+    );
+    const drawn = batches.filter((mesh) => mesh.count > 0);
+    const instances = drawn.reduce((sum, mesh) => sum + mesh.count, 0);
+    expect(drawn.length).toBe(geometries.size);
+    expect(drawn.length).toBeLessThan(visibleParts);
+    expect(instances).toBe(visibleParts);
+    system.dispose();
+  });
 });
