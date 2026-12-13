@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-14 — Add thirteen land animals to the world as breeding pairs (54 files) (PR #59)
+
+- **What:** Add thirteen land animals to the world as breeding pairs (54 files)
+- **Why:** Thirteen more land animals live in the world, each as a breeding pair: wood mouse, red squirrel, alpine marmot, European hedgehog, stoat, European badger, wolverine, Eurasian lynx, wild boar, alpine ibex, European bison, Hermann's tortoise 
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (50), docs (4). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Show what is new in the Journal, end the tour on it, and keep Recovery for what the player ate (19 files) (PR #78)
 
 - **What:** Show what is new in the Journal, end the tour on it, and keep Recovery for what the player ate (19 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Enable unrestricted 360° globe swiping, trackpad scrolling & whole-globe biosphere (13 files)
 - **Why:** Fixes every cause of bounded/limited swiping, trackpad scrolling, and barren off-patch globe regions so players can swipe or scroll seamlessly across **100% of the closed `360°` sphere** in any direction (`360°`, `720°`+, across poles and a
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (13). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files) (PR #22)
-
-- **What:** Implement collision-only predation, strict health rules, 23-species lifespans & tap inspector (17 files)
-- **Why:** Implements researched 23-species wild life expectancies, multi-tier trophic foraging, strict collision-only predation, starvation/attack-only health loss, and a 60fps 3D tap-to-inspect creature health & lifespan overlay in `mobile/world/`:
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
 
