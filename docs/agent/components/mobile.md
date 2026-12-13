@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Make a drag move the ground the finger covers, and stop the camera moving on its own (16 files) (PR #61). Touched components: mobile. Top path buckets: mobile (15), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Invalidate the Android release bundle when the perf flag changes (9 files) (PR #62). Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Stop the event history from being added to itself, and repair saves where it was (10 files) (PR #63). Touched components: mobile. Top path buckets: mobile (9), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Spread flora updates across three frames (3 files) (PR #58). Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-10** — Regenerate the embedded world bundle after #51 (1 files) (PR #52). Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Stop per-frame globe samples from hitching animal updates (11 files) (PR #51). Touched components: mobile. Top path buckets: mobile (11). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-10** — Clear spent floating patches from the pond, a few at a time (7 files) (PR #50). Touched components: mobile. Top path buckets: mobile (5), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-10** — Report time away only after ten minutes, on load and on return from the background (6 files) (PR #48). Touched components: mobile. Top path buckets: mobile (5), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

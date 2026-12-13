@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Make a drag move the ground the finger covers, and stop the camera moving on its own (16 files) (PR #61)
+
+- **What:** Make a drag move the ground the finger covers, and stop the camera moving on its own (16 files)
+- **Why:** Benny, after playing on a Galaxy S25 and a Pixel 6: panning feels too fast, and the camera "seems to move randomly a lot of times very easily", possibly after selecting an animal.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (15), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Invalidate the Android release bundle when the perf flag changes (9 files) (PR #62)
 
 - **What:** Invalidate the Android release bundle when the perf flag changes (9 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Fix Insights animal counts showing 0 while meshes remain (9 files)
 - **Why:** Mac Simulator verify found Insights animal counts often at **0** while the WebView still showed animal meshes. Root causes:
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (9). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Fix WebView world embed for iOS Simulator (2 files) (PR #8)
-
-- **What:** Fix WebView world embed for iOS Simulator (2 files)
-- **Why:** `embed-world.mjs` used `String.replace` with the minified Three.js body as a replacement **string**. The bundle contains `$&`, which re-inserted the original `` tag and leaked raw JS into the WebView DOM.
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 
