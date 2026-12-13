@@ -4,6 +4,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 
+import { logEcobitePerfBuild } from '../bridge/perfFlag';
 import { loadThemePreference } from '../persistence/themePreference';
 import { fontAssets } from '../theme/fontAssets';
 import { useTheme, type ThemePreference } from '../theme/ThemeContext';
@@ -33,6 +34,10 @@ export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   // Read before the first frame, so a saved light or dark choice never flashes in late.
   const [themePreference, setThemePreference] = useState<ThemePreference | null>(null);
+
+  useEffect(() => {
+    logEcobitePerfBuild();
+  }, []);
 
   useEffect(() => {
     let active = true;
