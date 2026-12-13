@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Invalidate the Android release bundle when the perf flag changes (9 files) (PR #62)
+
+- **What:** Invalidate the Android release bundle when the perf flag changes (9 files)
+- **Why:** A plain release APK built straight after a perf-log one reused the perf-on JavaScript bundle. Gradle does not treat `EXPO_PUBLIC_ECOBITE_PERF` as an input of `createBundleReleaseJsAndAssets`, so the bundle task stayed up to date and the two
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Stop the event history from being added to itself, and repair saves where it was (10 files) (PR #63)
 
 - **What:** Stop the event history from being added to itself, and repair saves where it was (10 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Fix WebView world embed for iOS Simulator (2 files)
 - **Why:** `embed-world.mjs` used `String.replace` with the minified Three.js body as a replacement **string**. The bundle contains `$&`, which re-inserted the original `` tag and leaked raw JS into the WebView DOM.
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-28 — Fix P0 sim pause and insights callout merge (5 files) (PR #7)
-
-- **What:** Fix P0 sim pause and insights callout merge (5 files)
-- **Why:** Focused P0 integration fixes found while auditing `main` against PRD acceptance (sim #4 / world #5 / UI #6).
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
 
