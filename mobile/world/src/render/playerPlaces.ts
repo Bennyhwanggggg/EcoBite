@@ -18,6 +18,7 @@ import {
   type PlayerLayer,
 } from '../sim/playerLayer';
 import type { TerrainGrid } from '../sim/types';
+import type { GroundType } from '../environment/rules';
 import { Palette, RENDER_HORIZONTAL_SCALE } from './palette';
 import { computeSphereTangentBasis, orientOnSphereDirection } from './sphereMath';
 import type { TerrainField } from './terrain';
@@ -264,6 +265,22 @@ type Anchor = {
   south: THREE.Vector3;
   phase: number;
 };
+
+/**
+ * The ground drawn at the centre of a home-patch tile. It is the tile's own ground almost
+ * everywhere. On a sculpted mountain flank it is the scree or snow the player sees.
+ */
+export function drawnGroundAtTile(
+  terrain: TerrainField,
+  grid: TerrainGrid,
+  gridX: number,
+  gridY: number,
+): GroundType | null {
+  const tile = grid.tiles[gridY * grid.width + gridX];
+  if (!tile || gridX < 0 || gridY < 0 || gridX >= grid.width || gridY >= grid.height) return null;
+  const dir = terrain.directionFromCoords(tile.x * RENDER_HORIZONTAL_SCALE, tile.z * RENDER_HORIZONTAL_SCALE);
+  return terrain.sampleAtDirection(dir.x, dir.y, dir.z).ground;
+}
 
 export function createPlayerPlaces(options: { terrain: TerrainField }): PlayerPlaces {
   const { terrain } = options;

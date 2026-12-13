@@ -10,6 +10,7 @@ import {
   MAX_PLACED_ITEMS,
   PLACED_KINDS,
   canPlace,
+  groundRefusal,
   isPlacedKind,
   type GameSession,
   type PlaceAllowance,
@@ -18,11 +19,14 @@ import {
   type PlacedKind,
   type PlayerLayer,
 } from './sim';
+import type { GroundType } from './environment/rules';
 import type { SimDispatch } from './sim/simHost';
 import type { WireReply } from './sim/simThread';
 
 export type PlacingWorld = {
   tileAtScreenCentre: () => { gridX: number; gridY: number } | null;
+  /** The ground drawn at a tile's centre. Null when the world cannot say. */
+  drawnGroundAt: (gridX: number, gridY: number) => string | null;
   places: { setMarker: (marker: { gridX: number; gridY: number; ok: boolean } | null) => void };
   inspector: {
     getSelectedEntityId: () => string | null;
@@ -103,17 +107,30 @@ export function createPlacing(deps: PlacingDeps) {
     deps.post({ type: 'world:playerLayer', items: layer?.items ?? [] });
   };
 
+  /**
+   * What the rules say about a tile, then what the player can see. Where the renderer has
+   * sculpted a mountain flank over a tile of turf, the ground drawn there decides, so the
+   * bar never calls bare scree a good spot for an oak.
+   */
+  const verdictAt = (
+    kind: unknown,
+    gridX: number,
+    gridY: number,
+    allowance: PlaceAllowance,
+  ): PlaceVerdict => {
+    const verdict = canPlace(deps.session(), kind, gridX, gridY, allowance);
+    if (!verdict.ok || !isPlacedKind(kind)) return verdict;
+    const drawn = deps.world().drawnGroundAt(gridX, gridY) as GroundType | null;
+    if (!drawn || drawn === verdict.site.ground) return verdict;
+    const refusal = groundRefusal(kind, drawn);
+    return refusal ? { ok: false, reason: refusal, site: { ...verdict.site, ground: drawn } } : verdict;
+  };
+
   const probe = (force = false) => {
     if (!holding) return;
     const world = deps.world();
     const tile = world.tileAtScreenCentre();
-    const verdict = canPlace(
-      deps.session(),
-      holding.kind,
-      tile?.gridX ?? -1,
-      tile?.gridY ?? -1,
-      holding.allowance,
-    );
+    const verdict = verdictAt(holding.kind, tile?.gridX ?? -1, tile?.gridY ?? -1, holding.allowance);
     world.places.setMarker(
       tile && tile.gridX >= 0 ? { gridX: tile.gridX, gridY: tile.gridY, ok: verdict.ok } : null,
     );
@@ -147,16 +164,16 @@ export function createPlacing(deps: PlacingDeps) {
         const kind = typeof message.kind === 'string' ? message.kind : '';
         const allowance = sanitizeAllowance(message.allowance);
         const tile = deps.world().tileAtScreenCentre();
-        const reply = await deps.dispatch({
-          op: 'place',
-          kind,
-          gridX: tile?.gridX ?? -1,
-          gridY: tile?.gridY ?? -1,
-          allowance,
-          includeSession: true,
-        });
-        const verdict: PlaceVerdict = reply.placement ?? { ok: false, reason: 'outside-patch', site: null };
-        const layer = reply.session?.playerLayer;
+        const gridX = tile?.gridX ?? -1;
+        const gridY = tile?.gridY ?? -1;
+        let verdict = verdictAt(kind, gridX, gridY, allowance);
+        let layer: PlayerLayer | undefined;
+        if (verdict.ok) {
+          // The worker checks the spot again itself, and its answer is the one that counts.
+          const reply = await deps.dispatch({ op: 'place', kind, gridX, gridY, allowance, includeSession: true });
+          verdict = reply.placement ?? { ok: false, reason: 'outside-patch', site: null };
+          layer = reply.session?.playerLayer;
+        }
         const item = verdict.ok
           ? layer?.items.find((it) => it.gridX === verdict.site.gridX && it.gridY === verdict.site.gridY)
           : undefined;
@@ -210,6 +227,8 @@ export function createPlacing(deps: PlacingDeps) {
      * The worker still checks the spot, so the ecology rules hold.
      */
     async debugPlace(kind: string, gridX: number, gridY: number): Promise<PlaceVerdict> {
+      const seen = verdictAt(kind, gridX, gridY, EVERYTHING);
+      if (!seen.ok) return seen;
       const reply = await deps.dispatch({
         op: 'place',
         kind,
@@ -228,7 +247,7 @@ export function createPlacing(deps: PlacingDeps) {
         const { width, height } = deps.session().state.terrain;
         search: for (let gridY = 0; gridY < height; gridY += 1) {
           for (let gridX = 0; gridX < width; gridX += 1) {
-            if (!canPlace(deps.session(), kind, gridX, gridY, EVERYTHING).ok) continue;
+            if (!verdictAt(kind, gridX, gridY, EVERYTHING).ok) continue;
             await this.debugPlace(kind, gridX, gridY);
             break search;
           }

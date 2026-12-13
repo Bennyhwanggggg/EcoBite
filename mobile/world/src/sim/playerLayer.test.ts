@@ -14,6 +14,7 @@ import {
   describeSite,
   deserializeSession,
   dietVitality,
+  groundRefusal,
   placeItem,
   placedStands,
   removePlaced,
@@ -189,6 +190,17 @@ describe('where the ground refuses an item', () => {
     expect(siteRefusal('wildflower-patch', site({ region: 'desert' }))).toBe('wrong-region');
     // Waterside plants go by how wet the ground is, as they do in the simulation.
     expect(siteRefusal('willow', site({ region: 'japanese_temperate', wetland: 'saturated_soil' }))).toBeNull();
+  });
+
+  it('judges a ground on its own, for where the scene is sculpted over the tile', () => {
+    expect(groundRefusal('oak-sapling', 'turf')).toBeNull();
+    expect(groundRefusal('oak-sapling', 'scree')).toBe('cannot-root');
+    expect(groundRefusal('oak-sapling', 'snow')).toBe('cannot-root');
+    expect(groundRefusal('berry-bush', 'scree')).toBeNull();
+    expect(groundRefusal('wildflower-patch', 'scree')).toBe('wrong-ground');
+    expect(groundRefusal('stone-cairn', 'scree')).toBeNull();
+    expect(groundRefusal('stone-cairn', 'snow')).toBe('wrong-ground');
+    expect(groundRefusal('beehive', 'scree')).toBe('wrong-ground');
   });
 
   it('wants water beside a jetty and the sea beside a lighthouse', () => {

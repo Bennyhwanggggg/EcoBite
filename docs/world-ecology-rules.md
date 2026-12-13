@@ -378,6 +378,8 @@ A player's rank lets them place plantings and small structures on the home patch
 
 The home patch has no beach: its sea meets turf, forest floor and dry earth. That is why a lighthouse may stand on a turf headland.
 
+**Where the scene is sculpted.** The renderer raises a mountain flank over a few dozen tiles the grid holds as turf or forest floor, and draws them as scree or snow. There the ground the player can see decides: the placing bar asks the same ground rule of the drawn ground (`drawnGroundAtTile`), so an oak is refused on a rock face and a cairn is not. The worker's own check still runs on every request.
+
 **After placing.** The ground under an item can change with the diet. If lava, sea, snow or ground the item is not for arrives under it, the item goes dormant: a planting is drawn bare and stops growing, a structure is not drawn. It is never removed, and it wakes when the ground returns.
 
 **What it does not do.** A placed plant is not one of the world's stands. It shades nothing, feeds no animal, and is not counted in land cover, flora stocks or the pond. The step never reads the layer.

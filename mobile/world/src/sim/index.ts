@@ -412,6 +412,7 @@ export {
   describeSite,
   dietVitality,
   emptyPlayerLayer,
+  groundRefusal,
   isPlacedKind,
   placeItem,
   placedStands,

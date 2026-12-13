@@ -8,6 +8,7 @@ import {
   PLACED_STAND_PREFIX,
   canPlace,
   createSession,
+  describeSite,
   placeItem,
   placedStands,
   type GameSession,
@@ -19,6 +20,7 @@ import { createFloraSystem } from './floraSystem';
 import {
   MAX_VISITORS,
   createPlayerPlaces,
+  drawnGroundAtTile,
   isStructureKind,
   structurePrototype,
   type StructureKind,
@@ -197,6 +199,27 @@ describe('drawing what was placed', () => {
     places.setMarker({ gridX: 10, gridY: 12, ok: true });
     places.setMarker(null);
     expect(places.getStats().markerVisible).toBe(false);
+  });
+});
+
+describe('the ground as drawn', () => {
+  it('is the tile’s own ground nearly everywhere, and scree or snow where a mountain is sculpted over it', () => {
+    const session = createSession(20261128);
+    const grid = session.state.terrain;
+    const terrain = createTerrainField(session.worldSeed, grid);
+    let same = 0;
+    const sculpted: Record<string, number> = {};
+    for (const tile of grid.tiles) {
+      const own = describeSite(session, tile.gx, tile.gy)!.ground;
+      const drawn = drawnGroundAtTile(terrain, grid, tile.gx, tile.gy)!;
+      if (drawn === own) same += 1;
+      else sculpted[`${own}->${drawn}`] = (sculpted[`${own}->${drawn}`] ?? 0) + 1;
+    }
+    expect(same).toBeGreaterThan(grid.tiles.length * 0.95);
+    // The cases placing has to refuse: turf and forest floor in the grid, rock in the scene.
+    expect(Object.keys(sculpted).sort()).toEqual(['bare_rock->snow', 'forest_litter->scree', 'turf->scree']);
+    expect(drawnGroundAtTile(terrain, grid, -1, 0)).toBeNull();
+    expect(drawnGroundAtTile(terrain, grid, 0, grid.height)).toBeNull();
   });
 });
 

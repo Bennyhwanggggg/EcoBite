@@ -368,6 +368,19 @@ export function siteRefusal(kind: PlacedKind, site: PlaceSite): PlaceRefusal | n
   return null;
 }
 
+/**
+ * Whether a ground can hold this kind, by the ground alone. The renderer sculpts a few
+ * landforms the tile grid does not have (a mountain flank over turf), so placing asks this
+ * of the ground as drawn too.
+ */
+export function groundRefusal(kind: PlacedKind, ground: GroundType): PlaceRefusal | null {
+  const spec = PLACED_SPECS[kind];
+  if (spec.speciesId && !groundSupportsFlora(ground, FLORA_SPECIES_SPECS[spec.speciesId].layer)) {
+    return 'cannot-root';
+  }
+  return spec.grounds.includes(ground) ? null : 'wrong-ground';
+}
+
 /** Whether `kind` may go on this tile now. The first check that fails is the reason. */
 export function canPlace(
   session: LayerHost,

@@ -24,9 +24,13 @@ function rig() {
   let tile: { gridX: number; gridY: number } | null = { gridX: 0, gridY: 0 };
   let selected: { id: string; speciesId: string } | null = null;
   let autosaves = 0;
+  let dispatched = 0;
+  /** Ground the renderer draws at a tile where it differs from the tile's own, as on a sculpted flank. */
+  const sculpted = new Map<string, string>();
   const placing = createPlacing({
     world: () => ({
       tileAtScreenCentre: () => tile,
+      drawnGroundAt: (gridX, gridY) => sculpted.get(`${gridX},${gridY}`) ?? null,
       places: { setMarker: (marker) => markers.push(marker) },
       inspector: {
         getSelectedEntityId: () => selected?.id ?? null,
@@ -34,8 +38,10 @@ function rig() {
       },
     }),
     session: () => state.session!,
-    dispatch: async (command: SimDispatch) =>
-      toWireReply({ id: 1, includeSession: command.includeSession ?? true }, runSimCommand(state, command), 0, 'main'),
+    dispatch: async (command: SimDispatch) => {
+      dispatched += 1;
+      return toWireReply({ id: 1, includeSession: command.includeSession ?? true }, runSimCommand(state, command), 0, 'main');
+    },
     post: (payload) => posted.push(payload as Posted),
     autosave: async () => {
       autosaves += 1;
@@ -63,6 +69,8 @@ function rig() {
       selected = next;
     },
     autosaves: () => autosaves,
+    dispatched: () => dispatched,
+    sculpt: (at: { gridX: number; gridY: number }, ground: string) => sculpted.set(`${at.gridX},${at.gridY}`, ground),
     of: (type: string) => posted.filter((message) => message.type === type),
   };
 }
@@ -127,6 +135,34 @@ describe('choosing a spot', () => {
 
     await placing.onShellMessage({ type: 'shell:placing', kind: 'oak-sapling', allowance: { places: 4, kinds: ['jetty'] } });
     expect(posted[posted.length - 1]).toMatchObject({ spot: { ok: false, reason: 'not-unlocked' } });
+  });
+
+  it('goes by the ground the player can see where the renderer has sculpted over a tile', async () => {
+    const { state, placing, posted, spotFor, lookAt, sculpt, dispatched, of } = rig();
+    const flank = spotFor('oak-sapling');
+    // The tile is turf. The mountain drawn over it is scree, which roots no tree.
+    sculpt(flank, 'scree');
+    lookAt(flank);
+    await placing.onShellMessage({ type: 'shell:placing', kind: 'oak-sapling', allowance: EVERYTHING });
+    expect(posted[posted.length - 1]).toMatchObject({
+      spot: { kind: 'oak-sapling', ok: false, reason: 'cannot-root', ground: 'scree' },
+    });
+    // The worker is not asked to place where the bar has just refused.
+    await placing.onShellMessage({ type: 'shell:place', kind: 'oak-sapling', allowance: EVERYTHING });
+    expect(dispatched()).toBe(0);
+    expect(of('world:placed').pop()).toMatchObject({ spot: { ok: false, reason: 'cannot-root', ground: 'scree' } });
+    expect(state.session!.playerLayer).toBeUndefined();
+
+    // A bilberry roots in scree, and a cairn stands on it, so the same flank takes those.
+    await placing.onShellMessage({ type: 'shell:placing', kind: 'berry-bush', allowance: EVERYTHING });
+    expect(posted[posted.length - 1]).toMatchObject({ spot: { kind: 'berry-bush', ok: true } });
+    await placing.onShellMessage({ type: 'shell:placing', kind: 'stone-cairn', allowance: EVERYTHING });
+    expect(posted[posted.length - 1]).toMatchObject({ spot: { kind: 'stone-cairn', ok: true } });
+    // Snow drawn over the tile takes nothing that grows and nothing that stands.
+    sculpt(flank, 'snow');
+    await placing.onShellMessage({ type: 'shell:placing', kind: 'stone-cairn', allowance: EVERYTHING });
+    expect(posted[posted.length - 1]).toMatchObject({ spot: { ok: false, reason: 'wrong-ground', ground: 'snow' } });
+    expect(await placing.debugPlace('stone-cairn', flank.gridX, flank.gridY)).toMatchObject({ ok: false, reason: 'wrong-ground' });
   });
 
   it('stops when the shell puts the item down', async () => {

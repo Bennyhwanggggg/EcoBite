@@ -17,7 +17,7 @@ import {
   type FloraRenderSystem,
 } from './floraSystem';
 import { Palette, RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
-import { createPlayerPlaces, type PlayerPlaces } from './playerPlaces';
+import { createPlayerPlaces, drawnGroundAtTile, type PlayerPlaces } from './playerPlaces';
 import type { SimSnapshotConsumer, WorldVisualSnapshot } from './simAdapter';
 import { createMockVisualSnapshot } from './simAdapter';
 import { placedStands } from '../sim/playerLayer';
@@ -31,6 +31,7 @@ import {
   type BiomeFocusTarget,
   type TerrainField,
 } from './terrain';
+import type { GroundType } from '../environment/rules';
 import type { ColorScheme } from '../ui/worldTheme';
 
 export type WorldOptions = {
@@ -148,6 +149,8 @@ export type WorldHandle = SimSnapshotConsumer & {
    * Null over the sky.
    */
   tileAtScreenCentre: () => { gridX: number; gridY: number } | null;
+  /** The ground drawn at a home-patch tile's centre, which a sculpted landform can change. */
+  drawnGroundAt: (gridX: number, gridY: number) => GroundType | null;
   getAtmosphereState: () => AtmosphereVisualState;
   getDayCycleState: () => DayCycleState;
   setLocalHourOverride: (hour: number | null) => void;
@@ -880,6 +883,7 @@ export function createWorld(
     places,
     terrain,
     tileAtScreenCentre,
+    drawnGroundAt: (gridX, gridY) => drawnGroundAtTile(terrain, terrain.getSimGrid(), gridX, gridY),
     getAtmosphereState,
     getDayCycleState,
     setLocalHourOverride,
