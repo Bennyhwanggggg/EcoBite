@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Give the 2,500-tick fuzz test two minutes (2 files) (PR #74)
+
+- **What:** Give the 2,500-tick fuzz test two minutes (2 files)
+- **Why:** `Fuzz Suite 3B`'s 2,500-tick test hit vitest's 30s default at 35s on [run 49086501514](https://github.com/Bennyhwanggggg/EcoBite/actions/runs/49086501514). The assertions had already run. Other runs of the same test finish in about 19 to 25
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Stream the APK bundle when checking the perf-log marker (2 files) (PR #70)
 
 - **What:** Stream the APK bundle when checking the perf-log marker (2 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Upgrade Three.js sphere terrain, 14-species low-poly animals, and WebView touch camera (14 files)
 - **Why:** Upgrades EcoBite's Three.js world renderer (`mobile/world/`), spherical multi-biome mountain terrain, 14-species articulated low-poly animal models & animations, and mobile WebView touch camera controls — wired directly to PR #10's Ecosyste
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files) (PR #11)
-
-- **What:** Redesign EcoBite RN UI, homescreen live preview, WebView touch pass-through, and 14-species Insights (24 files)
-- **Why:** Redesigns and polishes EcoBite's Expo React Native UI (`mobile/src/**`) to match the Visual Design Pack across all screens and bottom sheets, adds a persistent live multi-animal Homescreen diorama preview, ensures WebView single-finger drag
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (24). Re-read AGENTS.md index + component notes before follow-up work.
 

@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Give the 2,500-tick fuzz test two minutes (2 files) (PR #74). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Stream the APK bundle when checking the perf-log marker (2 files) (PR #70). Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Show tree crowns on the title preview while the world is in winter. (7 files) (PR #60). Touched components: mobile. Top path buckets: mobile (6), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Make a drag move the ground the finger covers, and stop the camera moving on its own (16 files) (PR #61). Touched components: mobile. Top path buckets: mobile (15), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-13** — Draw each animal with one mesh per joint and pose only the rigs on screen (12 files) (PR #55). Touched components: mobile. Top path buckets: mobile (11), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Remove the "Living Biosphere" badge and the drag-and-pinch hint from the title screen (2 files) (PR #54). Touched components: mobile. Top path buckets: docs (1), mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Give EcoBite a game-like design system and adopt it across the app (84 files) (PR #53). Touched components: mobile. Top path buckets: mobile (73), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-10** — Regenerate the embedded world bundle after #51 (1 files) (PR #52). Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->
