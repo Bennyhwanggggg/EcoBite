@@ -17,6 +17,7 @@ import {
 import { LOCOMOTION_SPECIES_IDS } from './locomotion';
 import {
   advanceSessionToWallClock,
+  awayDigestShare,
   classifyDayCyclePhase,
   computeOfflineCatchUpPlan,
   computeRealWorldDayCycle,
@@ -292,5 +293,31 @@ describe('RealTimeSimClock 1:1 wall-clock pacing & offline elapsed-time catch-up
     const restoredTurtle = restored.state.entities[turtleIdx]!;
     expect(restoredTurtle.speed).toBeLessThanOrEqual(SPECIES_DEFS.turtle.speed * 1.26);
     expect(restoredTurtle.speed).toBeGreaterThanOrEqual(SPECIES_DEFS.turtle.speed * 0.74);
+  });
+});
+
+describe('the fixed share an animal draws from its id', () => {
+  it('spreads the animals of one species over the whole range, and is the same every time', () => {
+    // Ids of one species differ only in their last digits. Their shares used to fall within
+    // a few hundredths of each other, so a species' hunters came back hungry together.
+    for (const species of ['dolphin', 'sea_otter', 'seagull', 'fox']) {
+      const shares = Array.from({ length: 40 }, (_, i) => awayDigestShare(`${species}-${40 + i}`));
+      for (const share of shares) {
+        expect(share).toBeGreaterThanOrEqual(0);
+        expect(share).toBeLessThan(1);
+      }
+      for (let quarter = 0; quarter < 4; quarter += 1) {
+        const inQuarter = shares.filter((s) => s >= quarter / 4 && s < (quarter + 1) / 4).length;
+        expect(inQuarter, `${species}, quarter ${quarter + 1}`).toBeGreaterThanOrEqual(4);
+      }
+      // Ids next to each other are not next to each other in share: ten in a row span
+      // well over a third of the range.
+      for (let i = 0; i + 10 <= shares.length; i += 10) {
+        const ten = shares.slice(i, i + 10);
+        expect(Math.max(...ten) - Math.min(...ten), `${species} ${40 + i}`).toBeGreaterThan(0.4);
+      }
+    }
+    expect(awayDigestShare('dolphin-46')).toBe(awayDigestShare('dolphin-46'));
+    expect(awayDigestShare('dolphin-46')).not.toBe(awayDigestShare('dolphin-47'));
   });
 });

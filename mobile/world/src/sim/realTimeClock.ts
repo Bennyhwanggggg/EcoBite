@@ -345,13 +345,23 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
-/** A fixed share from 0 to 1 for an animal, from its id, so a reopened world is the same on every device. */
-function awayDigestShare(id: string): number {
+/**
+ * A fixed share from 0 to 1 for an animal, from its id, so a reopened world is the same on
+ * every device. The last step mixes every bit into the high ones. Without it ids that
+ * differ in their last digits, the animals of one species, drew shares within a few
+ * hundredths of each other, so a species' hunters all came back hungry together.
+ */
+export function awayDigestShare(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i += 1) {
     h ^= id.charCodeAt(i);
     h = Math.imul(h, 16777619) >>> 0;
   }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
 
