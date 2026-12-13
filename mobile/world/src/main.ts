@@ -82,6 +82,11 @@ declare global {
       /** Resolves when shell messages and sim commands already queued have finished. */
       idle: () => Promise<void>;
       setLocalHourOverride: (hour: number | null) => Promise<void>;
+      /**
+       * Install a session built on this thread (a staged hunt or forage) into the worker.
+       * Resolves with the session the worker is now running.
+       */
+      replaceSession: (session: GameSession) => Promise<GameSession>;
       simulateOfflineSeconds: (seconds: number) => Promise<CatchUpStats>;
       applyDiet: (attrs: AttributeVector) => Promise<void>;
       applyFood: (attrs: Partial<AttributeVector>) => Promise<void>;
@@ -224,6 +229,14 @@ function start(): void {
     onStep: (tickMs) => {
       window.__ecobiteSimMs = tickMs;
     },
+    onThread: (mode, reason) => {
+      window.__ecobiteSimThread = mode;
+      const detail = reason === 'started' ? '' : ` reason=${reason}`;
+      console.info(`EcoBitePerf sim thread=${mode}${detail}`);
+      if (reason === 'worker-died') {
+        postToShell({ type: 'world:simThread', simThread: mode });
+      }
+    },
   });
 
   const sessionNow = (): GameSession => host.getSession();
@@ -246,7 +259,10 @@ function start(): void {
       stamp: currentStamp(nowMs),
       includeSession: true,
     });
-    const session = reply.session ?? sessionNow();
+    // The stamp runs after any step already in flight and returns that session.
+    // Never serialize the picture of the world, which has dropped the animals' timers.
+    const session = reply.session;
+    if (!session) return;
     const blob = serializeSession(session, { nowMs });
     cacheSessionLocally(session);
     postToShell({
@@ -743,8 +759,21 @@ function start(): void {
             const reply = await host.dispatch({ op: 'advance', seconds, includeSession: true });
             await emitInsights(reply.session);
           }),
+        replaceSession: (session) =>
+          host.holdDuring(async () => {
+            const reply = await host.dispatch({
+              op: 'replace',
+              session,
+              includeSession: true,
+              forceSnapshot: true,
+              visualImmediate: true,
+            });
+            const installed = reply.session ?? sessionNow();
+            await emitInsights(installed);
+            return installed;
+          }),
       };
-      postToShell({ type: 'world:ready' });
+      postToShell({ type: 'world:ready', simThread: host.thread() });
       loop();
     });
   shellChain = boot.then(

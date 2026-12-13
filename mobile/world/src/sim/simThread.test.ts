@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { runSimCommand, toWireReply, type SimWorkerState } from './simThread';
+import { runSimCommand, toWireReply, visualAnimal, type SimWorkerState } from './simThread';
 
 function fresh(): SimWorkerState {
   return { session: null, lastBucket: -1 };
@@ -61,5 +61,35 @@ describe('sim thread commands', () => {
     expect(applied.session.effectiveAttributes.pollution).toBeCloseTo(before);
     const wire = toWireReply({ id: 2, includeSession: true }, applied, 0.1, 'worker');
     expect(wire.session?.attributes.pollution).toBeCloseTo(0.9);
+  });
+
+  it('a picture of an animal keeps what the renderer reads and leaves the timers behind', () => {
+    const state = fresh();
+    const created = runSimCommand(state, {
+      op: 'create',
+      seed: 11,
+      stamp: { nowMs: 1_000, localHour: 11 },
+    });
+    runSimCommand(state, { op: 'tick', dt: 0.05, stamp: { nowMs: 1_050, localHour: 11 } });
+    const pictured = runSimCommand(state, {
+      op: 'tick',
+      dt: 0.06,
+      stamp: { nowMs: 1_110, localHour: 11 },
+    }).snapshot?.entities?.[0];
+    expect(pictured).toBeTruthy();
+    expect(pictured && 'position' in pictured).toBe(true);
+    expect(pictured && 'health' in pictured).toBe(true);
+    expect(pictured && 'sensoryRadius' in pictured).toBe(false);
+    expect(pictured && 'targetEntityId' in pictured).toBe(false);
+    expect(pictured && 'mateCooldownTimer' in pictured).toBe(false);
+    expect(pictured && 'thirst' in pictured).toBe(false);
+
+    const herd = 130;
+    const animals = created.session.state.entities;
+    const fullBytes = JSON.stringify(animals).length;
+    const trimBytes = JSON.stringify(animals.map((entity) => visualAnimal(entity))).length;
+    const perFull = fullBytes / animals.length;
+    const perTrim = trimBytes / animals.length;
+    expect(Math.round(perTrim * herd)).toBeLessThan(Math.round(perFull * herd));
   });
 });

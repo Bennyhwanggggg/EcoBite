@@ -3,12 +3,20 @@ import SimWorker from './simWorker?worker&inline';
 import {
   runSimCommand,
   toWireReply,
+  type SimCarry,
   type SimCommand,
   type SimView,
   type SimWorkerState,
   type WireReply,
 } from './simThread';
-import type { GameSession } from './types';
+import type { AnimalEntity, GameSession } from './types';
+
+export type { SimCommand } from './simThread';
+
+/** A blob worker that never answers is abandoned after this, and the step stays on the main thread. */
+export const SIM_WORKER_STARTUP_TIMEOUT_MS = 1200;
+
+export type SimThreadReason = 'started' | 'unavailable' | 'timeout' | 'worker-died';
 
 export type SimDispatch = SimCommand & {
   includeSession?: boolean;
@@ -26,40 +34,153 @@ export type SimHost = {
   dispatch: (command: SimDispatch) => Promise<WireReply>;
 };
 
+type Pending = {
+  command: SimCommand;
+  includeSession: boolean;
+  forceSnapshot?: boolean;
+  visualImmediate?: boolean;
+  resolve: (reply: WireReply) => void;
+  reject: (err: Error) => void;
+};
+
 /**
- * Owns the session on a worker. Commands run one at a time. A live tick does not
- * copy the session back; the picture of the world is posted only when its 10 Hz
- * bucket changes. If the worker cannot start, the same commands run here so the
- * world still comes up.
+ * The session is created here first. The worker is then handed that same session.
+ * If it cannot be constructed, errors, or does not answer before the startup timeout,
+ * commands keep running on the copy that never left this thread.
  */
-export function createSimHost(hooks: {
-  onSnapshot: (snapshot: WorldVisualSnapshot) => void;
-  onStep: (tickMs: number, view: SimView) => void;
-}): SimHost {
+export function createSimHost(
+  hooks: {
+    onSnapshot: (snapshot: WorldVisualSnapshot) => void;
+    onStep: (tickMs: number, view: SimView) => void;
+    onThread?: (mode: 'worker' | 'main', reason: SimThreadReason) => void;
+  },
+  options?: {
+    workerFactory?: () => Worker;
+    startupTimeoutMs?: number;
+  },
+): SimHost {
   const fallback: SimWorkerState = { session: null, lastBucket: -1 };
+  const startupTimeoutMs = options?.startupTimeoutMs ?? SIM_WORKER_STARTUP_TIMEOUT_MS;
   let worker: Worker | null = null;
   let where: 'worker' | 'main' = 'main';
   try {
-    worker = new SimWorker();
-    where = 'worker';
+    worker = (options?.workerFactory ?? (() => new SimWorker()))();
   } catch (err) {
     console.warn('[ecobite] sim worker unavailable, running on the main thread', err);
+    worker = null;
   }
 
   let nextId = 0;
   let holds = 0;
+  let opened = false;
   let chain: Promise<unknown> = Promise.resolve();
-  let cached: GameSession | null = null;
+  let full: GameSession | null = null;
   let view: SimView | null = null;
-  const pending = new Map<number, { resolve: (reply: WireReply) => void; reject: (err: Error) => void }>();
+  let announced: 'worker' | 'main' | null = null;
+  const pending = new Map<number, Pending>();
+
+  const announce = (mode: 'worker' | 'main', reason: SimThreadReason) => {
+    if (announced === mode && reason !== 'worker-died') return;
+    announced = mode;
+    hooks.onThread?.(mode, reason);
+  };
 
   const accept = (reply: WireReply) => {
-    if (reply.session) cached = reply.session;
-    else if (cached && reply.view) cached = absorb(cached, reply.view, reply.snapshot ?? null);
+    if (reply.session) full = reply.session;
+    else if (full && reply.carry) full = applyCarry(full, reply.carry, reply.snapshot ?? null);
     if (reply.view) view = reply.view;
     if (reply.snapshot) hooks.onSnapshot(reply.snapshot);
     if (reply.view) hooks.onStep(reply.tickMs ?? 0, reply.view);
   };
+
+  const shutdownWorker = () => {
+    const dying = worker;
+    worker = null;
+    where = 'main';
+    try {
+      dying?.terminate();
+    } catch {
+      // The worker is already gone.
+    }
+  };
+
+  const armFallback = () => {
+    if (!full) return;
+    fallback.session = full;
+    fallback.lastBucket = Math.floor(full.simTime * 10);
+  };
+
+  const runLocal = (pendingCommand: Pending): WireReply => {
+    const started = performance.now();
+    const result = runSimCommand(fallback, pendingCommand.command, {
+      forceSnapshot: pendingCommand.forceSnapshot,
+      visualImmediate: pendingCommand.visualImmediate,
+    });
+    const reply = toWireReply(
+      { id: 0, includeSession: pendingCommand.includeSession },
+      result,
+      performance.now() - started,
+      'main',
+    );
+    accept(reply);
+    return reply;
+  };
+
+    const failOver = (reason: SimThreadReason) => {
+    const hadWorker = worker !== null;
+    if (!hadWorker && pending.size === 0) return;
+    shutdownWorker();
+    armFallback();
+    if (hadWorker) announce('main', reason);
+    const queued = [...pending.values()];
+    pending.clear();
+    for (const item of queued) {
+      try {
+        item.resolve(runLocal(item));
+      } catch (err) {
+        item.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  };
+
+  const post = (command: SimDispatch, includeSession: boolean): Promise<WireReply> =>
+    new Promise((resolve, reject) => {
+      if (!worker || where !== 'worker') {
+        try {
+          resolve(
+            runLocal({
+              command,
+              includeSession,
+              forceSnapshot: command.forceSnapshot,
+              visualImmediate: command.visualImmediate,
+              resolve,
+              reject,
+            }),
+          );
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+        return;
+      }
+      const id = ++nextId;
+      pending.set(id, {
+        command,
+        includeSession,
+        forceSnapshot: command.forceSnapshot,
+        visualImmediate: command.visualImmediate,
+        resolve,
+        reject,
+      });
+      try {
+        const payload: Record<string, unknown> = { id, includeSession };
+        for (const [key, value] of Object.entries(command)) {
+          if (value !== undefined) payload[key] = value;
+        }
+        worker.postMessage(payload);
+      } catch {
+        failOver('worker-died');
+      }
+    });
 
   if (worker) {
     worker.onmessage = (event: MessageEvent<WireReply>) => {
@@ -76,38 +197,79 @@ export function createSimHost(hooks: {
     };
     worker.onerror = (event) => {
       const message = event.message || 'sim worker failed';
-      for (const waiter of pending.values()) waiter.reject(new Error(message));
-      pending.clear();
+      if (!opened) {
+        const waiters = [...pending.values()];
+        pending.clear();
+        shutdownWorker();
+        for (const waiter of waiters) waiter.reject(new Error(message));
+        return;
+      }
+      failOver('worker-died');
     };
   }
 
-  const dispatch = (command: SimDispatch): Promise<WireReply> => {
-    const id = ++nextId;
-    const includeSession = command.includeSession ?? true;
-    const task = () =>
-      new Promise<WireReply>((resolve, reject) => {
-        if (worker && where === 'worker') {
-          pending.set(id, { resolve, reject });
-          const payload: Record<string, unknown> = { id, includeSession };
-          for (const [key, value] of Object.entries(command)) {
-            if (value !== undefined) payload[key] = value;
-          }
-          worker.postMessage(payload);
-          return;
-        }
-        try {
-          const started = performance.now();
-          const result = runSimCommand(fallback, command, {
-            forceSnapshot: command.forceSnapshot,
-            visualImmediate: command.visualImmediate,
-          });
-          const reply = toWireReply({ id, includeSession }, result, performance.now() - started, 'main');
-          accept(reply);
-          resolve(reply);
-        } catch (err) {
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
+  const adopt = (session: GameSession): Promise<'ok' | 'timeout' | 'dead'> =>
+    new Promise((resolve) => {
+      if (!worker) {
+        resolve('dead');
+        return;
+      }
+      const id = ++nextId;
+      let settled = false;
+      const finish = (result: 'ok' | 'timeout' | 'dead') => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        pending.delete(id);
+        if (result !== 'ok') shutdownWorker();
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish('timeout'), startupTimeoutMs);
+      pending.set(id, {
+        command: { op: 'replace', session },
+        includeSession: false,
+        resolve: () => finish('ok'),
+        reject: () => finish('dead'),
       });
+      try {
+        worker.postMessage({ id, op: 'replace', session, includeSession: false });
+      } catch {
+        finish('dead');
+      }
+    });
+
+  const open = async (command: SimDispatch, includeSession: boolean): Promise<WireReply> => {
+    const started = performance.now();
+    const result = runSimCommand(fallback, command, {
+      forceSnapshot: command.forceSnapshot,
+      visualImmediate: command.visualImmediate,
+    });
+    const localReply = toWireReply(
+      { id: 0, includeSession },
+      result,
+      performance.now() - started,
+      'main',
+    );
+    accept(localReply);
+    if (!worker) {
+      opened = true;
+      announce('main', 'unavailable');
+      return localReply;
+    }
+    const handed = await adopt(result.session);
+    opened = true;
+    if (handed === 'ok') {
+      where = 'worker';
+      announce('worker', 'started');
+      return { ...localReply, thread: 'worker' };
+    }
+    announce('main', handed === 'timeout' ? 'timeout' : 'unavailable');
+    return localReply;
+  };
+
+  const dispatch = (command: SimDispatch): Promise<WireReply> => {
+    const includeSession = command.includeSession ?? true;
+    const task = () => (opened ? post(command, includeSession) : open(command, includeSession));
     const promise = chain.then(task, task);
     chain = promise.then(
       () => undefined,
@@ -127,35 +289,66 @@ export function createSimHost(hooks: {
     },
     idle: () => chain.then(() => undefined),
     getSession: () => {
-      if (!cached) throw new Error('sim session is not ready');
-      return cached;
+      if (!full) throw new Error('sim session is not ready');
+      return full;
     },
     getView: () => view,
     dispatch,
   };
 }
 
-/**
- * Keep the main-thread copy close enough for a debug read without a second copy
- * of the world. The snapshot's lists are the ones the worker already sent.
- */
-function absorb(session: GameSession, view: SimView, snapshot: WorldVisualSnapshot | null): GameSession {
+function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisualSnapshot | null): GameSession {
   return {
     ...session,
-    simTime: view.simTime,
-    worldSeed: view.worldSeed,
-    attributes: view.attributes,
-    effectiveAttributes: view.effectiveAttributes,
-    localHour: snapshot?.localHour ?? session.localHour,
+    simTime: carry.simTime,
+    lastSimulatedAtMs: carry.lastSimulatedAtMs,
+    localHour: snapshot?.localHour ?? carry.localHour ?? session.localHour,
+    attributes: carry.attributes,
+    effectiveAttributes: carry.effectiveAttributes,
+    timeAccumulator: carry.timeAccumulator,
     state: {
       ...session.state,
-      effectiveAttributes: view.effectiveAttributes,
-      landCover: { ...session.state.landCover, lavaArea: view.lavaArea },
-      entities: snapshot?.entities ?? session.state.entities,
-      floraStands: snapshot?.floraStands ?? session.state.floraStands,
+      effectiveAttributes: carry.effectiveAttributes,
+      rngState: carry.rngState,
+      nextEntitySeq: carry.nextEntitySeq,
+      nextFloraSeq: carry.nextFloraSeq,
+      pendingImpulse: carry.pendingImpulse,
+      migrationTimers: carry.migrationTimers,
+      landCover: carry.landCover,
+      entities: patchAnimals(session.state.entities, snapshot?.entities),
       terrain: snapshot?.terrain ?? session.state.terrain,
+      floraStands: snapshot?.floraStands ?? session.state.floraStands,
       pondState: snapshot?.pondState ?? session.state.pondState,
       marineState: snapshot?.marineState ?? session.state.marineState,
     },
   };
+}
+
+/** Keep each animal's timers and target ids. Take position, health and pose from the picture. */
+function patchAnimals(full: AnimalEntity[], visual: WorldVisualSnapshot['entities']): AnimalEntity[] {
+  if (!visual) return full;
+  const byId = new Map(full.map((entity) => [entity.id, entity]));
+  const next: AnimalEntity[] = [];
+  for (const raw of visual) {
+    const prev = byId.get(raw.id);
+    if (!prev || !raw.position || !raw.velocity) continue;
+    next.push({
+      ...prev,
+      position: raw.position,
+      velocity: raw.velocity,
+      heading: raw.heading,
+      state: raw.state,
+      animState: raw.animState,
+      health: raw.health,
+      hunger: raw.hunger,
+      satiety: raw.satiety,
+      ageDays: raw.ageDays,
+      lifeExpectancyDays: raw.lifeExpectancyDays,
+      scale: raw.scale,
+      juvenile: raw.juvenile,
+      bankRad: raw.bankRad,
+      turnRate: raw.turnRate,
+    });
+  }
+  return next.length > 0 ? next : full;
 }

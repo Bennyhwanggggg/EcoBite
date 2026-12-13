@@ -18,9 +18,12 @@ import {
   populationCounts,
   setAttributes,
   tick,
+  type EcologicalImpulse,
   type GameSession,
+  type LandCover,
   type SerializedGameSession,
 } from './index';
+import type { AnimalEntity } from './types';
 
 export type SimStamp = { nowMs: number; localHour: number };
 
@@ -59,7 +62,9 @@ export type SimCommand =
   | { op: 'setAttributes'; attrs: AttributeVector; immediate?: boolean }
   | { op: 'advance'; seconds: number }
   | { op: 'offline'; seconds: number; stamp: SimStamp }
-  | { op: 'pull' };
+  | { op: 'pull' }
+  /** Install a session built on the main thread (a staged hunt or forage). */
+  | { op: 'replace'; session: GameSession };
 
 export type SimCommandOptions = {
   forceSnapshot?: boolean;
@@ -72,10 +77,56 @@ export type SimWorkerState = {
   lastBucket: number;
 };
 
+/**
+ * The small part of the session that changes on a step and is not the animal list.
+ * A live frame posts this, not the animals' timers and target ids.
+ */
+export type SimCarry = {
+  simTime: number;
+  lastSimulatedAtMs?: number;
+  localHour?: number;
+  timeAccumulator: number;
+  attributes: AttributeVector;
+  effectiveAttributes: AttributeVector;
+  rngState: number;
+  nextEntitySeq: number;
+  nextFloraSeq: number;
+  pendingImpulse?: EcologicalImpulse;
+  migrationTimers: GameSession['state']['migrationTimers'];
+  landCover: LandCover;
+};
+
+/**
+ * What the renderer and the inspector read from an animal. Timers, target ids, thirst,
+ * stamina and the rest stay in the worker. `activity` is the one behaviour field the
+ * pose uses, so it rides along when a species sets it.
+ */
+export type VisualAnimal = {
+  id: string;
+  species: AnimalEntity['species'];
+  speciesId: AnimalEntity['speciesId'];
+  position: AnimalEntity['position'];
+  velocity: AnimalEntity['velocity'];
+  heading: number;
+  state: AnimalEntity['state'];
+  animState: AnimalEntity['animState'];
+  health: number;
+  hunger: number;
+  satiety: number;
+  ageDays: number;
+  lifeExpectancyDays: number;
+  scale: number;
+  juvenile: boolean;
+  bankRad?: number;
+  turnRate?: number;
+  activity?: string;
+};
+
 export type SimCommandResult = {
   session: GameSession;
   view: SimView;
   snapshot: WorldVisualSnapshot | null;
+  carry: SimCarry;
   catchUp: CatchUpStats | null;
   announced: StandingConditions | null;
 };
@@ -91,6 +142,7 @@ export type WireReply = {
   id: number;
   view?: SimView;
   snapshot?: WorldVisualSnapshot | null;
+  carry?: SimCarry;
   catchUp?: CatchUpStats | null;
   announced?: StandingConditions | null;
   tickMs?: number;
@@ -117,6 +169,53 @@ function viewOf(session: GameSession): SimView {
   };
 }
 
+export function visualAnimal(entity: AnimalEntity): VisualAnimal {
+  const activity = (entity as { activity?: unknown }).activity;
+  return {
+    id: entity.id,
+    species: entity.species,
+    speciesId: entity.speciesId,
+    position: {
+      x: entity.position.x,
+      y: entity.position.y,
+      z: entity.position.z,
+      theta: entity.position.theta,
+      phi: entity.position.phi,
+    },
+    velocity: { vx: entity.velocity.vx, vz: entity.velocity.vz },
+    heading: entity.heading,
+    state: entity.state,
+    animState: entity.animState,
+    health: entity.health,
+    hunger: entity.hunger,
+    satiety: entity.satiety,
+    ageDays: entity.ageDays,
+    lifeExpectancyDays: entity.lifeExpectancyDays,
+    scale: entity.scale,
+    juvenile: entity.juvenile,
+    ...(entity.bankRad !== undefined ? { bankRad: entity.bankRad } : {}),
+    ...(entity.turnRate !== undefined ? { turnRate: entity.turnRate } : {}),
+    ...(typeof activity === 'string' ? { activity } : {}),
+  };
+}
+
+export function carryOf(session: GameSession): SimCarry {
+  return {
+    simTime: session.simTime,
+    lastSimulatedAtMs: session.lastSimulatedAtMs,
+    localHour: session.localHour,
+    timeAccumulator: session.timeAccumulator,
+    attributes: session.attributes,
+    effectiveAttributes: session.effectiveAttributes,
+    rngState: session.state.rngState,
+    nextEntitySeq: session.state.nextEntitySeq,
+    nextFloraSeq: session.state.nextFloraSeq,
+    pendingImpulse: session.state.pendingImpulse,
+    migrationTimers: session.state.migrationTimers,
+    landCover: session.state.landCover,
+  };
+}
+
 function takeSnapshot(
   state: SimWorkerState,
   session: GameSession,
@@ -126,7 +225,9 @@ function takeSnapshot(
   const bucket = Math.floor(session.simTime * 10);
   if (!force && bucket === state.lastBucket) return null;
   state.lastBucket = bucket;
-  return gameSessionToVisualSnapshot(session, { immediate });
+  const snap = gameSessionToVisualSnapshot(session, { immediate });
+  snap.entities = snap.entities?.map((entity) => visualAnimal(entity) as AnimalEntity);
+  return snap;
 }
 
 function requireSession(state: SimWorkerState): GameSession {
@@ -242,6 +343,12 @@ export function runSimCommand(
       requireSession(state);
       break;
     }
+    case 'replace': {
+      state.session = command.session;
+      state.lastBucket = -1;
+      visualImmediate = options?.visualImmediate ?? true;
+      break;
+    }
     default: {
       const unknown: never = command;
       throw new Error(`unknown sim command ${String(unknown)}`);
@@ -256,6 +363,7 @@ export function runSimCommand(
     session,
     view: viewOf(session),
     snapshot: takeSnapshot(state, session, force, visualImmediate),
+    carry: carryOf(session),
     catchUp,
     announced,
   };
@@ -272,6 +380,7 @@ export function toWireReply(
     id: request.id,
     view: result.view,
     snapshot: result.snapshot,
+    carry: result.carry,
     catchUp: result.catchUp,
     announced: result.announced,
     tickMs,
