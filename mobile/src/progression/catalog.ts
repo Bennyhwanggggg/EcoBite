@@ -116,7 +116,7 @@ export const UNLOCKS: readonly Unlock[] = [
     name: 'Berry bush',
     rank: 5,
     effect: { type: 'place', kind: 'planting' },
-    blurb: 'A bramble for turf, meadow, forest floor and young scrub. Fruits when it thrives.',
+    blurb: 'A bilberry for turf, meadow, forest floor and young scrub. Fruits when it thrives.',
   },
   {
     id: 'beehive',
@@ -151,7 +151,7 @@ export const UNLOCKS: readonly Unlock[] = [
     name: 'Lighthouse',
     rank: 7,
     effect: { type: 'place', kind: 'structure' },
-    blurb: 'For sand, shingle or bare rock at the edge of the sea.',
+    blurb: 'For a headland or shore at the edge of the sea.',
   },
 ];
 

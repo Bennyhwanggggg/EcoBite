@@ -16,9 +16,11 @@ import {
   showcaseFloraSeason,
   type FloraRenderSystem,
 } from './floraSystem';
-import { Palette, WORLD } from './palette';
+import { Palette, RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
+import { createPlayerPlaces, type PlayerPlaces } from './playerPlaces';
 import type { SimSnapshotConsumer, WorldVisualSnapshot } from './simAdapter';
 import { createMockVisualSnapshot } from './simAdapter';
+import { placedStands } from '../sim/playerLayer';
 import {
   computeRealWorldDayCycle,
   type DayCyclePhaseId,
@@ -139,7 +141,13 @@ export type WorldHandle = SimSnapshotConsumer & {
   flora: FloraRenderSystem;
   animals: AnimalSystem;
   inspector: CreatureInspectorHandle;
+  places: PlayerPlaces;
   terrain: TerrainField;
+  /**
+   * The home-patch tile drawn at the middle of the screen. Off the patch the indices are -1.
+   * Null over the sky.
+   */
+  tileAtScreenCentre: () => { gridX: number; gridY: number } | null;
   getAtmosphereState: () => AtmosphereVisualState;
   getDayCycleState: () => DayCycleState;
   setLocalHourOverride: (hour: number | null) => void;
@@ -300,6 +308,9 @@ export function createWorld(
   });
   localRoot.add(inspector.ringGroup);
 
+  const places = createPlayerPlaces({ terrain });
+  localRoot.add(places.group);
+
   const greyboxLabel = describeCameraGreybox();
 
   let paused = false;
@@ -452,7 +463,10 @@ export function createWorld(
 
   const syncFlora = (snapshot: WorldVisualSnapshot, immediate: boolean) => {
     if (snapshot.floraStands === undefined) return;
-    flora.syncStands(snapshot.floraStands, {
+    // Placed plantings are species the world already grows, so they ride in its batches.
+    const placed = placedStands(snapshot.playerLayer, snapshot.terrain ?? terrain.getSimGrid());
+    const stands = placed.length > 0 ? [...placed, ...snapshot.floraStands] : snapshot.floraStands;
+    flora.syncStands(stands, {
       season:
         mode === 'preview' && snapshot.season
           ? showcaseFloraSeason(snapshot.season)
@@ -485,6 +499,7 @@ export function createWorld(
     );
     const floraT = performance.now();
     syncFlora(snapshot, immediate);
+    places.sync(snapshot.playerLayer, snapshot.terrain ?? terrain.getSimGrid());
     const animalT = performance.now();
     syncAnimals(snapshot, immediate);
     (window as Window & { __ecobiteSnapParts?: { land: number; flora: number; animals: number } }).__ecobiteSnapParts = {
@@ -514,6 +529,23 @@ export function createWorld(
       inspector.selectEntity(null);
     }
     syncAnimals(lastSnapshot);
+  };
+
+  const tileAtScreenCentre = (): { gridX: number; gridY: number } | null => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const hit = controls.groundAtClientPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (!hit) return null;
+    // World direction `(wx, wy, wz)` is `localRoot` direction `(wx, wz, -wy)`.
+    const coords = terrain.coordsFromDirection(hit.direction[0], hit.direction[2], -hit.direction[1]);
+    const grid = terrain.getSimGrid();
+    const half = grid.patchSize / 2;
+    const x = coords.x / RENDER_HORIZONTAL_SCALE;
+    const z = coords.z / RENDER_HORIZONTAL_SCALE;
+    if (Math.abs(x) >= half || Math.abs(z) >= half) return { gridX: -1, gridY: -1 };
+    return {
+      gridX: Math.min(grid.width - 1, Math.floor(((x + half) / grid.patchSize) * grid.width)),
+      gridY: Math.min(grid.height - 1, Math.floor(((z + half) / grid.patchSize) * grid.height)),
+    };
   };
 
   const handleCameraCommand = (action: string, targetBiome?: BiomeFocusTarget) => {
@@ -669,6 +701,9 @@ export function createWorld(
       });
       return out;
     },
+    /** Structures, visitors and the placing marker as drawn. */
+    placedStats: () => places.getStats(),
+    tileAtScreenCentre: () => tileAtScreenCentre(),
     renderInfo: () => ({
       calls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
@@ -790,6 +825,7 @@ export function createWorld(
     const animalMs = mark() - cursor;
     cursor = mark();
     inspector.update(dt, reduceMotion);
+    places.update(t, reduceMotion);
     const inspectorMs = mark() - cursor;
     const jsMs = performance.now() - jsStart;
     const renderStart = performance.now();
@@ -841,7 +877,9 @@ export function createWorld(
     flora,
     animals,
     inspector,
+    places,
     terrain,
+    tileAtScreenCentre,
     getAtmosphereState,
     getDayCycleState,
     setLocalHourOverride,
@@ -874,6 +912,7 @@ export function createWorld(
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', resize);
       inspector.dispose();
+      places.dispose();
       controls.dispose();
       animals.dispose();
       flora.dispose();

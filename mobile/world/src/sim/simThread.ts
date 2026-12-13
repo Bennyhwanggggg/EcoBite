@@ -27,6 +27,14 @@ import {
   type LandCover,
   type SerializedGameSession,
 } from './index';
+import {
+  copyPlayerLayer,
+  placeItem,
+  removePlaced,
+  settlePlayerLayer,
+  type PlaceAllowance,
+  type PlaceVerdict,
+} from './playerLayer';
 import type { AnimalEntity } from './types';
 
 export type SimStamp = { nowMs: number; localHour: number };
@@ -67,6 +75,9 @@ export type SimCommand =
   | { op: 'advance'; seconds: number }
   | { op: 'offline'; seconds: number; stamp: SimStamp }
   | { op: 'pull' }
+  /** Put an unlocked item on a home-patch tile. The worker checks the spot again itself. */
+  | { op: 'place'; kind: string; gridX: number; gridY: number; allowance: PlaceAllowance }
+  | { op: 'removePlaced'; id: string }
   /** Install a session built on the main thread (a staged hunt or forage). */
   | { op: 'replace'; session: GameSession }
   /** The worker has parsed and can take the session. No session is required. */
@@ -135,6 +146,8 @@ export type SimCommandResult = {
   carry: SimCarry;
   catchUp: CatchUpStats | null;
   announced: StandingConditions | null;
+  /** The worker's answer to a `place` command. */
+  placement: PlaceVerdict | null;
 };
 
 export type WireRequest = SimCommand & {
@@ -151,6 +164,7 @@ export type WireReply = {
   carry?: SimCarry;
   catchUp?: CatchUpStats | null;
   announced?: StandingConditions | null;
+  placement?: PlaceVerdict | null;
   tickMs?: number;
   session?: GameSession;
   error?: string;
@@ -186,6 +200,8 @@ export function visualPicture(session: GameSession, snap: WorldVisualSnapshot): 
   }
   const carcasses = visualCarcasses(session);
   if (carcasses.length > 0) snap.carcasses = carcasses;
+  // Sent even when the layer is empty, so removing the last placed item reaches the renderer.
+  if (session.playerLayer) snap.playerLayer = copyPlayerLayer(session.playerLayer);
   return snap;
 }
 
@@ -284,6 +300,7 @@ export function runSimCommand(
 ): SimCommandResult {
   let catchUp: CatchUpStats | null = null;
   let announced: StandingConditions | null = null;
+  let placement: PlaceVerdict | null = null;
   let visualImmediate = options?.visualImmediate ?? false;
 
   switch (command.op) {
@@ -387,6 +404,22 @@ export function runSimCommand(
       requireSession(state);
       break;
     }
+    case 'place': {
+      const placed = placeItem(
+        requireSession(state),
+        command.kind,
+        command.gridX,
+        command.gridY,
+        command.allowance,
+      );
+      state.session = placed.session;
+      placement = placed.verdict;
+      break;
+    }
+    case 'removePlaced': {
+      state.session = removePlaced(requireSession(state), command.id);
+      break;
+    }
     case 'replace': {
       state.session = command.session;
       state.lastBucket = -1;
@@ -399,7 +432,9 @@ export function runSimCommand(
     }
   }
 
-  const session = requireSession(state);
+  // The player's layer is brought up to date here, outside the step, which never reads it.
+  state.session = settlePlayerLayer(requireSession(state));
+  const session = state.session;
   const force =
     options?.forceSnapshot ??
     (command.op !== 'tick' && command.op !== 'stamp' && command.op !== 'pull');
@@ -410,6 +445,7 @@ export function runSimCommand(
     carry: carryOf(session),
     catchUp,
     announced,
+    placement,
   };
 }
 
@@ -427,6 +463,7 @@ export function toWireReply(
     carry: result.carry,
     catchUp: result.catchUp,
     announced: result.announced,
+    placement: result.placement,
     tickMs,
     thread,
   };

@@ -372,7 +372,7 @@ function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisual
   if (snapshot) {
     state.carcasses = (snapshot.carcasses ?? []) as NonNullable<GameSession['state']['carcasses']>;
   }
-  return {
+  const next: GameSession = {
     ...session,
     simTime: carry.simTime,
     lastSimulatedAtMs: carry.lastSimulatedAtMs,
@@ -382,6 +382,12 @@ function applyCarry(session: GameSession, carry: SimCarry, snapshot: WorldVisual
     timeAccumulator: carry.timeAccumulator,
     state,
   };
+  // A picture always carries the player's layer when the worker's session has one.
+  if (snapshot) {
+    if (snapshot.playerLayer) next.playerLayer = snapshot.playerLayer;
+    else delete next.playerLayer;
+  }
+  return next;
 }
 
 /** Keep each animal's timers and target ids. Take position, health, pose and activity from the picture. */
