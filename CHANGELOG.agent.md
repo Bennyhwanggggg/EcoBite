@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Draw each animal with one mesh per joint and pose only the rigs on screen (12 files) (PR #55)
+
+- **What:** Draw each animal with one mesh per joint and pose only the rigs on screen (12 files)
+- **Why:** Benny asked for more land species and more land animals. Animals are the part of the frame that grows with both: each rig is sculpted from 14 to 51 small parts, and every part was its own draw call. One deer cost 51 draws, and six animals o
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (11), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Remove the "Living Biosphere" badge and the drag-and-pinch hint from the title screen (2 files) (PR #54)
 
 - **What:** Remove the "Living Biosphere" badge and the drag-and-pinch hint from the title screen (2 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Add agent-context auto-update pipeline and in-repo PRD (15 files)
 - **Why:** Builds on merged PR #1. Adds the EcoBite PRD to the repo, enriches agent docs into a navigable index, and wires a post-merge GitHub Action that keeps agent context fresh on `main`.
 - **Keep in mind:** Touched components: shared/docs. Top path buckets: docs (6), github (3), cursor (1), AGENTS.md (1), CHANGELOG.agent.md (1), README.md (1), principles (1), workflows (1). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-28 — Agent-context pipeline + PRD in repo
-
-- **What:** Added `docs/product/ecobite-prd-and-tech-design.md` (EcoBite-only), enriched `AGENTS.md` as a directory index, component architecture notes under `docs/agent/components/`, pipeline docs, and `.github/workflows/agent-context-update.yml` (bot updates changelog + component notes after merge to `main`).
-- **Why:** Give agents a single index into PRD/principles/workflows/changelog/architecture, and keep context fresh without manual changelog toil.
-- **Keep in mind:** Pipeline actively revises **mobile** notes now; **backend** mapping is stubbed for later. Bot commits to `main` with `[agent-context][skip ci]` — do not treat that as a normal feature push. Prefer EcoBite naming only (no BiteSphere).
 
