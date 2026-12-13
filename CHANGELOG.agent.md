@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Reload the inlined world page after a WebView crash (6 files) (PR #75)
+
+- **What:** Reload the inlined world page after a WebView crash (6 files)
+- **Why:** The world page is inlined HTML, so its document URL stays `about:blank`. `WKWebView.reload()` loads that empty URL. On the iPhone simulator that left a flat green view, three times out of three, and the app's crash recovery (`onContentProce
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (6). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Have predators chase, prey flee, and plant eaters walk to the plants they eat (49 files) (PR #65)
 
 - **What:** Have predators chase, prey flee, and plant eaters walk to the plants they eat (49 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Add sea biomes, 12 marine creatures, and 9-axis ocean ecology (43 files)
 - **Why:** Adds coastal & pelagic sea biomes, 12 marine fauna species, 4 biogenic marine foundation habitats, and a coupled 9-axis `MarineWaterState` ocean chemistry simulation to **EcoBite** (`mobile/`), rebased cleanly onto PR #18's modular `render/
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (43). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files) (PR #18)
-
-- **What:** Upgrade 14 animal rigs with higher-detail sculpted low-poly anatomy (11 files)
-- **Why:** Refactors the 1,820-line monolithic `mobile/world/src/render/speciesModels.ts` into a thin `= 14` sculpted child meshes per species, finite geometry & hierarchy world matrices across `locoPhase` / `idlePhase` sweeps, zero foot-slip when sta
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (11). Re-read AGENTS.md index + component notes before follow-up work.
 
