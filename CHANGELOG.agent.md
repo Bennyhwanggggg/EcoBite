@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Add a dark theme and a Light, Dark or system choice in Settings (71 files) (PR #57)
+
+- **What:** Add a dark theme and a Light, Dark or system choice in Settings (71 files)
+- **Why:** What changes for the player
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (60), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Log frame times from a release build when the perf env is set (2 files) (PR #56)
 
 - **What:** Log frame times from a release build when the perf env is set (2 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Sphere world renderer greybox (P0-5 / P0-6) (15 files)
 - **Why:** Implements the EcoBite Three.js **sphere world renderer** greybox on top of the food-web sim from #4.
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (15). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-28 — Implement food-web simulation engine (P0-7) (14 files) (PR #4)
-
-- **What:** Implement food-web simulation engine (P0-7) (14 files)
-- **Why:** Implements EcoBite **P0-7 food-web simulation** and **attribute providers** in `mobile/world/src/{sim,attributes}/` for render/UI workers.
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
 
