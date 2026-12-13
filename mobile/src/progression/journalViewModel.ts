@@ -7,6 +7,8 @@ import type { MealRecord } from '../meals/types';
 import { dayKey, weekDays, type DayKey } from './calendar';
 import {
   ESTABLISHED_DAYS,
+  findMilestone,
+  GOAL_RINGS,
   GOALS,
   MILESTONE_GROUP_LABELS,
   MILESTONE_GROUPS,
@@ -61,6 +63,8 @@ export type RankModel = {
     ringsToGo: number;
     /** 0 to 100, how far from this rank to the next. */
     percent: number;
+    /** Rings between this rank and the next. */
+    span: number;
     /** "3 more rings to Pond Warden: Reed bed, Jetty and 1 more place". */
     label: string;
   } | null;
@@ -87,6 +91,7 @@ export function buildRankModel(state: ProgressionState): RankModel {
       name: nextRank.name,
       ringsToGo,
       percent: Math.round(((rings - rank.rings) / span) * 100),
+      span,
       label:
         `${plural(ringsToGo, 'more ring')} to ${nextRank.name}` +
         (gains.length > 0 ? `: ${listNames(gains)}` : ''),
@@ -383,4 +388,71 @@ export function buildFieldGuideModel(state: ProgressionState): FieldGuideModel {
   }
 
   return { recorded: pages.length, settled, established, spotted, sections };
+}
+
+export type NewSinceModel = {
+  /** "You are now a Pond Warden", or "3 new rings" when no rank was reached. */
+  title: string;
+  /** What was earned, a line each: the rank's unlocks, milestones, weekly goals. */
+  lines: string[];
+  /** Rings earned since the Journal was last opened. */
+  rings: number;
+  /** The rank reached since then, as an index into the ranks, or null. */
+  rankReached: number | null;
+  accessibilityLabel: string;
+};
+
+/**
+ * What the player has earned since they last opened the Journal, from the ids that
+ * were unseen when it opened. Null when nothing is new.
+ */
+export function buildNewSinceModel(newIds: readonly string[]): NewSinceModel | null {
+  const milestones: string[] = [];
+  const goals: string[] = [];
+  let rings = 0;
+  let rankReached: number | null = null;
+  for (const id of newIds) {
+    if (id.startsWith('rank:')) {
+      const index = Number(id.slice(5));
+      if (Number.isInteger(index) && RANKS[index] && (rankReached === null || index > rankReached)) {
+        rankReached = index;
+      }
+      continue;
+    }
+    if (id.startsWith('goal:')) {
+      const goal = GOALS[id.slice(id.lastIndexOf(':') + 1) as GoalId];
+      if (!goal) continue;
+      goals.push(goal.title);
+      rings += GOAL_RINGS;
+      continue;
+    }
+    const milestone = findMilestone(id);
+    if (!milestone) continue;
+    milestones.push(milestone.title);
+    rings += milestone.rings;
+  }
+  if (rankReached === null && milestones.length === 0 && goals.length === 0) return null;
+
+  const lines: string[] = [];
+  if (rankReached !== null) {
+    const unlocked = unlocksAtRank(rankReached).map((unlock) => unlock.name);
+    if (unlocked.length > 0) lines.push(`New to place: ${listNames(unlocked)}.`);
+  }
+  if (milestones.length > 0) {
+    lines.push(`${milestones.length === 1 ? 'Milestone' : 'Milestones'}: ${listNames(milestones)}.`);
+  }
+  if (goals.length > 0) {
+    lines.push(`${goals.length === 1 ? 'Weekly goal done' : 'Weekly goals done'}: ${listNames(goals)}.`);
+  }
+  const rankName = rankReached !== null ? RANKS[rankReached]!.name : null;
+  const title = rankName
+    ? `You are now ${/^[aeiou]/i.test(rankName) ? 'an' : 'a'} ${rankName}`
+    : `${plural(rings, 'new ring')}`;
+  return {
+    title,
+    lines,
+    rings,
+    rankReached,
+    accessibilityLabel: `Since you last looked: ${title}. ${lines.join(' ')}${rings > 0 ? ` ${plural(rings, 'ring')} earned.` : ''}`,
+  };
 }

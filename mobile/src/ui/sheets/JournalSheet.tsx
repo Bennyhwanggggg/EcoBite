@@ -1,8 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { MealRecord } from '../../meals/types';
-import { buildJournalModel, type WeekDayModel } from '../../progression/journalViewModel';
+import {
+  buildJournalModel,
+  buildNewSinceModel,
+  type WeekDayModel,
+} from '../../progression/journalViewModel';
 import type { ProgressionState } from '../../progression/types';
 import { borderWidth, radii, spacing } from '../../theme';
 import { themedStyles, useTheme } from '../../theme/ThemeContext';
@@ -10,14 +14,17 @@ import { ArrowRightIcon, CheckIcon, JournalIcon, PawIcon, RingsIcon, SproutCrest
 import {
   AppText,
   Badge,
+  Button,
   Card,
   EmptyState,
   Gem,
   ListRow,
+  Notice,
   ProgressBar,
   SectionLabel,
   StatTile,
 } from '../kit';
+import { useEasedNumber } from '../useEasedNumber';
 import { BottomSheet } from './BottomSheet';
 
 type Props = {
@@ -32,9 +39,16 @@ type Props = {
   onOpenPlaces: () => void;
   /** How many items the world holds for the player now. */
   placedCount?: number;
+  /** What was earned since the Journal was last opened, as the ids that were unseen. */
+  newIds?: readonly string[];
+  /** Show what is new in place, without the count moving. */
+  reduceMotion?: boolean;
 };
 
 const DAY_MARK = 26;
+
+/** Lists of new ids whose count-up has been shown. Keyed by the list itself, which lasts one visit. */
+const shownMoving = new WeakSet<object>();
 
 function DayMark({ day }: { day: WeekDayModel }) {
   const { colors } = useTheme();
@@ -78,12 +92,32 @@ export function JournalSheet({
   onOpenFieldGuide,
   onOpenPlaces,
   placedCount = 0,
+  newIds = [],
+  reduceMotion = false,
 }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
   const [openedAt] = useState(() => Date.now());
   const model = buildJournalModel(progression, meals, nowMs ?? openedAt);
   const { rank } = model;
+  // What was new when the sheet opened stays up while it is open.
+  const [fresh] = useState(() => buildNewSinceModel(newIds));
+  const gained = fresh?.rings ?? 0;
+  // The count moves the first time this news is shown, not each time the player comes
+  // back to the Journal from one of its sheets.
+  const [animate] = useState(() => !reduceMotion && gained > 0 && !shownMoving.has(newIds));
+  useEffect(() => {
+    if (gained > 0) shownMoving.add(newIds);
+    // Noted once, for the news this sheet opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The count and the bar move once, from where they stood to where they stand now.
+  const ringsShown = Math.round(useEasedNumber(Math.max(0, rank.rings - gained), rank.rings, { animate }));
+  const barNow = rank.next?.percent ?? 100;
+  const barBefore =
+    fresh?.rankReached != null || !rank.next ? 0 : Math.max(0, barNow - (gained / rank.next.span) * 100);
+  const barShown = useEasedNumber(barBefore, barNow, { animate });
+  const placeFree = fresh?.rankReached != null && placedCount < rank.places;
 
   return (
     <BottomSheet
@@ -104,6 +138,37 @@ export function JournalSheet({
         />
       ) : null}
 
+      {fresh ? (
+        <Notice tone="good" title={fresh.title}>
+          <View accessible accessibilityLabel={fresh.accessibilityLabel} style={styles.fresh}>
+            {fresh.lines.map((line) => (
+              <AppText key={line} variant="body">
+                {line}
+              </AppText>
+            ))}
+            {fresh.rings > 0 ? (
+              <View style={styles.ringTag}>
+                <RingsIcon size={13} color={colors.tone.good.fg} />
+                <AppText variant="captionStrong" tone="good">
+                  +{fresh.rings} {fresh.rings === 1 ? 'ring' : 'rings'} since you last looked
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+          {placeFree ? (
+            <View style={styles.freshAction}>
+              <Button
+                label="Choose a place for it"
+                accessibilityLabel="Open Places to put something in your world"
+                variant="secondary"
+                size="sm"
+                onPress={onOpenPlaces}
+              />
+            </View>
+          ) : null}
+        </Notice>
+      ) : null}
+
       <Card accessible accessibilityLabel={rank.accessibilityLabel}>
         <View style={styles.rankRow}>
           <Gem tone="warn" size={52}>
@@ -114,7 +179,7 @@ export function JournalSheet({
             <AppText variant="heading">{rank.name}</AppText>
           </View>
           <View style={styles.rankRings}>
-            <AppText variant="display">{rank.rings}</AppText>
+            <AppText variant="display">{ringsShown}</AppText>
             <AppText variant="caption" tone="secondary">
               {rank.rings === 1 ? 'ring' : 'rings'}
             </AppText>
@@ -122,7 +187,7 @@ export function JournalSheet({
         </View>
         {rank.next ? (
           <>
-            <ProgressBar value={rank.next.percent} tone="warn" minVisible={3} />
+            <ProgressBar value={barShown} tone="warn" minVisible={3} />
             <AppText variant="caption" tone="secondary">
               {rank.next.label}
             </AppText>
@@ -255,6 +320,13 @@ const useStyles = themedStyles((colors) =>
     },
     rankRings: {
       alignItems: 'center',
+    },
+    fresh: {
+      gap: spacing.xs,
+    },
+    freshAction: {
+      flexDirection: 'row',
+      marginTop: spacing.xs,
     },
     week: {
       flexDirection: 'row',

@@ -77,6 +77,8 @@ Forty-one can be earned.
 
 Until a meal has been logged in a world, that world's condition is not the player's doing and earns nothing. Visits and the field guide count from the start.
 
+**When a world gains species.** A world can gain animals it never had: new species are added to the game, and some may arrive as rank rewards. Its count then rises for that and not for what the player ate. So when a world that already has a field guide records a species that is not one of the founding ones (`roster.ts`), a thinned-out mark is cleared and the most animals seen is counted afresh. Recovery then has to be earned with the animals the world has now: reach lively, thin out, and come back. A species the world lost and regains is an old one, and counts toward Recovery as before.
+
 ### Why animals and forest, and not the balance word
 
 The HUD's balance word stays "Thriving" (68% and up) for every diet a player can log. Two weeks of red meat at every meal reads 74% to 88%, and two weeks of plants 91% to 95%. So the word cannot carry a goal.
@@ -116,6 +118,9 @@ A species the world can no longer feed stops counting days until it returns.
 - **Placing bar.** `PlacingBar` takes the dock's place while the player chooses a spot. Nothing else is added to the HUD.
 - **Bell.** Category `journal` in the event log.
 - **Meals sheet.** A note at the top, once, for what the meal just logged earned.
+- **Since you last looked.** When something was earned since the Journal was last opened, a card at its top says what: the rank reached and what it unlocked, the milestones, the weekly goals, and the rings. If a rank was reached and a place is free, it leads to Places. The ring count and the bar to the next rank move once from where they stood to where they stand, over `motion.duration.reveal`. With Reduce Motion they show the new figures at once. Items a new rank unlocked are flagged New in the Places sheet, as new milestones are in theirs.
+- **Tour.** The last of its four steps points at the Journal. The tour is called the Quick Tour, so that "field guide" means only the Journal's pages of species.
+- **Empty states.** Each sheet says what will appear and how to start: the Journal and Milestones before a first meal, the field guide before the world is entered, Places before a first rank and before anything is placed.
 - **Settings.** The reset notice says the Journal keeps what was earned.
 
 ## Storage
@@ -174,7 +179,7 @@ The Journal decides how many places there are and which items are unlocked, and 
 ## What is not built yet
 
 - **Species as rank rewards.** An unlock that lets a species arrive once earned. The catalogue type exists and nothing in the world acts on it.
-- **A celebration animation** and a tour step for the Journal.
+- **A celebration over the world.** What is earned is shown in sheets and behind the bell only, by design.
 
 ## Tests
 
@@ -189,6 +194,8 @@ The Journal decides how many places there are and which items are unlocked, and 
 | `world/src/__tests__/fuzz/playerLayerFuzz.test.ts` | 12,500 random placements on five worlds: none where ground, water, region or lava forbid it. The world equal with and without placements through steps, diet changes, time away and a save. The same growth on a fast phone and a slow one |
 | `src/ui/sheets/JournalSheets.test.tsx`, `src/ui/HudChrome.test.tsx` | Every sheet, the five-item dock and the placing bar, in light and dark, at 360, 390 and 430pt |
 | `src/__tests__/fuzz/progressionFuzz.test.ts` | 12,000 random steps, placing and tapping animals among them: rings, ranks and milestones never fall, nothing is earned twice, stored journals come back as saved, damaged ones never throw |
+| `src/progression/newSince.test.ts`, `src/ui/sheets/JournalCelebration.test.tsx`, `src/ui/useEasedNumber.test.tsx` | The "since you last looked" card in both themes, its way to Places, the count moving once and not at all with Reduce Motion, New flags in Places, the Milestones empty note, the tour's fourth step |
+| `src/progression/rosterGrowth.test.ts` | Newcomers lifting a thinned-out world past the lively line is not a Recovery; the same animals coming back still is; a new world's first reading is not newcomers arriving |
 | `src/__tests__/fuzz/worldCalibrationFuzz.test.ts` | The world thresholds against a fortnight of real simulation on three diets, two seeds, a fast phone and a slow one |
 | `src/__tests__/journeys/mobileUserJourneys.test.tsx`, Journey 14 | New player to first rank, the note in Meals, the bell row, every sheet, dark theme, relaunch, world reset |
 | `src/__tests__/journeys/dockFitJourney.test.ts` | Dock label widths measured in a browser with the bundled font, at the largest HUD text size |

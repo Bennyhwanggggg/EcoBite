@@ -19,6 +19,10 @@ const STEPS = [
     title: 'Read food-web cascades',
     body: 'Open Insights for exact species counts across land, water, shore, and sky alongside terrain growth charts.',
   },
+  {
+    title: 'Keep a journal',
+    body: 'Open Journal for this week’s goals, your milestones and what your rank has unlocked to place in your world. Nothing you earn is ever taken away.',
+  },
 ] as const;
 
 type Props = {
@@ -61,7 +65,7 @@ export function OnboardingTour({ visible, step, onNext, onSkip }: Props) {
           <View style={styles.kicker}>
             <SproutCrestIcon size={15} color={colors.tone.good.fg} />
             <AppText variant="overline" tone="good" maxFontSizeMultiplier={fontScaleLimit.control}>
-              FIELD GUIDE · {safeStep + 1}/{STEPS.length}
+              QUICK TOUR · {safeStep + 1}/{STEPS.length}
             </AppText>
           </View>
           <View style={styles.dots}>

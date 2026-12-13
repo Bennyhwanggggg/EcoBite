@@ -21,6 +21,7 @@ import {
   LIGHTER_HISTORY_MIN_MEALS,
   worldFriendliness,
 } from './mealScore';
+import { isNewcomerSpecies } from './roster';
 import {
   PROGRESSION_VERSION,
   type Earned,
@@ -550,12 +551,21 @@ export function worldObserved(
     draft.changed = true;
   }
 
+  // A world that already has a guide and gains a species it never had is a bigger world
+  // now. Its animal count rises for that, not for what the player ate.
+  const hadGuide = Object.keys(worldRecord.species).length > 0;
   for (const id of cleanSpeciesIds(observation.species)) {
     const record = worldRecord.species[id];
     if (!record) {
       if (Object.keys(worldRecord.species).length >= MAX_TRACKED_SPECIES) continue;
       worldRecord.species[id] = { first: today, days: 1, last: today };
       draft.changed = true;
+      if (hadGuide && isNewcomerSpecies(id) && worldRecord.wasThin) {
+        // So a thinned-out world is not counted as recovered because newcomers arrived.
+        // It has to reach lively, thin and come back again with the animals it has now.
+        worldRecord.wasThin = false;
+        worldRecord.peakWildlife = 0;
+      }
     } else if (record.last !== today) {
       worldRecord.species[id] = { ...record, days: record.days + 1, last: today };
       draft.changed = true;

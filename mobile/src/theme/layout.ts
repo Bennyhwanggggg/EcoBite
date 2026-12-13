@@ -62,6 +62,8 @@ export const motion = {
   duration: {
     fast: 90,
     base: 160,
+    /** A number counting up or a bar filling, to show what was just earned. */
+    reveal: 700,
   },
   /** Applied while a control is held down. */
   press: {
