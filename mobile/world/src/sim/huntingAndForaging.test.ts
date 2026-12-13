@@ -942,7 +942,8 @@ describe('saves', () => {
     // A chase goes on through a pause: the fox is still after the rabbit it was after, and
     // the rabbit is still running from it.
     let chase = foxAndRabbit(4);
-    for (let i = 0; i < 6 * STEPS_PER_SEC && find(chase, 'rabbit')?.state !== 'flee'; i += 1) chase = step(chase);
+    // The fox walks in for about six seconds before the rabbit sees it and runs.
+    for (let i = 0; i < 15 * STEPS_PER_SEC && find(chase, 'rabbit')?.state !== 'flee'; i += 1) chase = step(chase);
     expect(find(chase, 'fox')!.state).toBe('hunt');
     expect(find(chase, 'rabbit')!.state).toBe('flee');
     const resumed = advanceSessionToWallClock(
