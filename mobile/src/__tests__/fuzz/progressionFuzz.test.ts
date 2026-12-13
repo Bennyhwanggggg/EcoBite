@@ -153,6 +153,10 @@ function randomWorld(rng: () => number, worldDay: number): WorldObservation {
   };
 }
 
+// Each test here takes well under a second. The fuzz step shares two workers with the
+// world's long simulations, so every test is given room a busy runner cannot use up.
+const FUZZ_TIMEOUT_MS = 120_000;
+
 describe('journal fuzz: whatever a player does, nothing earned is lost', () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])('holds every invariant through 1,500 random steps (seed %i)', (seed) => {
     const rng = createRng(seed * 7919);
@@ -263,7 +267,7 @@ describe('journal fuzz: whatever a player does, nothing earned is lost', () => {
     // A long, busy run earns something: the rules are reachable, not just safe.
     expect(totalRings(state)).toBeGreaterThan(10);
     expect(everEarned.has('first-meal')).toBe(true);
-  });
+  }, FUZZ_TIMEOUT_MS);
 
   it('never takes a ring for any meal, however heavy, and never grades one', () => {
     const rng = createRng(99);
@@ -297,7 +301,7 @@ describe('journal fuzz: whatever a player does, nothing earned is lost', () => {
     expect(state.milestones['meals-100']).toBeTruthy();
     expect(state.lifetime.steadyWeeks).toBeGreaterThan(0);
     expect(state.lifetime.lighterDays).toBe(0);
-  });
+  }, FUZZ_TIMEOUT_MS);
 });
 
 describe('journal fuzz: stored journals', () => {
@@ -343,7 +347,7 @@ describe('journal fuzz: stored journals', () => {
       expect(totalRings(next.state)).toBeGreaterThanOrEqual(totalRings(state));
       buildJournalModel(next.state, [], START + 2 * DAY);
     }
-  });
+  }, FUZZ_TIMEOUT_MS);
 
   it('credits any saved meal history without throwing, the same way every time', () => {
     const rng = createRng(31337);
@@ -378,5 +382,5 @@ describe('journal fuzz: stored journals', () => {
       const result = advance(once.state, { nowMs: now + HOUR, meals, legacyBaseline: null }, { visit: true });
       expect(findProblems(once.state, result)).toEqual([]);
     }
-  });
+  }, FUZZ_TIMEOUT_MS);
 });

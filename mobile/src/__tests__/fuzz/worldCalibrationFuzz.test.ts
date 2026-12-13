@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { buildWorldInsightsSnapshot } from '../../../world/src/insights/snapshot';
 import {
@@ -93,11 +93,16 @@ describe.each(CASES)(
   'Journal world lines against a fortnight of real play (seed $seed, $device phone)',
   ({ seed, device }) => {
     const ms = DEVICES[device];
-    const worlds = {
-      plantForward: fortnightOn(seed, DIETS.plantForward, ms),
-      balanced: fortnightOn(seed, DIETS.balanced, ms),
-      redMeat: fortnightOn(seed, DIETS.redMeat, ms),
-    };
+    let worlds: Record<keyof typeof DIETS, ReturnType<typeof fortnightOn>>;
+
+    // About 4s here and about 12s on a CI runner. The default for a hook is 10s.
+    beforeAll(() => {
+      worlds = {
+        plantForward: fortnightOn(seed, DIETS.plantForward, ms),
+        balanced: fortnightOn(seed, DIETS.balanced, ms),
+        redMeat: fortnightOn(seed, DIETS.redMeat, ms),
+      };
+    }, 120_000);
 
     it('counts a world on a balanced plate as lively and not teeming, in both weeks', () => {
       for (const reading of [worlds.balanced.weekOne, worlds.balanced.weekTwo]) {
