@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Log frame times from a release build when the perf env is set (2 files) (PR #56)
+
+- **What:** Log frame times from a release build when the perf env is set (2 files)
+- **Why:** Pixel frame measurements need a release APK. The readout was gated on `__DEV__`, so a release build stayed silent unless someone edited the shell and reverted it. Measurement builds should not depend on an uncommitted edit.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (2). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Draw each animal with one mesh per joint and pose only the rigs on screen (12 files) (PR #55)
 
 - **What:** Draw each animal with one mesh per joint and pose only the rigs on screen (12 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Implement food-web simulation engine (P0-7) (14 files)
 - **Why:** Implements EcoBite **P0-7 food-web simulation** and **attribute providers** in `mobile/world/src/{sim,attributes}/` for render/UI workers.
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-28 — Add agent-context auto-update pipeline and in-repo PRD (15 files) (PR #2)
-
-- **What:** Add agent-context auto-update pipeline and in-repo PRD (15 files)
-- **Why:** Builds on merged PR #1. Adds the EcoBite PRD to the repo, enriches agent docs into a navigable index, and wires a post-merge GitHub Action that keeps agent context fresh on `main`.
-- **Keep in mind:** Touched components: shared/docs. Top path buckets: docs (6), github (3), cursor (1), AGENTS.md (1), CHANGELOG.agent.md (1), README.md (1), principles (1), workflows (1). Re-read AGENTS.md index + component notes before follow-up work.
 
