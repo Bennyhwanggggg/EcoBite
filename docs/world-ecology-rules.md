@@ -299,13 +299,14 @@ Two new worlds played for twenty minutes on the default diet (`mobile/scripts/si
 
 | | Seed 20261128 before | after | Seed 4242 before | after |
 | --- | --- | --- | --- | --- |
-| Animals at 0, 5, 10, 20 min | 101, 122, 127, 127 | 101, 129, 128, 135 | 101, 127, 134, 134 | 101, 134, 137, 143 |
+| Animals at 0, 5, 10, 20 min | 101, 122, 127, 127 | 101, 127, 134, 141 | 101, 127, 134, 134 | 101, 131, 139, 131 |
 | Species that reached zero | none | none | none | none |
-| Kills a minute | 7.5 | 8.6 | 12.5 | 10.1 |
-| Starved | 0 | 1 | 1 | 2 |
-| Hunts that ended in a kill | not counted | 28% | not counted | 31% |
+| Fewest of any species at any time | 2 | 2 | 2 | 2 |
+| Kills a minute | 7.5 | 9.8 | 12.5 | 9.9 |
+| Starved | 0 | 1 | 1 | 1 |
+| Hunts that ended in a kill | not counted | 31% | not counted | 32% |
 
-Of the hunts that failed, about half ended because the hunter tired, a quarter because the prey species was at its refuge count, and the rest because the prey got away or time ran out. The kill rate did not need rebalancing: it is set by how fast prey breed above their refuge count, which did not change.
+Of the hunts that failed, about half ended because the hunter tired, about a third because the prey species was at its refuge count, and the rest because the prey got away or time ran out. The kill rate did not need rebalancing: it is set by how fast prey breed above their refuge count, which did not change.
 
 **What this replaced.** A hunter chased whenever its hunger passed 0.26, re-chose the nearest prey on every step and never gave up. Prey ran from any predator within a fixed distance, hunting or not. A kill fed the predator in an instant and the prey vanished. Every animal moved at its species' speed whatever its age or health. Plant eaters walked to the middle of the richest tile and were full in about a second, and fruit counted as food whether or not there was any on the plant.
 
