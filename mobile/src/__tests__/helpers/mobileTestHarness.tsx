@@ -255,6 +255,36 @@ export async function mountMobileElement(
   };
 }
 
+/**
+ * Wrap a screen so a test can make React run its effects again with its state and
+ * refs kept, by hiding the screen and showing it again. A Metro hot update does the
+ * same to a running app, so anything the screen does on mount (reading the save)
+ * happens a second time in the same JS session.
+ */
+export function withRerunnableEffects(screen: React.ReactElement): {
+  element: React.ReactElement;
+  rerunEffects: () => Promise<void>;
+} {
+  let setShown: (shown: boolean) => void = () => undefined;
+  function Host() {
+    const [shown, set] = React.useState(true);
+    setShown = set;
+    return <React.Activity mode={shown ? 'visible' : 'hidden'}>{screen}</React.Activity>;
+  }
+  const rerunEffects = async () => {
+    await act(async () => {
+      setShown(false);
+    });
+    await act(async () => {
+      setShown(true);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+  return { element: <Host />, rerunEffects };
+}
+
 /** Parse dispatched shell messages from `WorldWebView`'s `injectJavaScript` calls. */
 export function extractShellMessagesFromInjectedScript(
   script: string,

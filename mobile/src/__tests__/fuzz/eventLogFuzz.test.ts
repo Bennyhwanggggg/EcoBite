@@ -19,6 +19,7 @@ import {
   rewriteRefEvent,
   sanitizeEventLog,
   type EventLog,
+  type WorldEvent,
   type WorldEventCategory,
 } from '../../events/eventLog';
 
@@ -179,7 +180,11 @@ describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () 
           const newest = stamps.length > 0 ? Math.max(...stamps) : now;
           const oldest = stamps.length > 0 ? Math.min(...stamps) : now;
           const restored = sanitizeEventLog(JSON.parse(JSON.stringify(log)), newest);
-          if (newest - oldest <= MAX_EVENT_AGE_MS) {
+          // Two rows for one entry (same category, wording and first occurrence) need a
+          // clock that revisits a millisecond, which the real-clock stamps above can do.
+          // The restore keeps one of them, so there is nothing to compare then either.
+          const entries = new Set(log.events.map((e) => `${e.category}|${e.firstAt}|${e.text}`));
+          if (newest - oldest <= MAX_EVENT_AGE_MS && entries.size === log.events.length) {
             expect(restored).toEqual(log);
           }
           log = restored;
@@ -237,6 +242,111 @@ describe('Fuzz Suite 4: Event Log (append, coalesce, read, prune, restore)', () 
       0,
     );
     expect(rows).toBe(MAX_EVENT_LOG_ENTRIES);
+  });
+
+  it('undoes a history that was appended to itself, across 900 random histories', () => {
+    // What builds up to 13 Dec 2026 did when the save was read with its history
+    // already in memory: every row in memory went onto the end of the saved history.
+    const appendToItself = (saved: EventLog, inMemory: readonly WorldEvent[]): EventLog => {
+      let seq = saved.seq;
+      const copies = inMemory.map((row): WorldEvent => {
+        seq += 1;
+        return { ...row, id: `evt-${seq}`, seq };
+      });
+      return { ...saved, events: [...saved.events, ...copies], seq };
+    };
+    // Those builds never stored two rows under one ref: the later row lost its ref.
+    const asStoredThen = (log: EventLog): EventLog => {
+      const refs = new Set<string>();
+      const events = log.events.map((row): WorldEvent => {
+        if (!row.ref) return row;
+        if (!refs.has(row.ref)) {
+          refs.add(row.ref);
+          return row;
+        }
+        const { ref: _ref, ...rest } = row;
+        return rest;
+      });
+      return { ...log, events };
+    };
+    const content = (log: EventLog) =>
+      log.events.map((e) => [e.category, e.text, e.firstAt, e.at, e.count, e.ref ?? null]);
+    const texts = ['Lava scars are spreading.', 'Pond dissolved oxygen dropped.', 'Recovery bias rose.'];
+    const rng = createRng(0xd0b1e);
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(rng() * items.length)]!;
+    let carriedOn = 0;
+
+    for (let round = 0; round < 900; round += 1) {
+      let now = new Date(2026, 11, 1, 8, 0, 0).getTime() + Math.floor(rng() * 86_400_000);
+      // Time only moves forward, in bursts and in gaps long enough to start new rows.
+      const tick = () => {
+        now += 1 + Math.floor(rng() < 0.75 ? rng() * 90_000 : rng() * 6 * 3_600_000);
+        return now;
+      };
+      const occur = (log: EventLog): EventLog => {
+        const roll = rng();
+        if (roll < 0.15) {
+          // As in the app, a meal row names its meal: no other event is worded like it.
+          const meal = Math.floor(rng() * 6);
+          return appendRefEvent(
+            log,
+            { category: 'meal', text: `Meal ${meal % 3} (manual entry): Land Use +4.`, ref: `meal:${meal}` },
+            tick(),
+          );
+        }
+        if (roll < 0.3) return markEventLogRead(log);
+        return appendEvent(log, { category: pick(CATEGORIES), text: pick(texts) }, tick());
+      };
+
+      let healthy = appendEvent(
+        createEmptyEventLog(),
+        { category: pick(CATEGORIES), text: pick(texts) },
+        tick(),
+      );
+      const length = Math.floor(rng() * 10);
+      for (let i = 0; i < length; i += 1) healthy = occur(healthy);
+
+      // One to three reads with the history already in memory. In between, the copy
+      // in memory may or may not reach the save, and play may carry on: the same
+      // things then happen to the healthy history and to the copied one.
+      let onDisk = healthy;
+      let copied = healthy;
+      let laterEvents = 0;
+      const passes = 1 + Math.floor(rng() * 3);
+      for (let pass = 0; pass < passes; pass += 1) {
+        copied = appendToItself(onDisk, copied.events);
+        if (rng() < 0.5) onDisk = asStoredThen(copied);
+        if (rng() < 0.5) {
+          const count = 1 + Math.floor(rng() * 4);
+          for (let i = 0; i < count; i += 1) {
+            const input = { category: pick(CATEGORIES), text: pick(texts) };
+            const at = tick();
+            healthy = appendEvent(healthy, input, at);
+            copied = appendEvent(copied, input, at);
+          }
+          laterEvents += count;
+          if (rng() < 0.5) onDisk = asStoredThen(copied);
+        }
+      }
+      expect(copied.events.length).toBeGreaterThan(healthy.events.length);
+      expect(copied.events.length).toBeLessThan(MAX_EVENT_LOG_ENTRIES);
+      if (laterEvents > 0) carriedOn += 1;
+
+      // As it was in memory, and as those builds wrote it to the save.
+      for (const stored of [copied, asStoredThen(copied)]) {
+        const repaired = sanitizeEventLog(JSON.parse(JSON.stringify(stored)), now);
+        expect(content(repaired)).toEqual(content(healthy));
+        expect(findProblems(repaired, now)).toEqual([]);
+        if (laterEvents === 0) {
+          // Nothing happened since, so every row is the original, read state included.
+          expect(repaired.events).toEqual(healthy.events);
+          expect(repaired.readSeq).toBe(healthy.readSeq);
+          expect(countUnreadEvents(repaired)).toBe(countUnreadEvents(healthy));
+        }
+        expect(sanitizeEventLog(JSON.parse(JSON.stringify(repaired)), now)).toEqual(repaired);
+      }
+    }
+    expect(carriedOn).toBeGreaterThan(300);
   });
 
   it('never throws on arbitrary callout ids', () => {

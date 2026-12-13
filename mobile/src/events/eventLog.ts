@@ -193,18 +193,89 @@ export function appendEvent(
 }
 
 /**
+ * Keep one row per entry. Two rows are the same entry when they share a category,
+ * wording and first occurrence: a later occurrence of the same thing either joins
+ * the earlier row or starts a row with a first occurrence of its own, so separate
+ * events never match, however alike they read.
+ *
+ * Copies exist because builds up to 13 Dec 2026 could put the whole history on the
+ * end of itself when the save was read twice in one session. A copy that is still
+ * identical is dropped and the original keeps its id and read state. If one of the
+ * two has since taken further occurrences, that one is the entry and the other goes.
+ *
+ * Rows are never rewritten. When something was dropped, what is left is put back in
+ * order of latest occurrence, because the size cap can cut the originals off a
+ * doubled history and leave their copies after newer rows. Returns the same array
+ * when there is nothing to drop.
+ */
+function dropRepeatedEvents(events: WorldEvent[]): WorldEvent[] {
+  const kept: (WorldEvent | null)[] = [];
+  const slotsByEntry = new Map<string, number[]>();
+  let dropped = false;
+
+  for (const row of events) {
+    const entry = `${row.category}|${row.firstAt}|${row.text}`;
+    let slots = slotsByEntry.get(entry);
+    if (!slots) {
+      slots = [];
+      slotsByEntry.set(entry, slots);
+    }
+
+    let isRepeat = false;
+    for (const slot of slots) {
+      const earlier = kept[slot];
+      if (!earlier) continue;
+      // A row that stands for one thing only repeats a row that stands for the same thing.
+      if (row.ref && row.ref !== earlier.ref) continue;
+      const same = row.at === earlier.at && row.count === earlier.count;
+      const behind = row.at <= earlier.at && row.count <= earlier.count;
+      const ahead = row.at >= earlier.at && row.count >= earlier.count;
+      if (same || (behind && !earlier.ref)) {
+        isRepeat = true;
+        break;
+      }
+      if (ahead && !earlier.ref) {
+        kept[slot] = null;
+        dropped = true;
+      }
+    }
+    if (isRepeat) {
+      dropped = true;
+      continue;
+    }
+    slots.push(kept.length);
+    kept.push(row);
+  }
+
+  if (!dropped) return events;
+  return kept
+    .filter((row): row is WorldEvent => row !== null)
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => a.row.at - b.row.at || a.index - b.index)
+    .map(({ row }) => row);
+}
+
+/**
  * Put rows recorded in another log (before the saved one finished loading) on the
  * end of `log` as they are: same wording, times and counts, new and unread.
+ * A row `log` already holds is not added again, so offering the same rows twice,
+ * or a log its own rows, changes nothing.
  */
 export function adoptEvents(log: EventLog, rows: readonly WorldEvent[]): EventLog {
   if (rows.length === 0) return log;
+  const merged = dropRepeatedEvents([...log.events, ...rows]);
+  const own = new Set(log.events);
+  if (merged.length === log.events.length && merged.every((row) => own.has(row))) return log;
+
   let seq = log.seq;
-  const adopted = rows.map((row): WorldEvent => {
+  let newest = 0;
+  const events = merged.map((row): WorldEvent => {
+    if (own.has(row)) return row;
     seq += 1;
+    newest = Math.max(newest, row.at);
     return { ...row, id: `evt-${seq}`, seq };
   });
-  const newest = adopted.reduce((max, row) => Math.max(max, row.at), 0);
-  return { ...log, events: prune([...log.events, ...adopted], newest), seq };
+  return { ...log, events: prune(events, newest), seq };
 }
 
 function cleanRef(raw: unknown): string {
@@ -319,7 +390,8 @@ export function sanitizeEventLog(raw: unknown, nowMs: number = Date.now()): Even
     });
   }
 
+  // The counter stays above every id that was handed out, dropped copies included.
   const seq = Math.max(maxSeq, cleanSeq(raw.seq, 0));
   const readSeq = Math.min(seq, Math.max(0, Math.floor(finiteOr(raw.readSeq, 0))));
-  return { version: 1, events: prune(events, safeNow), seq, readSeq };
+  return { version: 1, events: prune(dropRepeatedEvents(events), safeNow), seq, readSeq };
 }

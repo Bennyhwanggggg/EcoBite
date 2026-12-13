@@ -14,12 +14,14 @@ import {
 } from '../../meals/mealModel';
 import type { MealDraft } from '../../meals/types';
 import { formatLocalDeviceClock } from '../../ui/hudModel';
+import duplicatedSave from '../fixtures/event-log-duplicated-13dec.json';
 import {
   extractShellMessagesFromInjectedScript,
   FaultInjectingAsyncStorage,
   MockAppearanceController,
   MockAppStateController,
   mountMobileElement,
+  withRerunnableEffects,
 } from '../helpers/mobileTestHarness';
 import {
   buildMockWebViewComponent,
@@ -1638,6 +1640,107 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(themeSentToWorld().at(-1)).toBe('dark');
 
     await reopened.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+
+  it('Journey 13: Entering Play twice in one session leaves the Event History as it was (save with a doubled history -> repaired on load -> Play -> save read again -> Play again -> read -> saved)', async () => {
+    const AWAY =
+      'Ecosystem evolved while you were away — plants, water, and wildlife progressed in real time.';
+    const HYPOXIA =
+      'Pond dissolved oxygen dropped under dense surface shading — fish habitat faces hypoxia stress.';
+    const LAVA =
+      'Lava scars are spreading — pollution and extractive pressure are stressing habitat.';
+    const rowsEndingWith = (text: string) =>
+      app.findAllByLabel(new RegExp(`${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+
+    // The save found on the simulator on 13 Dec 2026: 13 events, each stored twice.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(duplicatedSave.savedAt + 5 * 60_000));
+    expect(duplicatedSave.eventLog.events).toHaveLength(26);
+    storage.data.set(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 3,
+        onboardingComplete: true,
+        tourStep: 3,
+        settings: { audioEnabled: true, reduceMotion: false },
+        meals: [],
+        callouts: duplicatedSave.callouts,
+        eventLog: duplicatedSave.eventLog,
+        savedAt: duplicatedSave.savedAt,
+      }),
+    );
+
+    // The save can be read again without restarting the app: React runs the screen's
+    // effects again with its state and refs kept, as a Metro hot update does, and
+    // the title screen comes back.
+    const screen = withRerunnableEffects(React.createElement(HomeScreen));
+    const readSaveAgain = screen.rerunEffects;
+
+    const app = await mountMobileElement(screen.element);
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+
+    // 1. First time into Play: the bell counts the 11 unread events, not 24.
+    expect(await app.pressByLabel('Continue World')).toBe(true);
+    expect(app.findByLabel('Notifications, 11 unread events')).not.toBeNull();
+
+    // 2. Something new happens in play.
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({
+        type: 'world:insights',
+        snapshot: {
+          ...buildMatureInsightsSnapshot(400),
+          callouts: [{ id: 'lava-400', at: 400, text: LAVA }],
+        },
+      });
+    });
+    expect(app.findByLabel('Notifications, 12 unread events')).not.toBeNull();
+
+    // 3. The save is read again without restarting the app. Back on the title
+    //    screen, into Play a second time: the history did not grow.
+    const readsBefore = storage.getItemCalls;
+    await readSaveAgain();
+    expect(storage.getItemCalls).toBe(readsBefore + 1);
+    expect(app.findByLabel(/^Notifications/)).toBeNull();
+    expect(await app.pressByLabel('Continue World')).toBe(true);
+    expect(app.findByLabel('Notifications, 12 unread events')).not.toBeNull();
+
+    // 4. The history shows each event once: 12 returns, the pond row and the new one.
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(rowsEndingWith(AWAY)).toHaveLength(12);
+    expect(rowsEndingWith(HYPOXIA)).toHaveLength(1);
+    expect(rowsEndingWith(LAVA)).toHaveLength(1);
+    expect(app.findAllByLabel(/^New, /)).toHaveLength(12);
+    expect(app.getTextContent()).toContain('×433');
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+
+    // 5. A third read and a third time into Play change nothing either.
+    await readSaveAgain();
+    expect(await app.pressByLabel('Continue World')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(rowsEndingWith(AWAY)).toHaveLength(12);
+    expect(rowsEndingWith(HYPOXIA)).toHaveLength(1);
+    expect(rowsEndingWith(LAVA)).toHaveLength(1);
+    expect(app.findAllByLabel(/^New, /)).toHaveLength(0);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 6. The save now holds the repaired history: the 13 original rows and the new one.
+    await flushAutosaveQueue();
+    const saved = await loadShellSave();
+    expect(saved?.eventLog.events.slice(0, 13)).toEqual(duplicatedSave.eventLog.events.slice(0, 13));
+    expect(saved?.eventLog.events.map((e) => e.id)).toEqual([
+      'evt-1', 'evt-2', 'evt-6', 'evt-7', 'evt-8', 'evt-9', 'evt-10',
+      'evt-11', 'evt-12', 'evt-13', 'evt-14', 'evt-15', 'evt-16', 'evt-30',
+    ]);
+    expect(saved?.eventLog.readSeq).toBe(saved?.eventLog.seq);
+
+    await app.unmount();
     expect(appState.listenerCount).toBe(0);
   });
 });

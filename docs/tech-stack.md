@@ -214,6 +214,8 @@ There is one save slot. [`autosave.ts`](../mobile/src/persistence/autosave.ts) s
 
 The blob holds onboarding progress, tour step, settings, the meal history (`meals`, up to 60 records), an optional `legacyBaseline`, the serialized world session, up to 120 insight samples, up to 20 callouts, the last insights snapshot, the event log behind the notification bell (up to 120 entries, 30-day retention; one row per logged meal, kept in step with the meal history), and `savedAt`. Future `lastSimulatedAtMs` and meal times are clamped to now so elapsed time does not go negative. Meal records are sanitized on every load and write.
 
+The event log's saved history enters memory once per session. If the save is read again in the same session (a retried load, or a hot update during development), the log already in memory is kept, and rows logged before the first read are added to the saved history once. On every load and write, `sanitizeEventLog` keeps one row per entry (same category, wording and first occurrence). That repairs saves from builds before 13 Dec 2026, where a second read appended the history to itself.
+
 `coerceShellSave` also accepts a version 1 or 2 shell envelope and an older world-only session. Those were written when the player set diet shares with sliders and presets, and they hold no meals. Migration:
 
 - The meal history starts empty. Nothing is invented from the old shares.
