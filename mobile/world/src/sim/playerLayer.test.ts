@@ -513,7 +513,7 @@ describe('the sim worker’s commands', () => {
     const state = worker();
     const spot = spotFor(state.session!, 'stone-cairn');
     runSimCommand(state, { op: 'place', kind: 'stone-cairn', ...spot, allowance: EVERYTHING });
-    const result = runSimCommand(state, { op: 'removePlaced', id: 'pl-1' });
+    const result = runSimCommand(state, { op: 'removePlaced', itemId: 'pl-1' });
     expect(result.placement).toBeNull();
     expect(result.snapshot?.playerLayer).toEqual({ items: [], nextSeq: 2, settledAt: expect.any(Number) });
   });

@@ -6,6 +6,7 @@ import type { FoodScanAdapter } from '../../adapters/foodScanAdapter';
 import type { HealthSyncAdapter } from '../../adapters/healthSyncAdapter';
 import { dietToAttributes } from '../../attributes/diet';
 import { DEFAULT_DIET, DIET_PRESETS } from '../../attributes/types';
+import type { ShellToWorldMessage, WorldToShellMessage } from '../../bridge/messages';
 import { attributesForFoodClass, unrecognizedMealAttributes } from '../../foodRecognition/classMap';
 import {
   deriveEnvironmentAttributes,
@@ -1862,9 +1863,9 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.findByLabel('Rabbit, Herbivore: Recorded. 1 of 7 days to settle')).not.toBeNull();
     expect(app.findAllByLabel(/: Recorded\. 1 of 7 days to settle$/)).toHaveLength(16);
     expect(await app.pressByLabel('Close')).toBe(true);
-    expect(await app.pressByLabel(/^Earned for your world, 2 of 14 unlocked$/)).toBe(true);
-    expect(app.findByLabel(/^Wildflower patch, Planting, earned\./)).not.toBeNull();
-    expect(app.findByLabel(/^Stone cairn, Structure, earned\./)).not.toBeNull();
+    expect(await app.pressByLabel('Places, 0 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    expect(app.findByLabel(/^Wildflower patch, Planting, unlocked\./)).not.toBeNull();
+    expect(app.findByLabel(/^Stone cairn, Structure, unlocked\./)).not.toBeNull();
     expect(app.findByLabel(/^Birch sapling, Planting, locked until Path Finder, 6 rings\./)).not.toBeNull();
     expect(await app.pressByLabel('Close')).toBe(true);
     expect(await app.pressByLabel('Close')).toBe(true);
@@ -1926,6 +1927,173 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(reopened.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
     // What the old world showed is not carried into the new one: its count starts again.
     expect(reopened.findByLabel(/^Lively world, not yet earned, 0 of 115\./)).not.toBeNull();
+
+    await reopened.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+
+  it('Journey 16: Placing what was earned (Places sheet -> the placing bar in the dock’s place -> a refused spot says why -> placed, told behind the bell -> listed, removed -> cancel -> an animal tapped is Spotted -> relaunch)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 9, 10, 0, 0));
+    const launch = () =>
+      mountMobileElement(React.createElement(ThemeProvider, null, React.createElement(HomeScreen)));
+    const startWorld = async () => {
+      await act(async () => {
+        webViewCtrl.triggerLoadEnd();
+        webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+      });
+    };
+    const fromWorld = async (message: WorldToShellMessage) => {
+      await act(async () => {
+        webViewCtrl.emitMessageToShell(message);
+      });
+    };
+    /** What the shell has sent the world about placing, oldest first. */
+    const sentPlacing = (): ShellToWorldMessage[] =>
+      webViewCtrl.injectedScripts.flatMap((script) => {
+        const match = /\{ data: ("(?:[^"\\]|\\.)*") \}\)\); \}/.exec(script);
+        if (!match) return [];
+        const message = JSON.parse(JSON.parse(match[1]!) as string) as ShellToWorldMessage;
+        return message.type.startsWith('shell:plac') || message.type === 'shell:removePlaced' ? [message] : [];
+      });
+    const SEED_SOWER = { places: 1, kinds: ['wildflower-patch', 'stone-cairn'] };
+    const cairn = { id: 'pl-1', kind: 'stone-cairn', gridX: 12, gridY: 9, growth: 1, vitality: 1, flowering: 0, fruiting: 0, visitors: 0 };
+    const dock = ['Meals', 'Food Scan', 'Health Sync', 'Insights', 'Journal'];
+
+    const app = await launch();
+    await startWorld();
+    expect(await app.pressByLabel('Enter Ecosystem')).toBe(true);
+    expect(await app.pressByLabel('Skip tour')).toBe(true);
+
+    // 1. Before a rank there is nothing to place, and the sheet says how the first place is earned.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel('Places, 0 of 0 in use, 0 of 14 unlocked')).toBe(true);
+    let text = app.getTextContent();
+    expect(text).toContain('Your first rank gives you a place in your world to fill.');
+    expect(text).toContain('Log a meal to earn your first rank.');
+    expect(app.findAllByLabel(/^Place .+ in your world$/)).toHaveLength(0);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 2. The first meal earns a rank, one place, and two things to put in it.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'greek salad')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    await fromWorld({ type: 'world:insights', snapshot: buildMatureInsightsSnapshot(2 * 86_400 + 600) });
+    await fromWorld({ type: 'world:playerLayer', items: [] });
+
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel('Places, 0 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    text = app.getTextContent();
+    expect(text).toContain('0 of 1 place in use.');
+    expect(text).toContain('Nothing placed yet');
+    expect(app.findAllByLabel(/^Place .+ in your world$/)).toHaveLength(2);
+
+    // 3. Choosing an item closes the sheets. The placing bar stands where the dock was.
+    expect(await app.pressByLabel('Place Stone cairn in your world')).toBe(true);
+    expect(app.container.querySelector('[data-modal="true"]')).toBeNull();
+    let bar = app.findByLabel('Placing Stone cairn')!;
+    expect(bar.textContent).toContain('Placing: Stone cairn');
+    expect(bar.textContent).toContain('Finding the spot under the marker.');
+    for (const label of dock) expect(app.findByLabel(label)).toBeNull();
+    expect(sentPlacing()).toEqual([{ type: 'shell:placing', kind: 'stone-cairn', allowance: SEED_SOWER }]);
+
+    // 4. The world refuses the sea and says why. The spot cannot be confirmed.
+    await fromWorld({ type: 'world:placing', spot: { kind: 'stone-cairn', ok: false, reason: 'sea', region: 'marine' } });
+    expect(app.findByLabel('Placing Stone cairn')!.textContent).toContain('This is the sea.');
+    await app.pressByLabel('Place Stone cairn here');
+    expect(sentPlacing()).toHaveLength(1);
+
+    // 5. A good spot is named, confirmed once, and the world is asked to place.
+    await fromWorld({ type: 'world:placing', spot: { kind: 'stone-cairn', ok: true, ground: 'turf', region: 'temperate' } });
+    expect(app.findByLabel('Placing Stone cairn')!.textContent).toContain('Good spot: turf.');
+    expect(await app.pressByLabel('Place Stone cairn here')).toBe(true);
+    await app.pressByLabel('Place Stone cairn here');
+    expect(sentPlacing().slice(1)).toEqual([{ type: 'shell:place', kind: 'stone-cairn', allowance: SEED_SOWER }]);
+
+    // 6. Placed: the dock is back, nothing covers the world, and the bell holds one Journal row.
+    await fromWorld({ type: 'world:placed', spot: { kind: 'stone-cairn', ok: true, ground: 'turf' }, item: cairn });
+    await fromWorld({ type: 'world:playerLayer', items: [cairn] });
+    expect(app.findByLabel('Placing Stone cairn')).toBeNull();
+    for (const label of dock) expect(app.findByLabel(label)).not.toBeNull();
+    expect(app.container.querySelector('[data-modal="true"]')).toBeNull();
+    expect(sentPlacing()[sentPlacing().length - 1]).toEqual({ type: 'shell:placing', kind: null });
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    const row = app.findAllByLabel(/^New, Journal, /).map((el) => el.getAttribute('aria-label'));
+    expect(row.some((label) => /Milestone: First place\. \+1 ring\.$/.test(label ?? ''))).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 7. The Places sheet lists it. With the one place in use, nothing else can be placed.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(app.findByLabel(/^Steward rank Seed Sower, 3 rings\./)).not.toBeNull();
+    expect(await app.pressByLabel('Places, 1 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    text = app.getTextContent();
+    expect(text).toContain('1 of 1 place in use. Remove something to place something else.');
+    expect(app.findByLabel('Stone cairn: Standing')).not.toBeNull();
+    const sentBefore = sentPlacing().length;
+    await app.pressByLabel('Place Wildflower patch in your world');
+    expect(sentPlacing()).toHaveLength(sentBefore);
+    expect(app.findByLabel('Placing Wildflower patch')).toBeNull();
+
+    // 8. Removing takes two taps, and the list changes when the world says it is gone.
+    expect(await app.pressByLabel('Remove Stone cairn')).toBe(true);
+    expect(sentPlacing()).toHaveLength(sentBefore);
+    expect(await app.pressByLabel('Confirm remove Stone cairn')).toBe(true);
+    expect(sentPlacing()[sentPlacing().length - 1]).toEqual({ type: 'shell:removePlaced', id: 'pl-1' });
+    expect(app.findByLabel('Stone cairn: Standing')).not.toBeNull();
+    await fromWorld({ type: 'world:playerLayer', items: [] });
+    expect(app.findByLabel('Stone cairn: Standing')).toBeNull();
+    expect(app.getTextContent()).toContain('0 of 1 place in use.');
+
+    // 9. Cancel puts the item down. So does opening any sheet.
+    expect(await app.pressByLabel('Place Wildflower patch in your world')).toBe(true);
+    bar = app.findByLabel('Placing Wildflower patch')!;
+    expect(await app.pressByLabel('Cancel')).toBe(true);
+    expect(app.findByLabel('Placing Wildflower patch')).toBeNull();
+    expect(sentPlacing()[sentPlacing().length - 1]).toEqual({ type: 'shell:placing', kind: null });
+    for (const label of dock) expect(app.findByLabel(label)).not.toBeNull();
+
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel(/^Places, /)).toBe(true);
+    expect(await app.pressByLabel('Place Wildflower patch in your world')).toBe(true);
+    expect(app.findByLabel('Placing Wildflower patch')).not.toBeNull();
+    expect(await app.pressByLabel('Settings')).toBe(true);
+    expect(app.findByLabel('Placing Wildflower patch')).toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 10. Tapping an animal in the world stamps its page Spotted.
+    await fromWorld({ type: 'world:spotted', speciesId: 'rabbit' });
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel(/^Field guide, /)).toBe(true);
+    expect(app.findByLabel('Rabbit, Herbivore: Recorded and Spotted. 1 of 7 days to settle')).not.toBeNull();
+    expect(app.findAllByLabel(/Spotted\./)).toHaveLength(1);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel(/^Milestones, 2 of \d+ earned$/)).toBe(true);
+    expect(app.findByLabel(/^5 spotted, not yet earned, 1 of 5\./)).not.toBeNull();
+    expect(app.findByLabel('First place, Earned 9 Dec, 1 ring')).not.toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 11. A relaunch: what is placed comes from the world's save, and the journal keeps the rest.
+    await act(async () => {
+      await flushProgressionStore();
+      await flushAutosaveQueue();
+    });
+    await app.unmount();
+    resetAutosaveStateForTests();
+    resetProgressionStoreForTests();
+    webViewCtrl.reset();
+    vi.setSystemTime(new Date(2026, 11, 10, 8, 0, 0));
+    const reopened = await launch();
+    await startWorld();
+    expect(await reopened.pressByLabel('Continue World')).toBe(true);
+    await fromWorld({ type: 'world:playerLayer', items: [{ ...cairn, id: 'pl-2' }] });
+    expect(await reopened.pressByLabel('Journal')).toBe(true);
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 3 rings\./)).not.toBeNull();
+    expect(await reopened.pressByLabel('Places, 1 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    expect(reopened.findByLabel('Stone cairn: Standing')).not.toBeNull();
 
     await reopened.unmount();
     expect(appState.listenerCount).toBe(0);

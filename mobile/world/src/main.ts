@@ -42,6 +42,8 @@ import {
   type DayCycleState,
   type EnvironmentIdentity,
   type GameSession,
+  type PlaceVerdict,
+  type PlacedItem,
   type SerializedGameSession,
 } from './sim';
 import { createSimHost } from './sim/simHost';
@@ -111,6 +113,10 @@ declare global {
       stageForaging: (
         options?: Parameters<typeof stageForaging>[1],
       ) => Promise<Omit<StagedForaging, 'session'> | null>;
+      /** Place an item on a home-patch tile as if everything were unlocked. The worker checks the spot. */
+      placeItem: (kind: string, gridX: number, gridY: number) => Promise<PlaceVerdict>;
+      /** Place each kind on the first tile that takes it. Resolves with everything placed. */
+      furnish: (kinds: readonly string[]) => Promise<PlacedItem[]>;
     };
   }
 }
@@ -835,6 +841,9 @@ function start(): void {
         replaceSession,
         stageHunt: (options) => stageScene((session) => stageHunt(session, options)),
         stageForaging: (options) => stageScene((session) => stageForaging(session, options)),
+        placeItem: (kind, gridX, gridY) =>
+          host.holdDuring(() => placing!.debugPlace(kind, gridX, gridY)),
+        furnish: (kinds) => host.holdDuring(() => placing!.debugFurnish(kinds)),
       };
       postToShell({
         type: 'world:ready',

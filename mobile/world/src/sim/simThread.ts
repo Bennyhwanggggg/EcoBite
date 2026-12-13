@@ -77,7 +77,7 @@ export type SimCommand =
   | { op: 'pull' }
   /** Put an unlocked item on a home-patch tile. The worker checks the spot again itself. */
   | { op: 'place'; kind: string; gridX: number; gridY: number; allowance: PlaceAllowance }
-  | { op: 'removePlaced'; id: string }
+  | { op: 'removePlaced'; itemId: string }
   /** Install a session built on the main thread (a staged hunt or forage). */
   | { op: 'replace'; session: GameSession }
   /** The worker has parsed and can take the session. No session is required. */
@@ -156,6 +156,16 @@ export type WireRequest = SimCommand & {
   forceSnapshot?: boolean;
   visualImmediate?: boolean;
 };
+
+/**
+ * A command's fields are copied onto the wire request beside these. A command with a
+ * field of the same name would overwrite the request's own, and its reply would be lost.
+ */
+type WireField = 'id' | 'includeSession' | 'forceSnapshot' | 'visualImmediate';
+type CommandField<T> = T extends unknown ? keyof T : never;
+export const NO_COMMAND_USES_A_WIRE_FIELD: Extract<CommandField<SimCommand>, WireField> extends never
+  ? true
+  : never = true;
 
 export type WireReply = {
   id: number;
@@ -417,7 +427,7 @@ export function runSimCommand(
       break;
     }
     case 'removePlaced': {
-      state.session = removePlaced(requireSession(state), command.id);
+      state.session = removePlaced(requireSession(state), command.itemId);
       break;
     }
     case 'replace': {

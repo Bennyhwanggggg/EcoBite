@@ -159,7 +159,10 @@ describe('placing and removing', () => {
 
     expect(state.session!.playerLayer!.items).toHaveLength(1);
     expect(of('world:placed')).toEqual([
-      expect.objectContaining({ ok: true, kind: 'wildflower-patch', ...spot, item: expect.objectContaining({ id: 'pl-1', ...spot }) }),
+      expect.objectContaining({
+        spot: expect.objectContaining({ ok: true, kind: 'wildflower-patch', ...spot }),
+        item: expect.objectContaining({ id: 'pl-1', ...spot }),
+      }),
     ]);
     expect(of('world:playerLayer').pop()).toMatchObject({ items: [{ id: 'pl-1', kind: 'wildflower-patch' }] });
     expect(autosaves()).toBe(1);
@@ -171,14 +174,16 @@ describe('placing and removing', () => {
     const { state, placing, lookAt, of, autosaves } = rig();
     lookAt({ gridX: -1, gridY: -1 });
     await placing.onShellMessage({ type: 'shell:place', kind: 'oak-sapling', allowance: EVERYTHING });
-    expect(of('world:placed')).toEqual([expect.objectContaining({ ok: false, reason: 'outside-patch' })]);
+    expect(of('world:placed')).toEqual([
+      { type: 'world:placed', spot: expect.objectContaining({ ok: false, reason: 'outside-patch' }) },
+    ]);
     expect(state.session!.playerLayer).toBeUndefined();
 
     lookAt({ gridX: 4, gridY: 4 });
     await placing.onShellMessage({ type: 'shell:place', kind: 'oak-sapling', allowance: { places: 3 } });
-    expect(of('world:placed').pop()).toMatchObject({ ok: false, reason: 'not-unlocked' });
+    expect(of('world:placed').pop()).toMatchObject({ spot: { ok: false, reason: 'not-unlocked' } });
     await placing.onShellMessage({ type: 'shell:place', kind: 'a castle', allowance: EVERYTHING });
-    expect(of('world:placed').pop()).toMatchObject({ ok: false, reason: 'unknown-kind' });
+    expect(of('world:placed').pop()).toMatchObject({ spot: { ok: false, reason: 'unknown-kind' } });
     expect(autosaves()).toBe(0);
     expect(of('world:playerLayer')).toEqual([]);
   });
@@ -239,5 +244,27 @@ describe('keeping the shell up to date', () => {
       { type: 'world:spotted', speciesId: 'deer' },
       { type: 'world:spotted', speciesId: 'fox' },
     ]);
+  });
+});
+
+describe('placing for tests and captures', () => {
+  it('places on a named tile through the worker, which still checks the spot', async () => {
+    const { state, placing, spotFor, of } = rig();
+    const spot = spotFor('lighthouse');
+    expect(await placing.debugPlace('lighthouse', spot.gridX, spot.gridY)).toMatchObject({ ok: true });
+    expect(await placing.debugPlace('lighthouse', spot.gridX, spot.gridY)).toMatchObject({ ok: false, reason: 'occupied' });
+    expect(await placing.debugPlace('oak-sapling', -4, 2)).toMatchObject({ ok: false, reason: 'outside-patch' });
+    expect(state.session!.playerLayer!.items.map((item) => item.kind)).toEqual(['lighthouse']);
+    expect(of('world:playerLayer').pop()).toMatchObject({ items: [{ kind: 'lighthouse' }] });
+  });
+
+  it('fills the places with one of each kind asked for, wherever each first fits', async () => {
+    const { state, placing } = rig();
+    const placed = await placing.debugFurnish([...PLACED_KINDS, 'castle']);
+    // Fourteen kinds asked for and twelve places: the last two find no room.
+    expect(placed).toHaveLength(MAX_PLACED_ITEMS);
+    expect(placed.map((item) => item.kind)).toEqual(PLACED_KINDS.slice(0, MAX_PLACED_ITEMS));
+    expect(new Set(placed.map((item) => `${item.gridX},${item.gridY}`)).size).toBe(MAX_PLACED_ITEMS);
+    expect(state.session!.playerLayer!.items).toEqual(placed);
   });
 });

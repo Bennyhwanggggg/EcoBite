@@ -130,16 +130,17 @@ describe('bridge messages', () => {
     });
 
     it('reads the answer to a place request, with the item only when it was placed', () => {
-      expect(parse({ type: 'world:placed', kind: 'oak-sapling', ok: true, ground: 'turf', item })).toEqual({
+      expect(parse({ type: 'world:placed', spot: { kind: 'oak-sapling', ok: true, ground: 'turf' }, item })).toEqual({
         type: 'world:placed',
         spot: { kind: 'oak-sapling', ok: true, ground: 'turf' },
         item,
       });
-      expect(parse({ type: 'world:placed', kind: 'oak-sapling', ok: false, reason: 'occupied', item })).toEqual({
+      expect(parse({ type: 'world:placed', spot: { kind: 'oak-sapling', ok: false, reason: 'occupied' }, item })).toEqual({
         type: 'world:placed',
         spot: { kind: 'oak-sapling', ok: false, reason: 'occupied' },
       });
-      expect(parse({ type: 'world:placed', ok: true })).toBeNull();
+      expect(parse({ type: 'world:placed', spot: { ok: true } })).toBeNull();
+      expect(parse({ type: 'world:placed', kind: 'oak-sapling', ok: true })).toBeNull();
     });
 
     it('reads the placed items, clamps their numbers and drops what is not an item', () => {

@@ -880,7 +880,7 @@ export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
       return spot ? { type: 'world:placing', spot } : null;
     }
     case 'world:placed': {
-      const spot = sanitizePlacingSpot(parsed);
+      const spot = sanitizePlacingSpot(parsed.spot);
       if (!spot) return null;
       const item = spot.ok ? sanitizePlacedItem(parsed.item) : null;
       return { type: 'world:placed', spot, ...(item ? { item } : {}) };

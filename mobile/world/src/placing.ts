@@ -8,6 +8,7 @@
  */
 import {
   MAX_PLACED_ITEMS,
+  PLACED_KINDS,
   canPlace,
   isPlacedKind,
   type GameSession,
@@ -159,7 +160,7 @@ export function createPlacing(deps: PlacingDeps) {
         const item = verdict.ok
           ? layer?.items.find((it) => it.gridX === verdict.site.gridX && it.gridY === verdict.site.gridY)
           : undefined;
-        deps.post({ type: 'world:placed', ...spotOf(kind, verdict), ...(item ? { item } : {}) });
+        deps.post({ type: 'world:placed', spot: spotOf(kind, verdict), ...(item ? { item } : {}) });
         if (verdict.ok) {
           postLayer(layer, true);
           await deps.autosave();
@@ -169,7 +170,7 @@ export function createPlacing(deps: PlacingDeps) {
       }
       if (message.type === 'shell:removePlaced') {
         if (typeof message.id !== 'string') return true;
-        const reply = await deps.dispatch({ op: 'removePlaced', id: message.id, includeSession: true });
+        const reply = await deps.dispatch({ op: 'removePlaced', itemId: message.id, includeSession: true });
         postLayer(reply.session?.playerLayer, true);
         await deps.autosave();
         probe(true);
@@ -203,7 +204,41 @@ export function createPlacing(deps: PlacingDeps) {
     },
 
     isPlacing: () => holding !== null,
+
+    /**
+     * For tests and captures: place `kind` on a tile as if every item were unlocked.
+     * The worker still checks the spot, so the ecology rules hold.
+     */
+    async debugPlace(kind: string, gridX: number, gridY: number): Promise<PlaceVerdict> {
+      const reply = await deps.dispatch({
+        op: 'place',
+        kind,
+        gridX,
+        gridY,
+        allowance: EVERYTHING,
+        includeSession: true,
+      });
+      postLayer(reply.session?.playerLayer, true);
+      return reply.placement ?? { ok: false, reason: 'outside-patch', site: null };
+    },
+
+    /** For tests and captures: place each kind on the first tile that takes it. Returns what was placed. */
+    async debugFurnish(kinds: readonly string[]): Promise<PlacedItem[]> {
+      for (const kind of kinds) {
+        const { width, height } = deps.session().state.terrain;
+        search: for (let gridY = 0; gridY < height; gridY += 1) {
+          for (let gridX = 0; gridX < width; gridX += 1) {
+            if (!canPlace(deps.session(), kind, gridX, gridY, EVERYTHING).ok) continue;
+            await this.debugPlace(kind, gridX, gridY);
+            break search;
+          }
+        }
+      }
+      return deps.session().playerLayer?.items ?? [];
+    },
   };
 }
+
+const EVERYTHING: PlaceAllowance = { places: MAX_PLACED_ITEMS, kinds: PLACED_KINDS };
 
 export type Placing = ReturnType<typeof createPlacing>;
