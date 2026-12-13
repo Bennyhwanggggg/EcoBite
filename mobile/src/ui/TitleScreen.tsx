@@ -63,15 +63,8 @@ export function TitleScreen({ onPlay, hasSavedWorld, insights }: Props) {
           },
         ]}
       >
-        {/* Brand block + live ecosystem status pill */}
+        {/* Wordmark, tagline and live ecosystem status pill */}
         <View pointerEvents="none" style={styles.headerBlock}>
-          <View style={styles.crestBadge}>
-            <SproutCrestIcon size={18} color={colors.tone.good.fg} />
-            <AppText variant="overline" tone="good" maxFontSizeMultiplier={fontScaleLimit.hud}>
-              LIVING BIOSPHERE
-            </AppText>
-          </View>
-
           <View style={styles.wordmarkRow}>
             <AppText
               variant="wordmark"
@@ -134,17 +127,6 @@ export function TitleScreen({ onPlay, hasSavedWorld, insights }: Props) {
             accessibilityHint="Enters the interactive 3D biosphere"
             style={styles.playButton}
           />
-
-          <View pointerEvents="none" style={styles.hintPill}>
-            <AppText
-              variant="captionStrong"
-              tone="secondary"
-              align="center"
-              maxFontSizeMultiplier={fontScaleLimit.hud}
-            >
-              Drag & pinch the live world · Single autosave active
-            </AppText>
-          </View>
         </View>
       </View>
     </View>
@@ -161,7 +143,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: '46%',
+    height: '40%',
   },
   content: {
     flex: 1,
@@ -171,17 +153,6 @@ const styles = StyleSheet.create({
   headerBlock: {
     alignItems: 'center',
     gap: spacing.sm,
-  },
-  crestBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 2,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 1,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface.card,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.tone.good.border,
   },
   wordmarkRow: {
     flexDirection: 'row',
@@ -225,18 +196,9 @@ const styles = StyleSheet.create({
   },
   bottomCluster: {
     alignItems: 'center',
-    gap: spacing.md,
   },
   playButton: {
     alignSelf: 'stretch',
     ...elevation.floating,
-  },
-  hintPill: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 1,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface.hud,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.hud,
   },
 });
