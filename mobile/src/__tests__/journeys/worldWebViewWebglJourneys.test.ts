@@ -1225,4 +1225,135 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   }, GESTURE_JOURNEY_TIMEOUT_MS);
+
+  it('a reloaded world page comes back with the saved session', async () => {
+    const environment = { seed: 4242 };
+    const neutral = dietToAttributes(DIET_PRESETS.balanced.shares);
+    await bootWorldPage();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({
+      type: 'shell:load',
+      session: null,
+      environment,
+      attributes: neutral,
+      nowMs: Date.now(),
+    });
+    await postFromShell({ type: 'shell:setAttributes', attributes: neutral, immediate: true });
+    await page.evaluate(() =>
+      (
+        window as unknown as { __ecobiteDebug: { advanceSeconds: (s: number) => void } }
+      ).__ecobiteDebug.advanceSeconds(3),
+    );
+    worldMessages.length = 0;
+    await postFromShell({ type: 'shell:requestAutosave' });
+    await expect
+      .poll(() => worldMessages.some((m) => m.type === 'world:autosave'), { timeout: 10_000 })
+      .toBe(true);
+    const saved = worldMessages.find(
+      (m): m is Extract<WorldToShellMessage, { type: 'world:autosave' }> => m.type === 'world:autosave',
+    )!.session;
+    const marker = await page.evaluate(() => {
+      const session = (
+        window as unknown as {
+          __ecobiteDebug: {
+            getSession: () => {
+              worldSeed: number;
+              simTime: number;
+              state: { entities: { id: string }[] };
+            };
+          };
+        }
+      ).__ecobiteDebug.getSession();
+      return {
+        worldSeed: session.worldSeed,
+        simTime: session.simTime,
+        entityId: session.state.entities[0]?.id ?? null,
+        entityCount: session.state.entities.length,
+      };
+    });
+    expect(marker.worldSeed).toBe(environment.seed);
+    expect(marker.entityId).not.toBeNull();
+    expect(marker.entityCount).toBeGreaterThan(10);
+
+    // The inlined document's URL is about:blank. Loading that URL again drops the page.
+    await page.goto('about:blank');
+    expect(
+      await page.evaluate(
+        () => Boolean((window as unknown as { __ecobiteWorld?: unknown }).__ecobiteWorld),
+      ),
+    ).toBe(false);
+
+    // Recovery mounts the HTML again, the same document the shell WebView is given.
+    await bootWorldPage();
+    await page.waitForFunction(
+      () => (window as unknown as { __ecobiteSimThread?: string }).__ecobiteSimThread === 'worker',
+      undefined,
+      { timeout: 20_000 },
+    );
+    const savedAt =
+      typeof saved.lastSimulatedAtMs === 'number' && Number.isFinite(saved.lastSimulatedAtMs)
+        ? saved.lastSimulatedAtMs
+        : Date.now();
+    await postFromShell({ type: 'shell:mode', mode: 'play' });
+    await postFromShell({
+      type: 'shell:load',
+      session: saved,
+      environment,
+      savedAtMs: savedAt,
+      nowMs: savedAt,
+    });
+    await postFromShell({ type: 'shell:resume' });
+
+    const restored = await page.evaluate((entityId) => {
+      const canvas = document.querySelector('canvas');
+      const gl = canvas
+        ? canvas.getContext('webgl2') || canvas.getContext('webgl')
+        : null;
+      const session = (
+        window as unknown as {
+          __ecobiteDebug: {
+            getSession: () => {
+              worldSeed: number;
+              simTime: number;
+              state: { entities: { id: string }[] };
+            };
+          };
+          __ecobiteWorld: { animalCount: number };
+          __ecobiteSimThread?: string;
+          __ecobiteSimThreadReason?: string;
+        }
+      ).__ecobiteDebug.getSession();
+      const world = (window as unknown as { __ecobiteWorld: { animalCount: number } }).__ecobiteWorld;
+      const thread = window as unknown as {
+        __ecobiteSimThread?: string;
+        __ecobiteSimThreadReason?: string;
+      };
+      return {
+        hasCanvas: Boolean(canvas),
+        width: canvas?.clientWidth ?? 0,
+        height: canvas?.clientHeight ?? 0,
+        glError: gl ? gl.getError() : -1,
+        worldSeed: session.worldSeed,
+        simTime: session.simTime,
+        hasEntity: session.state.entities.some((entity) => entity.id === entityId),
+        entityCount: session.state.entities.length,
+        animals: world.animalCount,
+        thread: thread.__ecobiteSimThread ?? null,
+        reason: thread.__ecobiteSimThreadReason ?? null,
+      };
+    }, marker.entityId);
+    expect(restored.hasCanvas).toBe(true);
+    expect(restored.width).toBe(430);
+    expect(restored.height).toBe(932);
+    expect(restored.glError).toBe(0);
+    expect(restored.thread).toBe('worker');
+    expect(restored.reason).toBe('started');
+    expect(restored.worldSeed).toBe(marker.worldSeed);
+    expect(restored.simTime).toBeGreaterThanOrEqual(marker.simTime - 0.05);
+    expect(restored.hasEntity).toBe(true);
+    expect(restored.entityCount).toBeGreaterThan(10);
+    expect(restored.animals).toBeGreaterThan(10);
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  }, 90_000);
 });

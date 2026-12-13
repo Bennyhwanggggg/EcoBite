@@ -5,6 +5,7 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { StyleSheet } from 'react-native';
 import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
@@ -63,6 +64,12 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
   const { colors, scheme } = useTheme();
   const webRef = useRef<WebViewHost | null>(null);
   const preloadQueueRef = useRef<ShellToWorldMessage[]>([]);
+  /**
+   * The inlined page's URL stays about:blank. Mounting a fresh WebView loads
+   * `source.html` again. The platform reload keeps that empty URL, so the view
+   * comes back as a flat colour and the shell never hears `world:ready`.
+   */
+  const [documentGeneration, setDocumentGeneration] = useState(0);
 
   const injectSafely = useCallback((script: string): boolean => {
     const host = webRef.current;
@@ -100,11 +107,9 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
   );
 
   const reloadWorld = useCallback(() => {
-    try {
-      webRef.current?.reload?.();
-    } catch {
-      // Safe no-op if WebView already unmounted.
-    }
+    // Drop the dead host so posts queue until the new page's load ends.
+    webRef.current = null;
+    setDocumentGeneration((generation) => generation + 1);
   }, []);
 
   useImperativeHandle(ref, () => ({ post: postToWorld, reload: reloadWorld }), [
@@ -201,6 +206,7 @@ export const WorldWebView = forwardRef<WorldBridgeHandle, Props>(function WorldW
 
   return (
     <WebView
+      key={documentGeneration}
       ref={webRef}
       originWhitelist={['*']}
       source={source}

@@ -10,7 +10,12 @@ export type MockWebViewControl = {
   triggerLoadEnd: () => void;
   triggerError: () => void;
   triggerProcessTerminate: () => void;
+  triggerRenderProcessGone: () => void;
   reloadCalls: number;
+  /** Times the world page was mounted with its inlined HTML. */
+  documentLoads: number;
+  /** HTML supplied each time the world page mounted. */
+  htmlLoads: string[];
   reset: () => void;
 };
 
@@ -19,6 +24,7 @@ export function createMockWebViewControl(): MockWebViewControl {
   let latestOnLoadEnd: (() => void) | undefined;
   let latestOnError: (() => void) | undefined;
   let latestOnTerminate: (() => void) | undefined;
+  let latestOnRenderGone: (() => void) | undefined;
 
   const ctrl: MockWebViewControl & {
     __bindHandlers: (handlers: {
@@ -26,16 +32,20 @@ export function createMockWebViewControl(): MockWebViewControl {
       onLoadEnd?: () => void;
       onError?: () => void;
       onContentProcessDidTerminate?: () => void;
+      onRenderProcessGone?: () => void;
     }) => void;
   } = {
     injectedScripts: [],
     throwOnInject: false,
     reloadCalls: 0,
+    documentLoads: 0,
+    htmlLoads: [],
     __bindHandlers(handlers) {
       latestOnMessage = handlers.onMessage;
       latestOnLoadEnd = handlers.onLoadEnd;
       latestOnError = handlers.onError;
       latestOnTerminate = handlers.onContentProcessDidTerminate;
+      latestOnRenderGone = handlers.onRenderProcessGone;
     },
     emitMessageToShell(rawPayload: unknown) {
       const data =
@@ -53,10 +63,15 @@ export function createMockWebViewControl(): MockWebViewControl {
     triggerProcessTerminate() {
       latestOnTerminate?.();
     },
+    triggerRenderProcessGone() {
+      latestOnRenderGone?.();
+    },
     reset() {
       ctrl.injectedScripts.length = 0;
       ctrl.throwOnInject = false;
       ctrl.reloadCalls = 0;
+      ctrl.documentLoads = 0;
+      ctrl.htmlLoads.length = 0;
     },
   };
 
@@ -255,6 +270,8 @@ export function buildMockWebViewComponent(webViewCtrl: MockWebViewControl) {
       onLoadEnd?: () => void;
       onError?: () => void;
       onContentProcessDidTerminate?: () => void;
+      onRenderProcessGone?: () => void;
+      source?: { html?: string };
     } & Record<string, unknown>
   >(function MockRNWebViewImpl(props, ref) {
     (
@@ -262,6 +279,12 @@ export function buildMockWebViewComponent(webViewCtrl: MockWebViewControl) {
         __bindHandlers: (p: typeof props) => void;
       }
     ).__bindHandlers(props);
+
+    React.useEffect(() => {
+      webViewCtrl.documentLoads += 1;
+      const html = (props.source as { html?: unknown } | undefined)?.html;
+      if (typeof html === 'string') webViewCtrl.htmlLoads.push(html);
+    }, [props.source]);
 
     React.useImperativeHandle(ref, () => ({
       injectJavaScript: (script: string) => {

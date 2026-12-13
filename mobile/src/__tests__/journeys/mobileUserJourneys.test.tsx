@@ -1384,12 +1384,21 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.findByLabel('Close')).toBeNull();
 
     expect(webViewCtrl.reloadCalls).toBe(0);
+    const documents = webViewCtrl.documentLoads;
     expect(await app.pressByLabel('Reload World')).toBe(true);
-    expect(webViewCtrl.reloadCalls).toBe(1);
+    expect(webViewCtrl.reloadCalls).toBe(0);
+    expect(webViewCtrl.documentLoads).toBe(documents + 1);
+    expect(webViewCtrl.htmlLoads.at(-1)).toContain('id="app"');
     expect(app.container.querySelector('[role="alert"]')).toBeNull();
+    const injectedBeforeRecovery = webViewCtrl.injectedScripts.length;
     await act(async () => {
+      webViewCtrl.triggerLoadEnd();
       webViewCtrl.emitMessageToShell({ type: 'world:ready' });
     });
+    const recovered = webViewCtrl.injectedScripts
+      .slice(injectedBeforeRecovery)
+      .flatMap(extractShellMessagesFromInjectedScript);
+    expect(recovered.some((message) => message.type === 'shell:load')).toBe(true);
 
     // It is also in the history, like every other event.
     expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
