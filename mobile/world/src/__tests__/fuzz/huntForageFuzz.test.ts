@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AttributeVector } from '../../attributes/types';
-import { getSpeciesLocomotionProfile, metersPerSecToSimSpeed } from '../../sim/locomotion';
+import { metersToSimUnits } from '../../sim/behaviour';
+import { metersPerSecToSimSpeed, speciesSpeedCeilingMps } from '../../sim/locomotion';
 import { FOOD_PLANT_SPECIES } from '../../sim/flora';
 import {
   advanceSessionToWallClock,
@@ -59,18 +60,24 @@ function mulberry(seed: number): () => number {
   };
 }
 
-/** The fastest an animal of a species may ever move: its sprint, the fastest individual, and the push of a hop. */
+/** A seed from a name, so a scene's draws depend on who is in it and not on its place in a list. */
+function seedFromName(name: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i += 1) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+/** The fastest an animal of a species may ever move, as the locomotion rules define it. */
 const SPEED_CEILING = new Map<AnimalSpeciesId, number>(
-  ANIMAL_SPECIES.map((id) => [
-    id,
-    metersPerSecToSimSpeed(getSpeciesLocomotionProfile(id).speedsMps.burst) * 1.2 * 1.15,
-  ]),
+  ANIMAL_SPECIES.map((id) => [id, metersPerSecToSimSpeed(speciesSpeedCeilingMps(id))]),
 );
 
 type Audit = {
   problems: string[];
   killed: number;
   starved: number;
+  /** The nearest each species came to its ceiling, as a share of it. */
+  topSpeedShare?: Map<AnimalSpeciesId, number>;
 };
 
 /** Checks one step against the rules of hunting, fleeing, foraging and health. */
@@ -92,8 +99,12 @@ function auditStep(before: GameSession, after: GameSession, audit: Audit, label:
     }
 
     const speed = Math.hypot(e.velocity.vx, e.velocity.vz);
+    if (audit.topSpeedShare) {
+      const share = speed / SPEED_CEILING.get(e.speciesId)!;
+      if (share > (audit.topSpeedShare.get(e.speciesId) ?? 0)) audit.topSpeedShare.set(e.speciesId, share);
+    }
     if (speed > SPEED_CEILING.get(e.speciesId)! + 1e-9) {
-      note(`${e.id} moved at ${speed.toFixed(3)}, above its species' sprint`);
+      note(`${e.id} (${e.speciesId}) moved at ${speed.toFixed(4)}, above its species' ceiling of ${SPEED_CEILING.get(e.speciesId)!.toFixed(4)}`);
     }
 
     const hunt = SPECIES_BEHAVIOUR[e.speciesId].hunt;
@@ -101,9 +112,11 @@ function auditStep(before: GameSession, after: GameSession, audit: Audit, label:
       if (!hunt) note(`${e.id} hunts but its species does not`);
       else if ((e.chaseTimer ?? 0) > hunt.maxChaseSec + FIXED_DT) note(`${e.id} chased for ${e.chaseTimer}s`);
       if ((e.huntRestTimer ?? 0) > 0) note(`${e.id} hunts while resting from a failed hunt`);
+      // Judged on the hunger it chose with, going into the step. A bite landed in the same
+      // step has already fed it by the end of it.
       const prior = was.get(e.id);
-      if (hunt && prior && prior.state !== 'hunt' && e.hunger < 1 - hunt.satietyThreshold - 0.01) {
-        note(`${e.id} started a hunt fed, at hunger ${e.hunger.toFixed(2)}`);
+      if (hunt && prior && prior.state !== 'hunt' && prior.hunger < 1 - hunt.satietyThreshold - 0.01) {
+        note(`${e.id} (${e.speciesId}) started a hunt fed, at hunger ${prior.hunger.toFixed(2)}`);
       }
     }
 
@@ -185,84 +198,174 @@ describe('Fuzz Suite 8: hunting, fleeing and foraging keep to their rules', () =
     expect(behaviourTelemetry.plantMeals).toBeGreaterThan(20);
   }, 240_000);
 
-  it('holds them for random pairs of hunter and prey, of any age, health and hunger, met at any distance', () => {
-    const rand = mulberry(0x5eed_f00d);
-    const hunters = ANIMAL_SPECIES.filter((id) => SPECIES_DEFS[id].preySpecies.length > 0);
+  it('holds them for every pair of hunter and prey, of any age, health and hunger, met at any distance', async () => {
     const base = createSession(4242);
     const { terrain } = base.state;
-    const audit: Audit = { problems: [], killed: 0, starved: 0 };
+    const audit: Audit = { problems: [], killed: 0, starved: 0, topSpeedShare: new Map() };
+    const nowhereToMeet: string[] = [];
     let scenes = 0;
     let fedHuntersThatHunted = 0;
+    let bitOnTheFirstStep = 0;
+    resetBehaviourTelemetry();
 
-    for (let n = 0; n < 60; n += 1) {
-      const hunterId = hunters[Math.floor(rand() * hunters.length)]!;
-      const preyList = SPECIES_DEFS[hunterId].preySpecies;
-      const preyId = preyList[Math.floor(rand() * preyList.length)]!;
-      const hunterDomain = SPECIES_DEFS[hunterId].domain;
-      const preyDomain = SPECIES_DEFS[preyId].domain;
-      // Somewhere both can be.
-      const tiles = terrain.tiles.filter(
-        (t) => isSafeForSpecies(hunterId, hunterDomain, t, terrain) && isSafeForSpecies(preyId, preyDomain, t, terrain),
-      );
-      if (tiles.length === 0) continue;
-      const tile = tiles[Math.floor(rand() * tiles.length)]!;
-      const gap = 0.2 + rand() * 6;
-      const angle = rand() * Math.PI * 2;
-      const hunterHunger = rand();
-      const make = (id: string, speciesId: AnimalSpeciesId, x: number, z: number, hunger: number): AnimalEntity => {
-        const life = 500 + rand() * 5000;
-        return createAnimalEntity({
-          id,
-          speciesId,
-          x,
-          z,
-          terrain,
-          hunger,
-          health: 0.3 + rand() * 0.7,
-          energy: rand(),
-          age: SPECIES_DEFS[speciesId].maturityAge * rand() * 2,
-          ageDays: life * rand() * 1.02,
-          lifeExpectancyDays: life * 1.05,
-          heading: rand() * Math.PI * 2,
-          speedScale: 0.8 + rand() * 0.45,
-          sensoryScale: 0.8 + rand() * 0.45,
-        });
-      };
-      const others: AnimalEntity[] = [];
-      // Enough of the prey elsewhere that this one may be hunted, or not, by turns.
-      const extra = n % 3 === 0 ? 1 : 14;
-      for (let k = 0; k < extra; k += 1) {
-        const far = tiles[Math.floor(rand() * tiles.length)]!;
-        others.push(make(`other-${k}`, preyId, far.x, far.z, rand() * 0.5));
-      }
-      let session: GameSession = {
-        ...base,
-        state: {
-          ...base.state,
-          entities: [
-            make('hunter', hunterId, tile.x, tile.z, hunterHunger),
-            make('prey', preyId, tile.x + Math.sin(angle) * gap, tile.z + Math.cos(angle) * gap, rand() * 0.6),
-            ...others,
-          ],
-          migrationTimers: Object.fromEntries(ANIMAL_SPECIES.map((id) => [id, 999])) as Record<AnimalSpeciesId, number>,
-        },
-      };
-      scenes += 1;
-      const threshold = 1 - SPECIES_BEHAVIOUR[hunterId].hunt!.satietyThreshold;
-      for (let i = 0; i < 25 * STEPS_PER_SEC; i += 1) {
-        const before = session;
-        session = step(session);
-        auditStep(before, session, audit, `scene ${n} ${hunterId}->${preyId}`);
-        const hunter = session.state.entities.find((e) => e.id === 'hunter');
-        if (i < STEPS_PER_SEC && hunter && hunter.state === 'hunt' && hunterHunger < threshold - 0.05) {
-          fedHuntersThatHunted += 1;
+    // Every hunter with every prey it takes. Each pair's scenes are drawn from the pair's own
+    // names, so a new species adds scenes and leaves the others as they were.
+    for (const hunterId of ANIMAL_SPECIES) {
+      for (const preyId of SPECIES_DEFS[hunterId].preySpecies) {
+        const pair = `${hunterId}->${preyId}`;
+        const rand = mulberry(seedFromName(pair));
+        const hunterDomain = SPECIES_DEFS[hunterId].domain;
+        const preyDomain = SPECIES_DEFS[preyId].domain;
+        // Somewhere both can be. Failing that, a border the hunter reaches across, as a bear
+        // does from the bank: the hunter just inside its ground, the prey just inside its own.
+        const hunterTiles = terrain.tiles.filter((t) => isSafeForSpecies(hunterId, hunterDomain, t, terrain));
+        const preyTiles = terrain.tiles.filter((t) => isSafeForSpecies(preyId, preyDomain, t, terrain));
+        const shared = hunterTiles.filter((t) => preyTiles.includes(t));
+        const half = terrain.tileSize / 2;
+        const meetings: { x: number; z: number; ux: number; uz: number; across: boolean }[] = [];
+        if (shared.length > 0) {
+          for (const t of shared) meetings.push({ x: t.x, z: t.z, ux: 0, uz: 0, across: false });
+        } else {
+          for (const h of hunterTiles) {
+            for (const q of preyTiles) {
+              const dx = q.x - h.x;
+              const dz = q.z - h.z;
+              const d = Math.hypot(dx, dz);
+              if (d > terrain.tileSize * 1.05 || d < 1e-6) continue;
+              const ux = dx / d;
+              const uz = dz / d;
+              meetings.push({ x: h.x + ux * (half - 0.01), z: h.z + uz * (half - 0.01), ux, uz, across: true });
+            }
+          }
         }
+        if (meetings.length === 0) {
+          nowhereToMeet.push(pair);
+          continue;
+        }
+        const tiles = shared.length > 0 ? shared : preyTiles;
+        const threshold = 1 - SPECIES_BEHAVIOUR[hunterId].hunt!.satietyThreshold;
+        // An animal of any age, health and hunger. Or one in its prime: grown, well, neither
+        // starved nor gorged, rested, and the fastest of its kind.
+        const make = (
+          id: string,
+          speciesId: AnimalSpeciesId,
+          x: number,
+          z: number,
+          hunger: number,
+          prime = false,
+        ): AnimalEntity => {
+          const life = 500 + rand() * 5000;
+          return createAnimalEntity({
+            id,
+            speciesId,
+            x,
+            z,
+            terrain,
+            hunger,
+            health: prime ? 1 : 0.3 + rand() * 0.7,
+            energy: prime ? 1 : rand(),
+            age: SPECIES_DEFS[speciesId].maturityAge * (prime ? 1.2 : rand() * 2),
+            ageDays: life * (prime ? 0.3 : rand() * 1.02),
+            lifeExpectancyDays: life * 1.05,
+            heading: rand() * Math.PI * 2,
+            speedScale: prime ? 1.2 : 0.8 + rand() * 0.45,
+            sensoryScale: 0.8 + rand() * 0.45,
+          });
+        };
+
+        // Four meetings. The prey down to a pair, so it may not be hunted. The prey plentiful,
+        // met at any distance. The prey plentiful with the hunter just hungry enough and
+        // already touching it, so the first step can bite. And a hungry hunter and its prey
+        // both in their prime and close, so each moves as fast as its kind can.
+        for (const kind of ['scarce', 'plentiful', 'touching', 'flat out'] as const) {
+          const meeting = meetings[Math.floor(rand() * meetings.length)]!;
+          // Flat out, the prey starts where it notices the hunter at once, with room to run.
+          const noticed = metersToSimUnits(SPECIES_BEHAVIOUR[preyId].flee.alertRangeM);
+          const gap = meeting.across
+            ? 0.02 + (kind === 'touching' ? 0 : rand() * terrain.tileSize * 0.8)
+            : kind === 'touching'
+              ? 0.02
+              : kind === 'flat out'
+                ? noticed * (0.4 + rand() * 0.5)
+                : 0.2 + rand() * 6;
+          // The prey stands on ground or water of its own, on whichever side has some.
+          let ux = meeting.ux;
+          let uz = meeting.uz;
+          for (let attempt = 0; attempt < 12 && !meeting.across; attempt += 1) {
+            const angle = rand() * Math.PI * 2;
+            ux = Math.sin(angle);
+            uz = Math.cos(angle);
+            const at = getTileAt(terrain, meeting.x + ux * gap, meeting.z + uz * gap);
+            if (isSafeForSpecies(preyId, preyDomain, at, terrain)) break;
+          }
+          const hunterHunger =
+            kind === 'touching'
+              ? Math.min(1, threshold + 0.005)
+              : kind === 'flat out'
+                ? Math.min(1, threshold + 0.05)
+                : rand();
+          const others: AnimalEntity[] = [];
+          const extra = kind === 'scarce' ? 1 : 14;
+          for (let k = 0; k < extra; k += 1) {
+            const far = tiles[Math.floor(rand() * tiles.length)]!;
+            others.push(make(`other-${k}`, preyId, far.x, far.z, rand() * 0.5));
+          }
+          let session: GameSession = {
+            ...base,
+            state: {
+              ...base.state,
+              entities: [
+                make('hunter', hunterId, meeting.x, meeting.z, hunterHunger, kind === 'flat out'),
+                make(
+                  'prey',
+                  preyId,
+                  meeting.x + ux * gap,
+                  meeting.z + uz * gap,
+                  kind === 'flat out' ? 0.3 : rand() * 0.6,
+                  kind === 'flat out',
+                ),
+                ...others,
+              ],
+              migrationTimers: Object.fromEntries(ANIMAL_SPECIES.map((id) => [id, 999])) as Record<AnimalSpeciesId, number>,
+              // The world's own dice were left wherever its founding animals put them, which
+              // moves when a species is added. The scene rolls its own.
+              rngState: seedFromName(`${pair} ${kind}`),
+              nextEntitySeq: 10_000,
+            },
+          };
+          scenes += 1;
+          const seconds = kind === 'plentiful' ? 25 : kind === 'flat out' ? 12 : 8;
+          for (let i = 0; i < seconds * STEPS_PER_SEC; i += 1) {
+            const before = session;
+            session = step(session);
+            auditStep(before, session, audit, `${pair}, prey ${kind}`);
+            const hunter = session.state.entities.find((e) => e.id === 'hunter');
+            if (i < STEPS_PER_SEC && hunter && hunter.state === 'hunt' && hunterHunger < threshold - 0.05) {
+              fedHuntersThatHunted += 1;
+            }
+            const was = before.state.entities.find((e) => e.id === 'hunter');
+            if (hunter && was && was.state !== 'hunt' && hunter.state === 'hunt' && hunter.hunger < was.hunger - 0.05) {
+              bitOnTheFirstStep += 1;
+            }
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
     }
-    expect(scenes).toBeGreaterThan(40);
+    expect(nowhereToMeet).toEqual([]);
+    expect(scenes).toBeGreaterThanOrEqual(4 * 35);
     expect(audit.problems).toEqual([]);
     expect(fedHuntersThatHunted).toBe(0);
-  }, 240_000);
+    // Hunts began and kills were made, and some hunter bit in the very step it chose to hunt.
+    expect(behaviourTelemetry.chasesStarted).toBeGreaterThan(35);
+    expect(behaviourTelemetry.kills).toBeGreaterThan(5);
+    expect(bitOnTheFirstStep).toBeGreaterThan(0);
+    // The ceiling was tested from close below: most species came within a tenth of theirs,
+    // and a fleeing moon jellyfish, whose bell pulse surges furthest, nearer still.
+    const shares = audit.topSpeedShare!;
+    expect([...shares.values()].filter((share) => share > 0.9).length).toBeGreaterThanOrEqual(12);
+    expect(shares.get('moon_jellyfish')).toBeGreaterThan(0.95);
+  }, 300_000);
 
   it('plays on the same way after a save and load at any moment', () => {
     const rand = mulberry(0xbeef);
