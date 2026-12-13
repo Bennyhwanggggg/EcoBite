@@ -4,6 +4,7 @@ import { buildAerialBird } from './models/aerialBirds';
 import { buildFreshwaterSpecies } from './models/freshwaterFauna';
 import { buildPelagicSpecies } from './models/pelagicFauna';
 import { buildMarineSpecies } from './marineModels';
+import { consolidateRigMeshes } from './models/rigMerge';
 import { poseAnimalRig, type PoseRigOptions } from './models/rigPose';
 import {
   buildRigAnimationClips,
@@ -83,6 +84,7 @@ export function buildAnimalRig(
       break;
   }
 
+  consolidateRigMeshes(root, draft, pool);
   root.scale.setScalar(spec.scale);
 
   return {

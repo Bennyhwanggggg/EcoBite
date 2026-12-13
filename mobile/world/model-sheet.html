@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EcoBite model sheet</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #dfe9dc;
+        font-family: system-ui, sans-serif;
+      }
+      #sheet {
+        position: relative;
+      }
+      canvas {
+        display: block;
+      }
+      .label {
+        position: absolute;
+        transform: translateX(-50%);
+        font-size: 13px;
+        font-weight: 600;
+        color: #23302a;
+        white-space: nowrap;
+        text-align: center;
+      }
+      .label small {
+        display: block;
+        font-weight: 400;
+        font-size: 11px;
+        color: #4d5d55;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="sheet"></div>
+    <script type="module" src="/src/tools/modelSheet.ts"></script>
+  </body>
+</html>

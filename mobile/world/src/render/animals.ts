@@ -146,6 +146,8 @@ export type AnimalAgent = {
   speed: number;
   liveDriven: boolean;
   stateTimer: number;
+  /** Height the last pose lifted the body by (a hop, a breach), kept while the rig is out of view. */
+  poseLift: number;
   bio: AgentBiologicalTelemetry;
 };
 
@@ -183,6 +185,11 @@ export type AnimalSystem = {
   ) => void;
   /** Update camera look-anchor unit direction in `localRoot` space for 360° horizon streaming. */
   setViewAnchorNormal: (ux: number, uy: number, uz: number) => void;
+  /**
+   * The camera frustum in `localRoot` space. A rig outside it keeps moving and keeps its
+   * gait phase, and its joints are posed again on the frame it comes back into view.
+   */
+  setViewFrustum: (frustum: THREE.Frustum | null) => void;
   /** Keep a tapped/inspected entity materialized even when panning to the opposite hemisphere. */
   setPinnedEntityId: (id: string | null) => void;
   /** Count currently visible agents, optionally filtered by speciesId. */
@@ -336,6 +343,39 @@ export function createAnimalSystem(options?: {
         agent.dir.z * viewAnchorDir.z >=
       0.55
     );
+  }
+
+  let viewFrustum: THREE.Frustum | null = null;
+  const drawnSphere = new THREE.Sphere();
+
+  /** Whether any of the rig can be on screen this frame, with room for a stride, a dive or a breach. */
+  function agentIsDrawn(agent: AnimalAgent): boolean {
+    if (!viewFrustum || agent.id === pinnedEntityId) return true;
+    drawnSphere.center.copy(agent.root.position);
+    drawnSphere.radius = 2.5 + agent.rig.spec.scale * 1.4;
+    return viewFrustum.intersectsSphere(drawnSphere);
+  }
+
+  function poseAndPlace(
+    agent: AnimalAgent,
+    state: AnimalActionState,
+    phase: number,
+    speedNorm: number,
+    turnRate: number,
+    options?: Parameters<typeof poseAnimalRig>[6],
+  ): void {
+    if (agentIsDrawn(agent)) {
+      agent.poseLift = poseAnimalRig(
+        agent.rig,
+        state,
+        phase,
+        speedNorm,
+        turnRate,
+        agent.dyingProgress,
+        options,
+      ).verticalOffset;
+    }
+    placeAgentOnSphere(agent, agent.poseLift);
   }
   const scratchEast = new THREE.Vector3();
   const scratchUp = new THREE.Vector3();
@@ -783,6 +823,7 @@ export function createAnimalSystem(options?: {
       speed: rig.spec.cruiseSpeed * (0.9 + ((idx * 7) % 5) * 0.05),
       liveDriven: false,
       stateTimer: 1.5 + (idx % 5) * 0.9,
+      poseLift: 0,
       bio: {
         health: 1,
         hunger: 0.2,
@@ -798,6 +839,7 @@ export function createAnimalSystem(options?: {
       idlePhase: agent.idlePhase,
       bankRad: 0,
     });
+    agent.poseLift = posed.verticalOffset;
     placeAgentOnSphere(agent, posed.verticalOffset);
     agents.push(agent);
     return agent;
@@ -943,6 +985,7 @@ export function createAnimalSystem(options?: {
           idlePhase: agent.idlePhase,
           bankRad: 0,
         });
+        agent.poseLift = posed.verticalOffset;
         placeAgentOnSphere(agent, posed.verticalOffset);
         activeGlobalById.set(rec.id, agent);
         spawned += 1;
@@ -1222,20 +1265,20 @@ export function createAnimalSystem(options?: {
         spec.scale * agent.displayScaleFactor * agent.spawnScaleBlend * dyingShrink,
       );
 
-      const posed = poseAnimalRig(
-        agent.rig,
-        agent.actionState,
-        agent.phase,
-        Math.min(1.8, speedMag / Math.max(0.03, spec.cruiseSpeed)),
-        agent.turnRate,
-        agent.dyingProgress,
-        {
-          strideLocked: true,
-          idlePhase: agent.idlePhase,
-          bankRad: agent.bankRad,
-        },
-      );
-      placeAgentOnSphere(agent, posed.verticalOffset);
+      if (isNewlySpawned || immediate || agentIsDrawn(agent)) {
+        poseOpts.idlePhase = agent.idlePhase;
+        poseOpts.bankRad = agent.bankRad;
+        agent.poseLift = poseAnimalRig(
+          agent.rig,
+          agent.actionState,
+          agent.phase,
+          Math.min(1.8, speedMag / Math.max(0.03, spec.cruiseSpeed)),
+          agent.turnRate,
+          agent.dyingProgress,
+          poseOpts,
+        ).verticalOffset;
+      }
+      placeAgentOnSphere(agent, agent.poseLift);
     }
 
     for (const [id, agent] of [...activeByEntityId.entries()]) {
@@ -1334,6 +1377,7 @@ export function createAnimalSystem(options?: {
           idlePhase: agent.idlePhase,
           bankRad: 0,
         });
+        agent.poseLift = posed.verticalOffset;
         placeAgentOnSphere(agent, posed.verticalOffset);
         current.push(agent);
         totalVisible += 1;
@@ -1350,6 +1394,10 @@ export function createAnimalSystem(options?: {
     if (enableGlobalBiosphere && viewAnchorDir.dot(lastStreamedAnchor) < 0.9992) {
       reconcileGlobalHorizonAgents();
     }
+  };
+
+  const setViewFrustum = (frustum: THREE.Frustum | null) => {
+    viewFrustum = frustum;
   };
 
   const setPinnedEntityId = (id: string | null) => {
@@ -1379,14 +1427,12 @@ export function createAnimalSystem(options?: {
           agent.z = agent.targetZ;
           agent.currentAltitude = agent.targetAltitude;
         }
-        if (agentFacesCamera(agent)) {
-          const posed = poseAnimalRig(agent.rig, 'idle', 0, 0, 0, agent.dyingProgress);
-          placeAgentOnSphere(agent, posed.verticalOffset);
-        }
+        if (agentFacesCamera(agent)) poseAndPlace(agent, 'idle', 0, 0, 0);
         continue;
       }
 
-      if (agentFacesCamera(agent)) agent.mixer.update(dt);
+      const facesCamera = agentFacesCamera(agent);
+      if (facesCamera && agentIsDrawn(agent)) agent.mixer.update(dt);
       const spec = agent.rig.spec;
 
       agent.spawnScaleBlend = THREE.MathUtils.damp(
@@ -1408,10 +1454,7 @@ export function createAnimalSystem(options?: {
         agent.root.scale.setScalar(
           spec.scale * agent.displayScaleFactor * agent.spawnScaleBlend * dyingShrink,
         );
-        if (agentFacesCamera(agent)) {
-          const posed = poseAnimalRig(agent.rig, 'dying', agent.phase, 0, 0, agent.dyingProgress);
-          placeAgentOnSphere(agent, posed.verticalOffset);
-        }
+        if (facesCamera) poseAndPlace(agent, 'dying', agent.phase, 0, 0);
         continue;
       }
 
@@ -1584,19 +1627,17 @@ export function createAnimalSystem(options?: {
         agent.walkAction.setEffectiveWeight(phaseOut.walkBlendWeight);
         agent.idleAction.setEffectiveWeight(1 - phaseOut.walkBlendWeight * 0.65);
 
-        if (agentFacesCamera(agent)) {
+        if (facesCamera) {
           poseOpts.idlePhase = agent.idlePhase;
           poseOpts.bankRad = agent.bankRad;
-          const posed = poseAnimalRig(
-            agent.rig,
+          poseAndPlace(
+            agent,
             agent.actionState,
             agent.phase,
             phaseOut.normalizedSpeed,
             agent.turnRate,
-            agent.dyingProgress,
             poseOpts,
           );
-          placeAgentOnSphere(agent, posed.verticalOffset);
         }
         continue;
       }
@@ -1757,19 +1798,17 @@ export function createAnimalSystem(options?: {
       agent.walkAction.setEffectiveWeight(phaseOut.walkBlendWeight);
       agent.idleAction.setEffectiveWeight(1 - phaseOut.walkBlendWeight * 0.65);
 
-      if (agentFacesCamera(agent)) {
+      if (facesCamera) {
         poseOpts.idlePhase = agent.idlePhase;
         poseOpts.bankRad = agent.bankRad;
-        const posed = poseAnimalRig(
-          agent.rig,
+        poseAndPlace(
+          agent,
           agent.actionState,
           agent.phase,
           phaseOut.normalizedSpeed,
           agent.turnRate,
-          agent.dyingProgress,
           poseOpts,
         );
-        placeAgentOnSphere(agent, posed.verticalOffset);
       }
     }
   };
@@ -1828,6 +1867,7 @@ export function createAnimalSystem(options?: {
     syncCounts,
     syncEntities,
     setViewAnchorNormal,
+    setViewFrustum,
     setPinnedEntityId,
     getVisibleCount,
     getVisibleCountInCap,

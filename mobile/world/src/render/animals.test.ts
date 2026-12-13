@@ -124,8 +124,11 @@ describe('23-species sculpted low-poly animal models & 1:1 Ecosystem-2 entity sy
       expect(rig.root).toBeInstanceOf(THREE.Group);
       const stats = countMeshesAndTriangles(rig.root);
 
-      // Upgraded sculpted anatomy has higher child-mesh detail while staying mobile-GPU friendly.
-      expect(stats.meshes).toBeGreaterThanOrEqual(14);
+      // Sculpted anatomy keeps its part count; parts that never move against each other
+      // share one mesh per joint, so a rig costs a draw call per joint, not per part.
+      expect(rig.root.userData.sculptedParts).toBeGreaterThanOrEqual(14);
+      expect(stats.meshes).toBeLessThanOrEqual(16);
+      expect(stats.meshes).toBeLessThan(rig.root.userData.sculptedParts);
       expect(stats.triangles).toBeGreaterThanOrEqual(90);
       expect(stats.triangles).toBeLessThanOrEqual(1200);
       expect(stats.allFlatShaded).toBe(true);
