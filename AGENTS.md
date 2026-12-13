@@ -45,6 +45,7 @@ Unresolved shell details stay marked **Assumption**. Never default back to Unity
 | Mobile UI / Three.js / a11y / device perf | [`principles/frontend.md`](principles/frontend.md) |
 | API / auth / data / simulation services | [`principles/backend.md`](principles/backend.md) |
 | Naming, testing, security, release | [`principles/shared.md`](principles/shared.md) |
+| **Design system** (tokens, type, shared components, usage rules) | [`docs/design-system.md`](docs/design-system.md) |
 | **World ecology rules** (what borders what, generate-once, generator versions) | [`docs/world-ecology-rules.md`](docs/world-ecology-rules.md) |
 | **Mobile frontend architecture notes** | [`docs/agent/components/mobile.md`](docs/agent/components/mobile.md) |
 | Backend architecture notes (stub / later) | [`docs/agent/components/backend.md`](docs/agent/components/backend.md) |

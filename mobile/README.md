@@ -20,7 +20,9 @@ Rationale: mid-tier phones can hit the ≥30 FPS bar with a budgeted scene (sphe
 mobile/
   src/app/           Expo Router screens (title → tour → play)
   src/bridge/        RN ↔ WebView messages + WorldWebView
-  src/ui/            Title, FAB chrome, meal history/meal entry/photo scan/health/insights/settings sheets
+  src/theme/         Design tokens: colour, type, spacing, radii, elevation, motion (docs/design-system.md)
+  src/ui/            Title, HUD chrome, meal history/meal entry/photo scan/health/insights/settings sheets
+  src/ui/kit/        Shared components: text, buttons, cards, rows, chips, bars, top bar, gems
   src/meals/         Meal records, manual-entry food list, and the meal history → attributes model
   src/attributes/    Food-group shares → attributes formula; health input is still mocked
   src/insights/      Callouts + land-cover helpers
@@ -31,7 +33,8 @@ mobile/
     src/render/      Sphere, patch camera, biome, animals, sim adapter
     src/sim/         Food-web engine + serializeSession (public API)
     src/attributes/  DietAttributeProvider + RandomAttributeProvider
-    src/ui/          In-WebView HUD stub
+    src/ui/          Design tokens and fonts for the WebView, debug HUD stub
+    fonts/           Subset fonts inlined into the world bundle
     src/persistence/ localStorage cache (mirrors RN autosave)
 ```
 
