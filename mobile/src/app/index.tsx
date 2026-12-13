@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import type { WorldToShellMessage } from '../bridge/messages';
 import { WorldWebView, type WorldBridgeHandle } from '../bridge/WorldWebView';
 import { useGameController } from '../state/useGameController';
-import { colors } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
 import { FatalErrorScreen } from '../ui/FatalErrorScreen';
 import { HudChrome } from '../ui/HudChrome';
 import { OnboardingTour } from '../ui/OnboardingTour';
@@ -18,6 +19,7 @@ import { MealHistorySheet } from '../ui/sheets/MealHistorySheet';
 import { SettingsSheet } from '../ui/sheets/SettingsSheet';
 
 export default function HomeScreen() {
+  const { colors, scheme } = useTheme();
   const bridgeRef = useRef<WorldBridgeHandle | null>(null);
   const {
     phase,
@@ -48,16 +50,32 @@ export default function HomeScreen() {
     resetWorld,
   } = useGameController({ bridgeRef });
   const [editingMealId, setEditingMealId] = useState<string | null>(null);
+
+  // The world's own overlays (inspector card, selection ring) switch with the shell.
+  useEffect(() => {
+    bridgeRef.current?.post({ type: 'shell:theme', scheme });
+  }, [scheme]);
+
+  // A world that has just started, or restarted, is told the theme again.
+  const handleWorldMessage = useCallback(
+    (message: WorldToShellMessage) => {
+      if (message.type === 'world:ready') {
+        bridgeRef.current?.post({ type: 'shell:theme', scheme });
+      }
+      onWorldMessage(message);
+    },
+    [onWorldMessage, scheme],
+  );
   const editingMeal = editingMealId
     ? (meals.find((meal) => meal.id === editingMealId) ?? null)
     : null;
 
   return (
     <SafeAreaProvider>
-      <View style={styles.root}>
+      <View style={[styles.root, { backgroundColor: colors.surface.app }]}>
         {/* Persistent Three.js sphere world — visible as live diorama on Title & interactive in Play */}
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-          <WorldWebView ref={bridgeRef} onWorldMessage={onWorldMessage} />
+          <WorldWebView ref={bridgeRef} onWorldMessage={handleWorldMessage} />
         </View>
 
         {phase === 'play' || phase === 'tour' ? (
@@ -199,6 +217,5 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.surface.app,
   },
 });

@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { MAX_FOODS_PER_MEAL, searchFoods, type CatalogFood } from '../../meals/foodCatalog';
-import { colors, spacing } from '../../theme';
+import { spacing } from '../../theme';
+import { useTheme } from '../../theme/ThemeContext';
 import { CheckIcon } from '../Icons';
 import { AppText, ListRow, SectionLabel, TextField } from '../kit';
 
@@ -33,6 +34,7 @@ export function FoodPicker({
   emptyQueryHeading = 'COMMON FOODS',
   children,
 }: Props) {
+  const { colors } = useTheme();
   const trimmed = query.trim();
   const results = searchFoods(trimmed, 6);
   const atLimit = selectedIds.length >= MAX_FOODS_PER_MEAL;

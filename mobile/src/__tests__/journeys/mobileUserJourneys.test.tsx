@@ -17,6 +17,7 @@ import { formatLocalDeviceClock } from '../../ui/hudModel';
 import {
   extractShellMessagesFromInjectedScript,
   FaultInjectingAsyncStorage,
+  MockAppearanceController,
   MockAppStateController,
   mountMobileElement,
 } from '../helpers/mobileTestHarness';
@@ -29,6 +30,7 @@ import {
 
 const storage = new FaultInjectingAsyncStorage();
 const appState = new MockAppStateController();
+const appearance = new MockAppearanceController();
 const webViewCtrl = createMockWebViewControl();
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
@@ -39,7 +41,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-vi.mock('react-native', () => buildReactNativeMockModule(appState));
+vi.mock('react-native', () => buildReactNativeMockModule(appState, appearance));
 
 vi.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: ({ children }: { children?: React.ReactNode }) =>
@@ -59,6 +61,9 @@ const {
   SAVE_KEY,
 } = await import('../../persistence/autosave');
 const { default: HomeScreen } = await import('../../app/index');
+const { ThemeProvider } = await import('../../theme/ThemeProvider');
+const { THEME_PREFERENCE_KEY } = await import('../../persistence/themePreference');
+const { themes } = await import('../../theme');
 const { FoodSheet } = await import('../../ui/sheets/FoodSheet');
 const { HealthSheet } = await import('../../ui/sheets/HealthSheet');
 
@@ -208,6 +213,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
   beforeEach(() => {
     storage.reset();
     appState.reset();
+    appearance.reset();
     webViewCtrl.reset();
     resetAutosaveStateForTests();
     unhandledRejections = [];
@@ -1510,6 +1516,128 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     });
 
     await app.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+
+  it('Journey 12: Light, Dark or system theme -> applies at once on both sides of the bridge -> follows the phone on system -> survives a reopen and a world reset -> never touches the save', async () => {
+    // The app as the root layout mounts it: the theme provider around the one screen.
+    const launch = () =>
+      mountMobileElement(React.createElement(ThemeProvider, null, React.createElement(HomeScreen)));
+    const startWorld = async () => {
+      await act(async () => {
+        webViewCtrl.triggerLoadEnd();
+        webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+      });
+    };
+    const themeSentToWorld = () =>
+      webViewCtrl.injectedScripts
+        .flatMap(extractShellMessagesFromInjectedScript)
+        .flatMap((m) => (m.type === 'shell:theme' ? [m.scheme] : []));
+    const chosen = (app: Awaited<ReturnType<typeof launch>>) =>
+      (['Light theme', 'Dark theme', 'Use system setting for theme'] as const).filter(
+        (label) => app.findByLabel(label)?.getAttribute('aria-checked') === 'true',
+      );
+    const hudFill = (app: Awaited<ReturnType<typeof launch>>) =>
+      app.findByLabel(/^Ecosystem (balance|status)/)?.getAttribute('data-bg');
+    const sheetFill = (app: Awaited<ReturnType<typeof launch>>) =>
+      (app.container.querySelector('[data-modal="true"]')?.querySelector(
+        `[data-bg="${themes.light.surface.sheet}"], [data-bg="${themes.dark.surface.sheet}"]`,
+      ) as HTMLElement | null)?.getAttribute('data-bg');
+
+    const app = await launch();
+    await startWorld();
+    await app.pressByLabel('Enter Ecosystem');
+    await app.pressByLabel('Skip tour');
+
+    // A meal on disk, to prove the theme never rewrites the save.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'lentil soup')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    await flushAutosaveQueue();
+    const saveBefore = storage.data.get(SAVE_KEY);
+    expect(saveBefore).toBeTruthy();
+
+    // 1. Default is the system setting. The phone is light, so the app and the world are.
+    expect(hudFill(app)).toBe(themes.light.surface.hud);
+    expect(themeSentToWorld().at(-1)).toBe('light');
+    expect(storage.data.has(THEME_PREFERENCE_KEY)).toBe(false);
+
+    // 2. On the system option the app follows the phone while it is open.
+    await act(async () => {
+      appearance.set('dark');
+    });
+    expect(hudFill(app)).toBe(themes.dark.surface.hud);
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+
+    // 3. Settings offers exactly three options, with the system one chosen.
+    expect(await app.pressByLabel('Settings')).toBe(true);
+    expect(app.container.querySelectorAll('[role="radio"]').length).toBe(3);
+    expect(chosen(app)).toEqual(['Use system setting for theme']);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+
+    // 4. Light applies at once, to the open sheet, the HUD and the world, whatever the phone says.
+    expect(await app.pressByLabel('Light theme')).toBe(true);
+    expect(chosen(app)).toEqual(['Light theme']);
+    expect(sheetFill(app)).toBe(themes.light.surface.sheet);
+    expect(hudFill(app)).toBe(themes.light.surface.hud);
+    expect(themeSentToWorld().at(-1)).toBe('light');
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('light');
+
+    // 5. A manual choice ignores later changes to the phone's setting.
+    await act(async () => {
+      appearance.set('light');
+      appearance.set('dark');
+    });
+    expect(hudFill(app)).toBe(themes.light.surface.hud);
+
+    // 6. Dark, chosen by hand.
+    expect(await app.pressByLabel('Dark theme')).toBe(true);
+    expect(chosen(app)).toEqual(['Dark theme']);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('dark');
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 7. None of that wrote to the game save: same bytes, and no theme inside it.
+    await flushAutosaveQueue();
+    expect(storage.data.get(SAVE_KEY)).toBe(saveBefore);
+    expect(saveBefore).not.toContain('theme');
+    expect((await loadShellSave())?.meals).toHaveLength(1);
+
+    // 8. Reopen with the phone back on light: the saved Dark choice wins, on both sides.
+    await app.unmount();
+    appearance.set('light');
+    webViewCtrl.reset();
+    const reopened = await launch();
+    await startWorld();
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+    await reopened.pressByLabel('Continue World');
+    expect(hudFill(reopened)).toBe(themes.dark.surface.hud);
+    expect(await reopened.pressByLabel('Settings')).toBe(true);
+    expect(chosen(reopened)).toEqual(['Dark theme']);
+
+    // 9. A world reset clears the game, not how the phone shows it.
+    expect(await reopened.pressByLabel('Reset World & Autosave')).toBe(true);
+    expect(await reopened.pressByLabel('Confirm Reset')).toBe(true);
+    await flushAutosaveQueue();
+    expect((await loadShellSave())?.meals).toEqual([]);
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('dark');
+    expect(hudFill(reopened)).toBe(themes.dark.surface.hud);
+
+    // 10. Back to the system option: the app follows the phone again, live.
+    expect(await reopened.pressByLabel('Settings')).toBe(true);
+    expect(await reopened.pressByLabel('Use system setting for theme')).toBe(true);
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('system');
+    expect(sheetFill(reopened)).toBe(themes.light.surface.sheet);
+    await act(async () => {
+      appearance.set('dark');
+    });
+    expect(sheetFill(reopened)).toBe(themes.dark.surface.sheet);
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+
+    await reopened.unmount();
     expect(appState.listenerCount).toBe(0);
   });
 });

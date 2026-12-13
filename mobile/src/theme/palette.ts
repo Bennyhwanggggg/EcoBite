@@ -1,15 +1,25 @@
 /**
  * Raw colour ramps for the "Paper Planet" look: the cream paper, bark, leaf,
- * river and sand of the app icon and the low-poly world.
+ * river and sand of the app icon and the low-poly world, plus the warm night
+ * soil the dark theme is laid on.
  *
  * Screens never import this file. They use the semantic tokens in `colors.ts`,
- * so a different palette is a change to this file alone.
+ * which maps these ramps to a light and a dark theme.
  */
 export const palette = {
   paper50: '#FFFCF5',
   paper100: '#FFF6E6',
   paper200: '#FDEED7',
   paper400: '#EDD0A2',
+  sand300: '#CDB692',
+
+  /** Warm night soil: the dark theme's paper. */
+  soil400: '#5C4D3A',
+  soil500: '#463A2B',
+  soil600: '#352B1F',
+  soil700: '#292117',
+  soil800: '#1E1810',
+  soil900: '#15110C',
 
   bark500: '#8A6F55',
   bark600: '#6F5740',
@@ -43,8 +53,12 @@ export const palette = {
   ember500: '#E0623A',
   ember600: '#C24724',
   ember700: '#9C381C',
+  ember900: '#4A241A',
 
+  stone300: '#A39A8F',
   stone500: '#7C746B',
+  /** The pale sky haze behind the world before its first frame. */
+  haze200: '#C8E0D8',
   /** The splash colour in `app.json`, so launch does not flash. */
   night900: '#1A2E1F',
 } as const;

@@ -1,5 +1,7 @@
 /** Messages exchanged between the React Native shell and the Three.js WebView. */
 
+import type { ColorScheme } from '../theme';
+
 export type AttributeVector = {
   landIntensity: number;
   waterDemand: number;
@@ -222,6 +224,8 @@ export type ShellToWorldMessage =
     }
   | { type: 'shell:requestAutosave' }
   | { type: 'shell:reduceMotion'; reduceMotion: boolean }
+  /** Light or dark, for the DOM overlays the world draws. The 3D scene is not affected. */
+  | { type: 'shell:theme'; scheme: ColorScheme }
   | { type: 'shell:camera'; action: CameraAction; biome?: BiomeFocusId }
   /** Starts a new game instance on `seed`: the only message that changes the environment. */
   | { type: 'shell:reset'; seed?: number; attributes?: AttributeVector };

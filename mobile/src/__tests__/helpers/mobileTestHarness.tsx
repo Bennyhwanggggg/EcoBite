@@ -126,6 +126,32 @@ export class MockAppStateController {
   }
 }
 
+/** The phone's light or dark setting, as `useColorScheme` reports it. */
+export class MockAppearanceController {
+  scheme: 'light' | 'dark' = 'light';
+  private listeners = new Set<() => void>();
+
+  getScheme = (): 'light' | 'dark' => this.scheme;
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** The player changes the system setting while the app is open. */
+  set(next: 'light' | 'dark'): void {
+    this.scheme = next;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  reset(): void {
+    this.scheme = 'light';
+    this.listeners.clear();
+  }
+}
+
 export type MountedMobileHarness = {
   container: HTMLDivElement;
   root: Root;

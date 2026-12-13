@@ -11,7 +11,6 @@ import { buildNotificationBellModel } from '../events/eventHistoryModel';
 import type { EventLog } from '../events/eventLog';
 import {
   borderWidth,
-  colors,
   elevation,
   fontScaleLimit,
   motion,
@@ -20,6 +19,7 @@ import {
   touch,
   type ToneName,
 } from '../theme';
+import { themedStyles, useTheme } from '../theme/ThemeContext';
 import {
   BellIcon,
   ChartBarsIcon,
@@ -88,6 +88,8 @@ export function HudChrome({
   onControlCamera,
   onOpen,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const density = resolveHudTopBarDensity(useWindowDimensions().width);
   const [clockTick, setClockTick] = useState<Date>(() => new Date());
@@ -261,79 +263,81 @@ export function HudChrome({
   );
 }
 
-const styles = StyleSheet.create({
-  topArea: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: spacing.md,
-  },
-  topBarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm - 2,
-  },
-  healthDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.strong,
-  },
-  clock: {
-    flexShrink: 1,
-  },
-  cameraClusterWrap: {
-    position: 'absolute',
-    right: spacing.md,
-    alignItems: 'flex-end',
-  },
-  cameraCluster: {
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface.hud,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.hud,
-    ...elevation.floating,
-  },
-  camBtn: {
-    width: touch.min,
-    height: touch.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  camDivider: {
-    height: borderWidth.hairline,
-    backgroundColor: colors.border.strong,
-  },
-  bottomArea: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    bottom: 0,
-  },
-  dock: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.xl,
-    backgroundColor: colors.surface.hud,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.hud,
-    ...elevation.floating,
-  },
-  dockItem: {
-    flex: 1,
-    minHeight: touch.min + 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  pressed: {
-    opacity: motion.press.opacity,
-    transform: [{ scale: motion.press.scale }],
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    topArea: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      paddingHorizontal: spacing.md,
+    },
+    topBarRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm - 2,
+    },
+    healthDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      borderWidth: borderWidth.hairline,
+      borderColor: colors.border.strong,
+    },
+    clock: {
+      flexShrink: 1,
+    },
+    cameraClusterWrap: {
+      position: 'absolute',
+      right: spacing.md,
+      alignItems: 'flex-end',
+    },
+    cameraCluster: {
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface.hud,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.hud,
+      ...elevation.floating,
+    },
+    camBtn: {
+      width: touch.min,
+      height: touch.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    camDivider: {
+      height: borderWidth.hairline,
+      backgroundColor: colors.border.strong,
+    },
+    bottomArea: {
+      position: 'absolute',
+      left: spacing.md,
+      right: spacing.md,
+      bottom: 0,
+    },
+    dock: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.xl,
+      backgroundColor: colors.surface.hud,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.hud,
+      ...elevation.floating,
+    },
+    dockItem: {
+      flex: 1,
+      minHeight: touch.min + 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+    },
+    pressed: {
+      opacity: motion.press.opacity,
+      transform: [{ scale: motion.press.scale }],
+    },
+  }),
+);

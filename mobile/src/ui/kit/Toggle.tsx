@@ -1,6 +1,6 @@
 import { Switch } from 'react-native';
+import { useTheme } from '../../theme/ThemeContext';
 
-import { colors } from '../../theme';
 
 type Props = {
   value: boolean;
@@ -10,6 +10,7 @@ type Props = {
 
 /** The platform switch in the app's colours. */
 export function Toggle({ value, onValueChange, accessibilityLabel }: Props) {
+  const { colors } = useTheme();
   return (
     <Switch
       value={value}

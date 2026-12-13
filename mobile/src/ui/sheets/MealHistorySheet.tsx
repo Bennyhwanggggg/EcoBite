@@ -6,7 +6,8 @@ import {
   buildMealHistoryRows,
 } from '../../meals/mealHistoryModel';
 import type { LegacyBaseline, MealRecord } from '../../meals/types';
-import { colors, spacing } from '../../theme';
+import { spacing } from '../../theme';
+import { useTheme } from '../../theme/ThemeContext';
 import {
   CameraShutterIcon,
   PencilNoteIcon,
@@ -46,6 +47,7 @@ export function MealHistorySheet({
   onCorrectMeal,
   onRemoveMeal,
 }: Props) {
+  const { colors } = useTheme();
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
   const [openedAt] = useState(() => Date.now());
   const now = nowMs ?? openedAt;

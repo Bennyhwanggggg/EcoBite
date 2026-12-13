@@ -4,12 +4,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   borderWidth,
-  colors,
   elevation,
   radii,
   spacing,
   type ToneName,
 } from '../../theme';
+import { themedStyles } from '../../theme/ThemeContext';
 import { SproutCrestIcon } from '../Icons';
 import { AppText, Button, Card, Gem } from '../kit';
 
@@ -39,6 +39,7 @@ export function BottomSheet({
   footer,
   disclaimer,
 }: Props) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   if (!visible) return null;
 
@@ -110,58 +111,60 @@ export function BottomSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  scrim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: colors.surface.scrim,
-  },
-  sheet: {
-    maxHeight: '89%',
-    backgroundColor: colors.surface.sheet,
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
-    paddingTop: spacing.sm,
-    borderTopWidth: borderWidth.regular,
-    borderColor: colors.surface.card,
-    ...elevation.overlay,
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 5,
-    borderRadius: radii.pill,
-    backgroundColor: colors.border.strong,
-    marginBottom: spacing.sm,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
-    gap: spacing.md,
-  },
-  headerText: {
-    flex: 1,
-    gap: spacing.xxs,
-  },
-  body: {
-    flexGrow: 0,
-  },
-  bodyContent: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.lg,
-    gap: spacing.md,
-  },
-  footer: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: borderWidth.hairline,
-    borderTopColor: colors.border.subtle,
-    gap: spacing.sm,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      justifyContent: 'flex-end',
+    },
+    scrim: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: colors.surface.scrim,
+    },
+    sheet: {
+      maxHeight: '89%',
+      backgroundColor: colors.surface.sheet,
+      borderTopLeftRadius: radii.xl,
+      borderTopRightRadius: radii.xl,
+      paddingTop: spacing.sm,
+      borderTopWidth: borderWidth.regular,
+      borderColor: colors.surface.card,
+      ...elevation.overlay,
+    },
+    handle: {
+      alignSelf: 'center',
+      width: 44,
+      height: 5,
+      borderRadius: radii.pill,
+      backgroundColor: colors.border.strong,
+      marginBottom: spacing.sm,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      paddingHorizontal: spacing.lg,
+      paddingBottom: spacing.md,
+      gap: spacing.md,
+    },
+    headerText: {
+      flex: 1,
+      gap: spacing.xxs,
+    },
+    body: {
+      flexGrow: 0,
+    },
+    bodyContent: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.lg,
+      gap: spacing.md,
+    },
+    footer: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.md,
+      borderTopWidth: borderWidth.hairline,
+      borderTopColor: colors.border.subtle,
+      gap: spacing.sm,
+    },
+  }),
+);

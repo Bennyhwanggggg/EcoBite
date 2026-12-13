@@ -20,7 +20,7 @@ Rationale: mid-tier phones can hit the ≥30 FPS bar with a budgeted scene (sphe
 mobile/
   src/app/           Expo Router screens (title → tour → play)
   src/bridge/        RN ↔ WebView messages + WorldWebView
-  src/theme/         Design tokens: colour, type, spacing, radii, elevation, motion (docs/design-system.md)
+  src/theme/         Design tokens: light and dark colour, type, spacing, radii, elevation, motion; theme provider (docs/design-system.md)
   src/ui/            Title, HUD chrome, meal history/meal entry/photo scan/health/insights/settings sheets
   src/ui/kit/        Shared components: text, buttons, cards, rows, chips, bars, top bar, gems
   src/meals/         Meal records, manual-entry food list, and the meal history → attributes model

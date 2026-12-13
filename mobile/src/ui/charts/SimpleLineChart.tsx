@@ -7,8 +7,12 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 
-import { borderWidth, chart, colors, fontFamily, spacing } from '../../theme';
+import { borderWidth, fontFamily, spacing, typeScale } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import { AppText, Card } from '../kit';
+
+/** In chart units, which draw at about one point each on a phone. */
+const AXIS_LABEL_SIZE = typeScale.micro.fontSize;
 
 export type ChartSeries = {
   id: string;
@@ -40,6 +44,8 @@ export function SimpleLineChart({
   unit = '',
   showAreaFill = true,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const width = 320;
   const padLeft = 32;
   const padRight = 12;
@@ -114,7 +120,7 @@ export function SimpleLineChart({
               y1={y}
               x2={width - padRight}
               y2={y}
-              stroke={chart.grid}
+              stroke={colors.chart.grid}
               strokeWidth={1}
               strokeDasharray={lvl === 0 ? undefined : '3 3'}
               opacity={lvl === 0 ? 0.32 : 0.16}
@@ -129,9 +135,9 @@ export function SimpleLineChart({
               key={`ylabel-${lvl}`}
               x={padLeft - 6}
               y={y + 4}
-              fontSize={chart.axisLabelSize}
+              fontSize={AXIS_LABEL_SIZE}
               fontFamily={fontFamily.bodyBold}
-              fill={chart.axisLabel}
+              fill={colors.chart.axisLabel}
               textAnchor="end"
             >
               {val}
@@ -178,7 +184,7 @@ export function SimpleLineChart({
               cy={y}
               r={3.6}
               fill={s.color}
-              stroke={chart.pointStroke}
+              stroke={colors.chart.pointStroke}
               strokeWidth={1.2}
             />
           );
@@ -212,37 +218,39 @@ export function SimpleLineChart({
   );
 }
 
-const styles = StyleSheet.create({
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  headerText: {
-    flex: 1,
-    gap: spacing.xxs,
-  },
-  latestPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 1,
-  },
-  legend: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm + 2,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 1,
-  },
-  swatch: {
-    width: 10,
-    height: 10,
-    borderRadius: 3,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.strong,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    headerText: {
+      flex: 1,
+      gap: spacing.xxs,
+    },
+    latestPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 1,
+    },
+    legend: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm + 2,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 1,
+    },
+    swatch: {
+      width: 10,
+      height: 10,
+      borderRadius: 3,
+      borderWidth: borderWidth.hairline,
+      borderColor: colors.border.strong,
+    },
+  }),
+);

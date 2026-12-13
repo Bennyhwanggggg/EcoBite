@@ -14,7 +14,8 @@ import {
   RandomAttributeProvider,
 } from '../../attributes/random';
 import type { AttributeVector } from '../../attributes/types';
-import { colors, fontScaleLimit, motion, spacing, touch } from '../../theme';
+import { fontScaleLimit, motion, spacing, touch } from '../../theme';
+import { useTheme } from '../../theme/ThemeContext';
 import {
   ArrowRightIcon,
   HeartLeafIcon,
@@ -59,6 +60,7 @@ const ATTRIBUTE_ORDER: (keyof AttributeVector)[] = [
 ];
 
 function ActivityRing({ score }: { score: number }) {
+  const { colors } = useTheme();
   const safeScore = Number.isFinite(score) ? Math.max(0, Math.min(100, Math.round(score))) : 50;
   const radius = 34;
   const circumference = 2 * Math.PI * radius;
