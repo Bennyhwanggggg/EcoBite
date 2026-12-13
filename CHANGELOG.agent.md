@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Pan the frame gate once around an aged globe (1 files) (PR #66)
+
+- **What:** Pan the frame gate once around an aged globe (1 files)
+- **Why:** The frame gate's pan stayed on a short arc, so its draw-call p95 never saw the views a player reaches by crossing the globe. This keeps the per-frame step from #61 and repeats it until the camera has gone once around. The run still fails if
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Draw a herd with one instanced mesh per shared part (3 files) (PR #68)
 
 - **What:** Draw a herd with one instanced mesh per shared part (3 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files)
 - **Why:** Updates EcoBite's spatial ecosystem simulation and Three.js spherical world renderer so player actions (**Diet**, **Food / Meal scans**, and **Health / Exercise events**) unfold **gradually over ~20–60s of live play** rather than snapping o
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (21). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files) (PR #15)
-
-- **What:** Integrate 45-species botanical flora & pond ecology into 3D world and Insights (17 files)
-- **Why:** Integrates EcoBite's 45-species procedural low-poly botanical catalog (`mobile/world/src/flora/`) and multi-axis flora + pond simulation (`mobile/world/src/sim/flora.ts`, `floraProfiles.ts`) end-to-end into the 3D spherical world renderer, 
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (17). Re-read AGENTS.md index + component notes before follow-up work.
 
