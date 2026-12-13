@@ -11,7 +11,14 @@ import {
   stepHeadingAndBank,
   stepStrideAnimationPhase,
 } from '../sim/locomotion';
-import { ANIMAL_SPECIES, SPECIES_DEFS, type AnimalSpeciesId } from '../sim/species';
+import { SPECIES_BEHAVIOUR, type AnimalActivity } from '../sim/behaviour';
+import {
+  ANIMAL_SPECIES,
+  LAND_FAUNA_HEAD_COUNT,
+  SPECIES_DEFS,
+  type AnimalSpeciesId,
+  type LandFaunaId,
+} from '../sim/species';
 import type { AnimalEntity } from '../sim/types';
 import {
   RENDER_ELEVATION_SCALE,
@@ -40,7 +47,9 @@ import {
   type AnimalActionState,
   type AnimalRig,
   type RenderAnimalSpeciesId,
+  type RigPosture,
 } from './speciesModels';
+import type { VisualCarcass } from './simAdapter';
 import { createTerrainField, type TerrainField } from './terrain';
 
 export {
@@ -89,6 +98,8 @@ export type AgentBiologicalTelemetry = {
   ageDays: number;
   lifeExpectancyDays: number;
   simState: string;
+  /** What the simulation says it is doing. Absent for wildlife beyond the home patch. */
+  activity?: AnimalActivity;
 };
 
 export type RenderEntityInput = AnimalEntity | SimpleEntityInput;
@@ -149,7 +160,32 @@ export type AnimalAgent = {
   /** Height the last pose lifted the body by (a hop, a breach), kept while the rig is out of view. */
   poseLift: number;
   bio: AgentBiologicalTelemetry;
+  /** Pose on top of the gait: creeping, leaping, fleeing, browsing, or pulling at a kill. */
+  posture: RigPosture | undefined;
+  /** Progress of a leap onto prey, 0 to 1. */
+  pounceT: number;
 };
+
+/** The pose that goes with what the simulation says an animal is doing. */
+export function postureForActivity(activity: AnimalActivity | undefined): RigPosture | undefined {
+  switch (activity) {
+    case 'stalking':
+      return 'stalk';
+    case 'pouncing':
+      return 'pounce';
+    case 'fleeing':
+      return 'flee';
+    case 'browsing':
+      return 'browse';
+    case 'feeding':
+      return 'tear';
+    default:
+      return undefined;
+  }
+}
+
+/** Seconds a leap onto prey takes from take-off to the catch. */
+const POUNCE_SEC = 0.45;
 
 type GlobalFaunaRecord = {
   id: string;
@@ -167,6 +203,8 @@ type GlobalFaunaRecord = {
   stateTimer: number;
   actionState: AnimalActionState;
   enabled: boolean;
+  /** One of the newer land animals, on a place of its own. */
+  newcomer: boolean;
   bio: AgentBiologicalTelemetry;
 };
 
@@ -181,7 +219,7 @@ export type AnimalSystem = {
   /** Sync 1:1 with `session.state.entities` (`AnimalEntity[]`) + horizon-streamed 360° global fauna when enabled. */
   syncEntities: (
     entities: readonly RenderEntityInput[],
-    options?: { immediate?: boolean },
+    options?: { immediate?: boolean; carcasses?: readonly VisualCarcass[] },
   ) => void;
   /** Update camera look-anchor unit direction in `localRoot` space for 360° horizon streaming. */
   setViewAnchorNormal: (ux: number, uy: number, uz: number) => void;
@@ -203,7 +241,27 @@ export type AnimalSystem = {
   ) => number;
   /** Lookup a currently visible agent by its entity id. */
   getAgentById: (id: string) => AnimalAgent | undefined;
+  /**
+   * Every far-off place on the globe and whether its animal is on show, for tests and
+   * measurements. It works out the places of the whole globe, so it is not for a frame.
+   */
+  globalFaunaPlaces: () => GlobalFaunaPlace[];
   dispose: () => void;
+};
+
+export type GlobalFaunaPlace = {
+  id: string;
+  speciesId: AnimalSpeciesId;
+  /** One of the newer land animals, on a place of its own. */
+  newcomer: boolean;
+  /** Its species lives on the home patch, so the place can be filled. */
+  enabled: boolean;
+  onShow: boolean;
+  /** A founding animal that would be on show but for a nearer newcomer holding the place. */
+  standingBy: boolean;
+  home: readonly [number, number, number];
+  /** Where the animal is now, or was when it was last on show. */
+  at: readonly [number, number, number];
 };
 
 function baselineStockForSpecies(species: AnimalSpeciesId): number {
@@ -222,6 +280,7 @@ function resolveActionState(
   inWater: boolean,
   airborne: boolean,
   alive: boolean,
+  activity?: AnimalActivity,
 ): AnimalActionState {
   if (!alive || rawState === 'dying' || rawAnimState === 'dying') return 'dying';
   const habitat = SPECIES_RENDER_SPECS[species].habitat;
@@ -245,6 +304,9 @@ function resolveActionState(
     return 'swim';
   }
 
+  // A hunter walks in on its prey, runs once it charges, and leaps at the end.
+  if (activity === 'stalking') return speedMag > 0.008 ? 'walk' : 'idle';
+  if (activity === 'chasing') return speedMag > 0.02 ? 'run' : 'idle';
   if (rawState === 'hunt') return 'hunt';
   if (rawState === 'eat' || rawAnimState === 'eat') return 'eat';
   if ((rawState === 'flee' || rawAnimState === 'run') && speedMag > 0.02) return 'run';
@@ -269,6 +331,95 @@ export function createAnimalSystem(options?: {
 
   const group = new THREE.Group();
   group.name = 'animals';
+
+  /**
+   * One instanced mesh per shared part of a species. The rig still poses each
+   * animal, then those matrices are copied here, so a herd draws once per part
+   * instead of once per animal. The source meshes stay on layer 1, which the
+   * camera does not draw.
+   */
+  const PART_LAYER = 1;
+  /** First buffer. A herd that needs more instances gets a larger mesh, not a silent drop. */
+  const BATCH_CAPACITY = 256;
+  type AnimalBatch = { mesh: THREE.InstancedMesh; cursor: number };
+  const animalBatches = new Map<string, AnimalBatch>();
+  const batchInverse = new THREE.Matrix4();
+  const batchInstance = new THREE.Matrix4();
+
+  function markRigUndrawn(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.layers.set(PART_LAYER);
+    });
+  }
+
+  function ensureAnimalBatch(species: string, source: THREE.Mesh): AnimalBatch {
+    const key = `${species}|${source.geometry.uuid}`;
+    const existing = animalBatches.get(key);
+    if (existing) return existing;
+    const material = source.material;
+    if (Array.isArray(material)) {
+      throw new Error(`Animal part ${source.name} has more than one material`);
+    }
+    const mesh = new THREE.InstancedMesh(source.geometry, material, BATCH_CAPACITY);
+    mesh.name = `animal-batch:${species}`;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.identity();
+    mesh.updateMatrixWorld(true);
+    group.add(mesh);
+    const batch = { mesh, cursor: 0 };
+    animalBatches.set(key, batch);
+    return batch;
+  }
+
+  function growAnimalBatch(batch: AnimalBatch, source: THREE.Mesh): void {
+    const material = source.material;
+    if (Array.isArray(material)) {
+      throw new Error(`Animal part ${source.name} has more than one material`);
+    }
+    const nextCapacity = batch.mesh.instanceMatrix.count * 2;
+    const mesh = new THREE.InstancedMesh(source.geometry, material, nextCapacity);
+    mesh.name = batch.mesh.name;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.identity();
+    group.add(mesh);
+    mesh.updateMatrixWorld(true);
+    for (let i = 0; i < batch.cursor; i += 1) {
+      batch.mesh.getMatrixAt(i, batchInstance);
+      mesh.setMatrixAt(i, batchInstance);
+    }
+    group.remove(batch.mesh);
+    batch.mesh = mesh;
+  }
+
+  function publishAnimalDraws(): void {
+    for (const batch of animalBatches.values()) batch.cursor = 0;
+    group.updateMatrixWorld(true);
+    for (const agent of agents) {
+      if (!agent.root.visible || !agentIsDrawn(agent)) continue;
+      agent.root.updateWorldMatrix(true, true);
+      agent.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+        if (!mesh.layers.isEnabled(PART_LAYER)) return;
+        const batch = ensureAnimalBatch(agent.speciesId, mesh);
+        if (batch.cursor >= batch.mesh.instanceMatrix.count) growAnimalBatch(batch, mesh);
+        batchInverse.copy(batch.mesh.matrixWorld).invert();
+        batchInstance.multiplyMatrices(batchInverse, mesh.matrixWorld);
+        batch.mesh.setMatrixAt(batch.cursor, batchInstance);
+        batch.cursor += 1;
+      });
+    }
+    for (const batch of animalBatches.values()) {
+      batch.mesh.count = batch.cursor;
+      batch.mesh.visible = batch.cursor > 0;
+      if (batch.cursor > 0) batch.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
 
   const pool = new ModelResourcePool();
   const agents: AnimalAgent[] = [];
@@ -416,7 +567,16 @@ export function createAnimalSystem(options?: {
     airborne: false,
     tier: 'cruise' as 'rest' | 'forage' | 'cruise' | 'burst',
   };
-  const poseOpts = { strideLocked: true, idlePhase: 0, bankRad: 0 };
+  const poseOpts: {
+    strideLocked: boolean;
+    idlePhase: number;
+    bankRad: number;
+    posture: RigPosture | undefined;
+    pounceT: number;
+    highPounce: boolean;
+  } = { strideLocked: true, idlePhase: 0, bankRad: 0, posture: undefined, pounceT: 0, highPounce: false };
+  const carcassInputs: SimpleEntityInput[] = [];
+  const mergedInputs: RenderEntityInput[] = [];
   const coordsScratch = { x: 0, z: 0 };
 
   function defaultLocomotion(species: AnimalType, relHeight: number): AnimalActionState {
@@ -486,6 +646,8 @@ export function createAnimalSystem(options?: {
   let latestSpeciesHealth = new Map<AnimalType, number>();
   let latestSpeciesHunger = new Map<AnimalType, number>();
   let globalEcoActive = false;
+  /** Founding far-off animals that would be on show but for a nearer newcomer holding the place. */
+  const foundersStandingBy = new Map<string, GlobalFaunaRecord>();
 
   if (enableGlobalBiosphere) {
     const phase = (seed % 113) * 0.19;
@@ -548,6 +710,24 @@ export function createAnimalSystem(options?: {
     return null;
   }
 
+  /**
+   * Beyond the home patch the newer land animals have places of their own, on the ground
+   * each lives on. Every place a founding animal has is left exactly as it was, so a world
+   * from before them looks the same when it loads, and a newcomer's places fill once its
+   * species is living on the home patch. A species that is switched off has none.
+   */
+  /** How much nearer an animal must be before it takes the place of the farthest one on show, so two at the same distance do not trade places. */
+  const GLOBE_SWAP_MARGIN = 0.004;
+  const NEWCOMER_PROBES = 40;
+  const NEWCOMER_PLACES_PER_CELL = 9;
+  const NEWCOMERS_BY_BIOME: Record<string, readonly LandFaunaId[]> = {
+    mountain: ['ibex', 'marmot', 'wolverine', 'lynx'],
+    forest: ['squirrel', 'boar', 'badger', 'lynx', 'mouse'],
+    grass: ['bison', 'hedgehog', 'stoat', 'mouse', 'badger'],
+    flower_meadow: ['bison', 'hedgehog', 'stoat', 'mouse', 'tortoise'],
+    dirt: ['tortoise', 'adder'],
+  };
+
   function updateRecordFromLiveStats(rec: GlobalFaunaRecord): void {
     if (!globalEcoActive) {
       rec.enabled = false;
@@ -581,9 +761,8 @@ export function createAnimalSystem(options?: {
     const records: GlobalFaunaRecord[] = [];
     const probes = 440;
 
-    for (let p = 0; p < probes && records.length < 104; p += 1) {
-      let h = (Math.imul(cellIdx + 17, 374761393) ^ Math.imul(p + 31, 668265263) ^ seed) >>> 0;
-      h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+    /** The animal, if any, that the hashed probe `h` puts in this cell. */
+    const place = (h: number, p: number, newcomer: boolean, slot: number): GlobalFaunaRecord | null => {
       const u1 = ((h & 0xffff) + 0.5) / 65536;
       const u2 = (((h >>> 16) & 0xffff) + 0.5) / 65536;
 
@@ -598,7 +777,7 @@ export function createAnimalSystem(options?: {
       const uy = center.y * cr + ty * sr;
       const uz = center.z * cr + tz * sr;
 
-      if (isInsideHomeSimSquare(ux, uy, uz)) continue;
+      if (isInsideHomeSimSquare(ux, uy, uz)) return null;
 
       let closestCell = cellIdx;
       let bestDot = ux * center.x + uy * center.y + uz * center.z;
@@ -610,7 +789,7 @@ export function createAnimalSystem(options?: {
           break;
         }
       }
-      if (closestCell !== cellIdx) continue;
+      if (closestCell !== cellIdx) return null;
 
       const sample = terrain.sampleAtDirection(ux, uy, uz);
       let h2 = Math.imul(h ^ 0x9e3779b9, 1664525) >>> 0;
@@ -618,14 +797,22 @@ export function createAnimalSystem(options?: {
       const rollA = (h2 & 0xffff) / 65535;
       const rollB = ((h2 >>> 16) & 0xffff) / 65535;
 
-      const species = chooseSpeciesForSample(sample.biome, sample.height, rollA, rollB);
-      if (!species || !isRenderAnimalSpecies(species)) continue;
+      let species: AnimalType | null;
+      if (newcomer) {
+        const living = (NEWCOMERS_BY_BIOME[sample.biome] ?? []).filter((id) => LAND_FAUNA_HEAD_COUNT[id] > 0);
+        species = living.length > 0 ? living[Math.floor(rollB * living.length) % living.length]! : null;
+      } else {
+        species = chooseSpeciesForSample(sample.biome, sample.height, rollA, rollB);
+      }
+      if (!species || !isRenderAnimalSpecies(species)) return null;
 
       const spec = SPECIES_RENDER_SPECS[species];
       const constrained = terrain.constrainDirectionToHabitat(ux, uy, uz, spec.habitat, species);
-      if (isInsideHomeSimSquare(constrained.ux, constrained.uy, constrained.uz)) continue;
+      if (isInsideHomeSimSquare(constrained.ux, constrained.uy, constrained.uz)) return null;
 
-      const id = `globe:c${cellIdx}:${species}:${records.length}`;
+      const id = newcomer
+        ? `globe:c${cellIdx}:new:${species}:${slot}`
+        : `globe:c${cellIdx}:${species}:${slot}`;
       const homeDir = new THREE.Vector3(constrained.ux, constrained.uy, constrained.uz).normalize();
       const dir = homeDir.clone();
       const initHeading = rollA * Math.PI * 2;
@@ -643,7 +830,7 @@ export function createAnimalSystem(options?: {
       const rec: GlobalFaunaRecord = {
         id,
         speciesId: species,
-        slotInSpecies: records.length,
+        slotInSpecies: slot,
         homeDir,
         dir,
         fwd,
@@ -656,6 +843,7 @@ export function createAnimalSystem(options?: {
         stateTimer: 1.5 + (p % 6) * 0.85,
         actionState,
         enabled: false,
+        newcomer,
         bio: {
           health: 0.96,
           hunger: 0.18,
@@ -666,8 +854,28 @@ export function createAnimalSystem(options?: {
         },
       };
       updateRecordFromLiveStats(rec);
-      records.push(rec);
       globalRecordById.set(id, rec);
+      return rec;
+    };
+
+    for (let p = 0; p < probes && records.length < 104; p += 1) {
+      let h = (Math.imul(cellIdx + 17, 374761393) ^ Math.imul(p + 31, 668265263) ^ seed) >>> 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+      const rec = place(h, p, false, records.length);
+      if (rec) records.push(rec);
+    }
+
+    // The newer land animals take places of their own, from probes of their own, after
+    // every founding place has been set. They never take or move one.
+    let newcomers = 0;
+    for (let p = 0; p < NEWCOMER_PROBES && newcomers < NEWCOMER_PLACES_PER_CELL; p += 1) {
+      let h = (Math.imul(cellIdx + 101, 2246822519) ^ Math.imul(p + 7, 3266489917) ^ seed) >>> 0;
+      h = Math.imul(h ^ (h >>> 15), 2654435761) >>> 0;
+      const rec = place(h, p, true, newcomers);
+      if (rec) {
+        records.push(rec);
+        newcomers += 1;
+      }
     }
 
     faunaCellCache.set(cellIdx, records);
@@ -763,11 +971,15 @@ export function createAnimalSystem(options?: {
       reused.root.visible = true;
       reused.dyingProgress = 0;
       reused.useIntrinsicSphereMotion = false;
+      reused.posture = undefined;
+      reused.pounceT = 0;
+      reused.bio.activity = undefined;
       return reused;
     }
 
     const idx = spawnCounter++;
     const rig = buildAnimalRig(species, pool, seed + idx);
+    markRigUndrawn(rig.root);
     const clips = buildRigAnimationClips(rig);
     const mixer = new THREE.AnimationMixer(rig.root);
     const idleAction = mixer.clipAction(clips.idle);
@@ -832,6 +1044,8 @@ export function createAnimalSystem(options?: {
         lifeExpectancyDays: defaultLifeDays,
         simState: defaultAction,
       },
+      posture: undefined,
+      pounceT: 0,
     };
 
     const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.5, 0, 0, {
@@ -893,6 +1107,46 @@ export function createAnimalSystem(options?: {
     agent.targetZ = candZ;
   }
 
+  /** Put the far-off animal of a record on show, where and as it last was. */
+  function materialiseGlobalRecord(rec: GlobalFaunaRecord): void {
+    const agent = acquireAgent(rec.speciesId, rec.id);
+    const coords = sphereDirectionToCoords(rec.dir.x, rec.dir.y, rec.dir.z, terrain.sphereRadius);
+    agent.x = coords.x;
+    agent.z = coords.z;
+    agent.targetX = coords.x;
+    agent.targetZ = coords.z;
+    agent.dir.copy(rec.dir);
+    agent.fwd.copy(rec.fwd);
+    agent.homeDir.copy(rec.homeDir);
+    agent.targetDir.copy(rec.targetDir);
+    agent.useIntrinsicSphereMotion = true;
+    agent.liveDriven = false;
+    agent.juvenile = rec.juvenile;
+    agent.scaleFactor = rec.scaleFactor;
+    agent.displayScaleFactor = rec.scaleFactor;
+    agent.spawnScaleBlend = 1;
+    agent.phase = rec.phase;
+    agent.idlePhase = rec.idlePhase;
+    agent.speed = rec.speed;
+    agent.stateTimer = rec.stateTimer;
+    agent.actionState = rec.actionState;
+    agent.currentAltitude = null;
+    agent.targetAltitude = null;
+    agent.vx = rec.fwd.x * rec.speed;
+    agent.vz = rec.fwd.z * rec.speed;
+    agent.bio = { ...rec.bio };
+    agent.root.scale.setScalar(agent.rig.spec.scale * agent.displayScaleFactor);
+
+    const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.55, 0, 0, {
+      strideLocked: true,
+      idlePhase: agent.idlePhase,
+      bankRad: 0,
+    });
+    agent.poseLift = posed.verticalOffset;
+    placeAgentOnSphere(agent, posed.verticalOffset);
+    activeGlobalById.set(rec.id, agent);
+  }
+
   function reconcileGlobalHorizonAgents(): void {
     if (!enableGlobalBiosphere || !globalEcoActive) return;
     const anchorJump = lastStreamedAnchor.dot(viewAnchorDir);
@@ -901,13 +1155,21 @@ export function createAnimalSystem(options?: {
     const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
 
     // Release global agents once beyond the 30° (~138 ru) horizon buffer (`dot < 0.86`), unless pinned!
+    let newcomersOnShow = 0;
     for (const [id, agent] of [...activeGlobalById.entries()]) {
       const rec = globalRecordById.get(id);
       const dot = agent.dir.x * vx + agent.dir.y * vy + agent.dir.z * vz;
       if (!rec || !rec.enabled || (dot < 0.86 && id !== pinnedEntityId)) {
         activeGlobalById.delete(id);
         releaseAgent(agent);
+      } else if (rec.newcomer) {
+        newcomersOnShow += 1;
       }
+    }
+    // A founding animal standing by leaves on the same terms as one on show.
+    for (const [id, rec] of [...foundersStandingBy.entries()]) {
+      const dot = rec.dir.x * vx + rec.dir.y * vy + rec.dir.z * vz;
+      if (!rec.enabled || dot < 0.86) foundersStandingBy.delete(id);
     }
 
     const totalBudget = Math.min(145, maxAgents - activeByEntityId.size);
@@ -924,13 +1186,16 @@ export function createAnimalSystem(options?: {
     }
     nearCells.sort((a, b) => b.dot - a.dot);
 
+    // The founding animals are chosen as they always were, as if there were no newer ones:
+    // an animal the newer ones have left no room for stands by instead of going on show.
+    const foundersChosen = () => activeGlobalById.size - newcomersOnShow + foundersStandingBy.size;
     faunaBacklog = false;
     let spawned = 0;
     let builtCells = 0;
     const cellBudget = fillNow ? 8 : 1;
     const spawnBudget = fillNow ? 80 : 12;
     for (const { idx: cellIdx } of nearCells) {
-      if (activeGlobalById.size >= totalBudget) break;
+      if (foundersChosen() >= totalBudget) break;
       if (!faunaCellCache.has(cellIdx)) {
         if (builtCells >= cellBudget) {
           faunaBacklog = true;
@@ -940,62 +1205,127 @@ export function createAnimalSystem(options?: {
       }
       const cellRecords = getOrBuildCellFauna(cellIdx);
       for (let i = 0; i < cellRecords.length; i += 1) {
-        if (activeGlobalById.size >= totalBudget) break;
+        if (foundersChosen() >= totalBudget) break;
         if (spawned >= spawnBudget) {
           faunaBacklog = true;
           break;
         }
         const rec = cellRecords[i]!;
-        if (!rec.enabled) continue;
-        if (activeGlobalById.has(rec.id)) continue;
+        if (!rec.enabled || rec.newcomer) continue;
+        if (activeGlobalById.has(rec.id) || foundersStandingBy.has(rec.id)) continue;
 
         const dot = rec.dir.x * vx + rec.dir.y * vy + rec.dir.z * vz;
         if (dot < 0.75 && rec.id !== pinnedEntityId) continue;
 
-        const agent = acquireAgent(rec.speciesId, rec.id);
-        const coords = sphereDirectionToCoords(rec.dir.x, rec.dir.y, rec.dir.z, terrain.sphereRadius);
-        agent.x = coords.x;
-        agent.z = coords.z;
-        agent.targetX = coords.x;
-        agent.targetZ = coords.z;
-        agent.dir.copy(rec.dir);
-        agent.fwd.copy(rec.fwd);
-        agent.homeDir.copy(rec.homeDir);
-        agent.targetDir.copy(rec.targetDir);
-        agent.useIntrinsicSphereMotion = true;
-        agent.liveDriven = false;
-        agent.juvenile = rec.juvenile;
-        agent.scaleFactor = rec.scaleFactor;
-        agent.displayScaleFactor = rec.scaleFactor;
-        agent.spawnScaleBlend = 1;
-        agent.phase = rec.phase;
-        agent.idlePhase = rec.idlePhase;
-        agent.speed = rec.speed;
-        agent.stateTimer = rec.stateTimer;
-        agent.actionState = rec.actionState;
-        agent.currentAltitude = null;
-        agent.targetAltitude = null;
-        agent.vx = rec.fwd.x * rec.speed;
-        agent.vz = rec.fwd.z * rec.speed;
-        agent.bio = { ...rec.bio };
-        agent.root.scale.setScalar(agent.rig.spec.scale * agent.displayScaleFactor);
-
-        const posed = poseAnimalRig(agent.rig, agent.actionState, agent.phase, 0.55, 0, 0, {
-          strideLocked: true,
-          idlePhase: agent.idlePhase,
-          bankRad: 0,
-        });
-        agent.poseLift = posed.verticalOffset;
-        placeAgentOnSphere(agent, posed.verticalOffset);
-        activeGlobalById.set(rec.id, agent);
+        if (activeGlobalById.size >= totalBudget) {
+          foundersStandingBy.set(rec.id, rec);
+          continue;
+        }
+        materialiseGlobalRecord(rec);
         spawned += 1;
       }
     }
+
+    // The newer land animals join them from places of their own, nearest first. At the cap
+    // an animal goes on show only in place of the farthest one on show, and only when that
+    // one is farther off than it is, so the cap only ever costs the farthest animals. A world
+    // with none of the newer animals living on the home patch never gets this far.
+    const waiting: { rec: GlobalFaunaRecord; dot: number }[] = [];
+    for (const rec of foundersStandingBy.values()) {
+      waiting.push({ rec, dot: rec.dir.x * vx + rec.dir.y * vy + rec.dir.z * vz });
+    }
+    for (const { idx: cellIdx } of nearCells) {
+      const cellRecords = faunaCellCache.get(cellIdx);
+      if (!cellRecords) continue;
+      for (let i = cellRecords.length - 1; i >= 0 && cellRecords[i]!.newcomer; i -= 1) {
+        const rec = cellRecords[i]!;
+        if (!rec.enabled || activeGlobalById.has(rec.id)) continue;
+        const dot = rec.dir.x * vx + rec.dir.y * vy + rec.dir.z * vz;
+        // Inside the buffer an animal is kept in, so it is never put on show and then let go.
+        if (dot >= 0.86) waiting.push({ rec, dot });
+      }
+    }
+    if (waiting.length === 0) return;
+    waiting.sort((a, b) => b.dot - a.dot);
+    for (const { rec, dot } of waiting) {
+      if (activeGlobalById.size >= totalBudget) {
+        let farthestId: string | null = null;
+        let farthestDot = Infinity;
+        for (const [id, agent] of activeGlobalById) {
+          if (id === pinnedEntityId) continue;
+          const d = agent.dir.x * vx + agent.dir.y * vy + agent.dir.z * vz;
+          if (d < farthestDot) {
+            farthestDot = d;
+            farthestId = id;
+          }
+        }
+        if (farthestId === null || farthestDot >= dot - GLOBE_SWAP_MARGIN) break;
+        if (spawned >= spawnBudget) {
+          faunaBacklog = true;
+          break;
+        }
+        const leaving = globalRecordById.get(farthestId);
+        releaseAgent(activeGlobalById.get(farthestId)!);
+        activeGlobalById.delete(farthestId);
+        if (leaving && !leaving.newcomer) foundersStandingBy.set(leaving.id, leaving);
+      } else if (spawned >= spawnBudget) {
+        faunaBacklog = true;
+        break;
+      }
+      foundersStandingBy.delete(rec.id);
+      materialiseGlobalRecord(rec);
+      spawned += 1;
+    }
   }
+
+  const globalFaunaPlaces = (): GlobalFaunaPlace[] => {
+    const places: GlobalFaunaPlace[] = [];
+    if (!enableGlobalBiosphere) return places;
+    for (let c = 0; c < faunaCellCenters.length; c += 1) {
+      for (const rec of getOrBuildCellFauna(c)) {
+        const at = activeGlobalById.get(rec.id)?.dir ?? rec.dir;
+        places.push({
+          id: rec.id,
+          speciesId: rec.speciesId,
+          newcomer: rec.newcomer,
+          enabled: rec.enabled,
+          onShow: activeGlobalById.has(rec.id),
+          standingBy: foundersStandingBy.has(rec.id),
+          home: [rec.homeDir.x, rec.homeDir.y, rec.homeDir.z],
+          at: [at.x, at.y, at.z],
+        });
+      }
+    }
+    return places;
+  };
 
   let hasSyncedEntitiesOnce = false;
 
-  const syncEntities: AnimalSystem['syncEntities'] = (entities, syncOpts) => {
+  const syncEntities: AnimalSystem['syncEntities'] = (liveEntities, syncOpts) => {
+    // What is left of a kill is drawn as the animal lying where it fell, shrinking as it is eaten.
+    let entities: readonly RenderEntityInput[] = liveEntities;
+    const carcasses = syncOpts?.carcasses;
+    if (carcasses && carcasses.length > 0 && liveEntities.length > 0) {
+      carcassInputs.length = 0;
+      for (const c of carcasses) {
+        carcassInputs.push({
+          id: c.id,
+          speciesId: c.speciesId,
+          x: c.x * RENDER_HORIZONTAL_SCALE,
+          z: c.z * RENDER_HORIZONTAL_SCALE,
+          heading: c.heading,
+          state: 'dying',
+          alive: false,
+          health: 0,
+          scale: c.scale * (0.5 + 0.5 * Math.min(1, c.ttl / Math.max(0.1, c.duration))),
+        });
+      }
+      mergedInputs.length = 0;
+      for (const e of liveEntities) mergedInputs.push(e);
+      for (const c of carcassInputs) mergedInputs.push(c);
+      entities = mergedInputs;
+    }
+
     for (const a of agents) {
       if (a.root.visible && !activeByEntityId.has(a.id) && !activeGlobalById.has(a.id)) {
         releaseAgent(a);
@@ -1011,6 +1341,7 @@ export function createAnimalSystem(options?: {
         releaseAgent(agent);
       }
       activeGlobalById.clear();
+      foundersStandingBy.clear();
       globalEcoActive = false;
       for (const cellList of faunaCellCache.values()) {
         for (const rec of cellList) rec.enabled = false;
@@ -1065,8 +1396,10 @@ export function createAnimalSystem(options?: {
       let bioSatiety = 0.8;
       let bioLifeDays = computeIndividualLifeExpectancyDays(species, uniqueId);
       let bioAgeDays: number | undefined;
+      let activity: AnimalActivity | undefined;
 
       if (isFullSimEntity(entity)) {
+        activity = entity.activity;
         rx = entity.position.x * RENDER_HORIZONTAL_SCALE;
         rz = entity.position.z * RENDER_HORIZONTAL_SCALE;
         rvx = entity.velocity.vx * RENDER_HORIZONTAL_SCALE;
@@ -1182,7 +1515,8 @@ export function createAnimalSystem(options?: {
         agent.z = finalPos.z;
         agent.currentAltitude = targetAlt;
         agent.displayScaleFactor = scaleMul;
-        agent.spawnScaleBlend = immediate ? 1 : 0.16;
+        // A kill lies where the animal was: it does not grow in like a newborn.
+        agent.spawnScaleBlend = immediate || !alive ? 1 : 0.16;
         activeByEntityId.set(uniqueId, agent);
       } else if (immediate) {
         agent.x = finalPos.x;
@@ -1212,7 +1546,10 @@ export function createAnimalSystem(options?: {
         ageDays: bioAgeDays ?? agent.bio.ageDays,
         lifeExpectancyDays: bioLifeDays,
         simState: rawState ?? agent.actionState,
+        activity,
       };
+      agent.posture = postureForActivity(activity);
+      if (agent.posture !== 'pounce') agent.pounceT = 0;
 
       if (isNewlySpawned || immediate) {
         agent.displayScaleFactor = scaleMul;
@@ -1251,6 +1588,7 @@ export function createAnimalSystem(options?: {
         inWater,
         airborne,
         alive,
+        activity,
       );
       if (agent.actionState === 'dying') {
         if (prevAction !== 'dying') {
@@ -1268,6 +1606,9 @@ export function createAnimalSystem(options?: {
       if (isNewlySpawned || immediate || agentIsDrawn(agent)) {
         poseOpts.idlePhase = agent.idlePhase;
         poseOpts.bankRad = agent.bankRad;
+        poseOpts.posture = agent.posture;
+        poseOpts.pounceT = agent.pounceT;
+        poseOpts.highPounce = SPECIES_BEHAVIOUR[species].hunt?.strike === 'pounce';
         agent.poseLift = poseAnimalRig(
           agent.rig,
           agent.actionState,
@@ -1324,6 +1665,7 @@ export function createAnimalSystem(options?: {
         releaseAgent(agent);
       }
       activeGlobalById.clear();
+      foundersStandingBy.clear();
     }
 
     const visibleBySpecies = new Map<AnimalType, AnimalAgent[]>();
@@ -1630,6 +1972,9 @@ export function createAnimalSystem(options?: {
         if (facesCamera) {
           poseOpts.idlePhase = agent.idlePhase;
           poseOpts.bankRad = agent.bankRad;
+          poseOpts.posture = undefined;
+          poseOpts.pounceT = 0;
+          poseOpts.highPounce = false;
           poseAndPlace(
             agent,
             agent.actionState,
@@ -1798,9 +2143,16 @@ export function createAnimalSystem(options?: {
       agent.walkAction.setEffectiveWeight(phaseOut.walkBlendWeight);
       agent.idleAction.setEffectiveWeight(1 - phaseOut.walkBlendWeight * 0.65);
 
+      if (agent.posture === 'pounce') {
+        agent.pounceT = Math.min(1, agent.pounceT + dt / POUNCE_SEC);
+      }
+
       if (facesCamera) {
         poseOpts.idlePhase = agent.idlePhase;
         poseOpts.bankRad = agent.bankRad;
+        poseOpts.posture = agent.posture;
+        poseOpts.pounceT = agent.pounceT;
+        poseOpts.highPounce = SPECIES_BEHAVIOUR[agent.speciesId].hunt?.strike === 'pounce';
         poseAndPlace(
           agent,
           agent.actionState,
@@ -1811,6 +2163,7 @@ export function createAnimalSystem(options?: {
         );
       }
     }
+    publishAnimalDraws();
   };
 
   const getVisibleCount = (speciesId?: string): number => {
@@ -1851,8 +2204,10 @@ export function createAnimalSystem(options?: {
       agent.mixer.stopAllAction();
     }
     agents.length = 0;
+    animalBatches.clear();
     activeByEntityId.clear();
     activeGlobalById.clear();
+    foundersStandingBy.clear();
     inactiveBySpecies.clear();
     pool.dispose();
     group.clear();
@@ -1872,6 +2227,7 @@ export function createAnimalSystem(options?: {
     getVisibleCount,
     getVisibleCountInCap,
     getAgentById,
+    globalFaunaPlaces,
     dispose,
   };
 }

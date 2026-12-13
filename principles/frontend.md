@@ -15,7 +15,7 @@ Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stac
 - Feedback must be **visible on the sphere world** within a short, predictable delay; pair with concise non-blocking status text when needed.
 - Prefer progressive disclosure: advanced ecology detail behind secondary screens, not the main play surface.
 - Motion explains state change (ecosystem response); avoid decorative animation that costs battery or distracts from causality.
-- Build UI from the design system: tokens in `mobile/src/theme`, components in `mobile/src/ui/kit`, rules in [`docs/design-system.md`](../docs/design-system.md). No raw colours, font names or font sizes in screens or in the world's DOM overlays.
+- Build UI from the design system: tokens in `mobile/src/theme`, components in `mobile/src/ui/kit`, rules in [`docs/design-system.md`](../docs/design-system.md). No raw colours, font names or font sizes in screens or in the world's DOM overlays. Read colours from the active theme (`useTheme()`, `themedStyles()`) so every screen follows light and dark; the theme never changes the 3D scene's own day and night.
 - Copy stays plain-language; ecology terms appear with short in-context explanation, not walls of text.
 - **Mock food/health attributes** in MVP: show plausible placeholders that support the learning loop — do not build clinical nutrition tracking or calorie-coach UX.
 
@@ -30,6 +30,7 @@ Durable decision rules for EcoBite’s mobile shell and Three.js world. MVP stac
 - **An environment is generated once per game instance.** Only the confirmed reset in settings draws a new seed. A change to the ecology rules is a new generator version, never an edit to a shipped one.
 - Separate **render loop** (`requestAnimationFrame` / Three.js) from **simulation tick** so UI jank does not stall ecology logic (and vice versa).
 - Camera: touch orbit/pan/zoom around the sphere; clamp extremes so players cannot lose the world or clip through it.
+- **The camera moves only because of a gesture or a camera control.** A drag keeps the grabbed ground under the finger at every zoom; a tap, a selection, a resume or a world update never moves it; any glide comes from the finger's own release speed and ends quickly. Tuning lives in one file, `mobile/world/src/render/cameraTuning.ts`.
 - Never block the JS/UI thread on long simulation steps — chunk work or use workers when the shell allows.
 - Pause or throttle the renderer when the app backgrounds; dispose geometries/materials/textures on teardown paths that will not resume soon.
 

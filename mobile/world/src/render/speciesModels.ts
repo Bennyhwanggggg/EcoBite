@@ -2,10 +2,11 @@ import * as THREE from 'three';
 
 import { buildAerialBird } from './models/aerialBirds';
 import { buildFreshwaterSpecies } from './models/freshwaterFauna';
+import { buildLandFauna } from './models/landFauna';
 import { buildPelagicSpecies } from './models/pelagicFauna';
 import { buildMarineSpecies } from './marineModels';
 import { consolidateRigMeshes } from './models/rigMerge';
-import { poseAnimalRig, type PoseRigOptions } from './models/rigPose';
+import { poseAnimalRig, type PoseRigOptions, type RigPosture } from './models/rigPose';
 import {
   buildRigAnimationClips,
   isRenderAnimalSpecies,
@@ -30,6 +31,7 @@ export {
   type AnimalActionState,
   type AnimalRig,
   type PoseRigOptions,
+  type RigPosture,
   type RenderAnimalSpeciesId,
   type SpeciesRenderSpec,
 };
@@ -78,6 +80,21 @@ export function buildAnimalRig(
     case 'dolphin':
     case 'shark':
       buildPelagicSpecies(speciesId, draft, pool);
+      break;
+    case 'mouse':
+    case 'squirrel':
+    case 'marmot':
+    case 'hedgehog':
+    case 'stoat':
+    case 'badger':
+    case 'wolverine':
+    case 'lynx':
+    case 'boar':
+    case 'ibex':
+    case 'bison':
+    case 'tortoise':
+    case 'adder':
+      buildLandFauna(speciesId, draft, pool);
       break;
     default:
       buildMarineSpecies(speciesId, draft, pool);

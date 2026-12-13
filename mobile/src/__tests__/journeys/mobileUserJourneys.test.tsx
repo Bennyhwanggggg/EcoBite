@@ -6,6 +6,7 @@ import type { FoodScanAdapter } from '../../adapters/foodScanAdapter';
 import type { HealthSyncAdapter } from '../../adapters/healthSyncAdapter';
 import { dietToAttributes } from '../../attributes/diet';
 import { DEFAULT_DIET, DIET_PRESETS } from '../../attributes/types';
+import type { ShellToWorldMessage, WorldToShellMessage } from '../../bridge/messages';
 import { attributesForFoodClass, unrecognizedMealAttributes } from '../../foodRecognition/classMap';
 import {
   deriveEnvironmentAttributes,
@@ -14,11 +15,14 @@ import {
 } from '../../meals/mealModel';
 import type { MealDraft } from '../../meals/types';
 import { formatLocalDeviceClock } from '../../ui/hudModel';
+import duplicatedSave from '../fixtures/event-log-duplicated-13dec.json';
 import {
   extractShellMessagesFromInjectedScript,
   FaultInjectingAsyncStorage,
+  MockAppearanceController,
   MockAppStateController,
   mountMobileElement,
+  withRerunnableEffects,
 } from '../helpers/mobileTestHarness';
 import {
   buildMockWebViewComponent,
@@ -29,6 +33,7 @@ import {
 
 const storage = new FaultInjectingAsyncStorage();
 const appState = new MockAppStateController();
+const appearance = new MockAppearanceController();
 const webViewCtrl = createMockWebViewControl();
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
@@ -39,7 +44,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-vi.mock('react-native', () => buildReactNativeMockModule(appState));
+vi.mock('react-native', () => buildReactNativeMockModule(appState, appearance));
 
 vi.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: ({ children }: { children?: React.ReactNode }) =>
@@ -58,7 +63,13 @@ const {
   resetAutosaveStateForTests,
   SAVE_KEY,
 } = await import('../../persistence/autosave');
+const { flushProgressionStore, PROGRESSION_KEY, resetProgressionStoreForTests } = await import(
+  '../../persistence/progressionStore'
+);
 const { default: HomeScreen } = await import('../../app/index');
+const { ThemeProvider } = await import('../../theme/ThemeProvider');
+const { THEME_PREFERENCE_KEY } = await import('../../persistence/themePreference');
+const { themes } = await import('../../theme');
 const { FoodSheet } = await import('../../ui/sheets/FoodSheet');
 const { HealthSheet } = await import('../../ui/sheets/HealthSheet');
 
@@ -208,8 +219,10 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
   beforeEach(() => {
     storage.reset();
     appState.reset();
+    appearance.reset();
     webViewCtrl.reset();
     resetAutosaveStateForTests();
+    resetProgressionStoreForTests();
     unhandledRejections = [];
     onUnhandled = (reason: unknown) => {
       unhandledRejections.push(reason);
@@ -220,6 +233,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
   });
 
   afterEach(async () => {
+    await flushProgressionStore();
     await flushAutosaveQueue();
     if (onUnhandled) {
       process.off('unhandledRejection', onUnhandled);
@@ -249,15 +263,19 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       true,
     );
 
-    // Tap Enter Ecosystem -> launches 3-step Field Guide Onboarding Tour over Play mode.
+    // Tap Enter Ecosystem -> launches the four-step tour over Play mode.
     expect(await app.pressByLabel('Enter Ecosystem')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 1/3');
+    expect(app.getTextContent()).toContain('QUICK TOUR · 1/4');
     expect(await app.pressByLabel('Next tip')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 2/3');
+    expect(app.getTextContent()).toContain('QUICK TOUR · 2/4');
     expect(await app.pressByLabel('Next tip')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 3/3');
+    expect(app.getTextContent()).toContain('QUICK TOUR · 3/4');
+    expect(await app.pressByLabel('Next tip')).toBe(true);
+    // The last step points at the Journal, the fifth place in the dock.
+    expect(app.getTextContent()).toContain('QUICK TOUR · 4/4');
+    expect(app.getTextContent()).toContain('Keep a journal');
     expect(await app.pressByLabel('Start playing')).toBe(true);
-    expect(app.getTextContent()).not.toContain('FIELD GUIDE');
+    expect(app.getTextContent()).not.toContain('QUICK TOUR');
 
     // Emit live world insights and verify minimal HUD contract:
     // - % balance + status, exact creature count (103), local clock + real days elapsed, +/- zoom ONLY
@@ -296,9 +314,9 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     resetAutosaveStateForTests();
     const appSkip = await mountMobileElement(React.createElement(HomeScreen));
     expect(await appSkip.pressByLabel('Enter Ecosystem')).toBe(true);
-    expect(appSkip.getTextContent()).toContain('FIELD GUIDE · 1/3');
+    expect(appSkip.getTextContent()).toContain('QUICK TOUR · 1/4');
     expect(await appSkip.pressByLabel('Skip tour')).toBe(true);
-    expect(appSkip.getTextContent()).not.toContain('FIELD GUIDE');
+    expect(appSkip.getTextContent()).not.toContain('QUICK TOUR');
     const saved = await loadShellSave();
     expect(saved?.onboardingComplete).toBe(true);
     await appSkip.unmount();
@@ -1270,14 +1288,15 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
         .findAllByLabel(/Meal effect, /)
         .map((el) => el.getAttribute('aria-label') ?? '');
 
-    // 1. A meal picked from the list: one unread row, and nothing over the world.
+    // 1. A meal picked from the list: one unread Meal effect row, and nothing over the
+    // world. It is this player's first meal, so the Journal files one row beside it.
     expect(await app.pressByLabel('Meals')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'steak')).toBe(true);
     expect(await app.pressByLabel('Choose Steak')).toBe(true);
     expect(await app.pressByLabel('Add Meal')).toBe(true);
     expect(await app.pressByLabel('Close')).toBe(true);
-    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(app.findByLabel('Notifications, 2 unread events')).not.toBeNull();
     expect(app.getTextContent()).not.toContain('steak (manual entry)');
 
     expect(await app.pressByLabel(/^Notifications/)).toBe(true);
@@ -1339,7 +1358,12 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await flushAutosaveQueue();
     const saved = await loadShellSave();
     expect(saved?.meals).toHaveLength(1);
-    expect(saved?.eventLog.events.map((e) => e.ref)).toEqual([`meal:${saved!.meals[0]!.id}`]);
+    // The one meal left has its row. The Journal's row for the first meal stays: removing
+    // the steak took the meal back, not the milestone.
+    expect(saved?.eventLog.events.map((e) => e.ref)).toEqual([
+      'journal:milestone:first-meal',
+      `meal:${saved!.meals[0]!.id}`,
+    ]);
 
     await app.unmount();
   });
@@ -1365,12 +1389,21 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.findByLabel('Close')).toBeNull();
 
     expect(webViewCtrl.reloadCalls).toBe(0);
+    const documents = webViewCtrl.documentLoads;
     expect(await app.pressByLabel('Reload World')).toBe(true);
-    expect(webViewCtrl.reloadCalls).toBe(1);
+    expect(webViewCtrl.reloadCalls).toBe(0);
+    expect(webViewCtrl.documentLoads).toBe(documents + 1);
+    expect(webViewCtrl.htmlLoads.at(-1)).toContain('id="app"');
     expect(app.container.querySelector('[role="alert"]')).toBeNull();
+    const injectedBeforeRecovery = webViewCtrl.injectedScripts.length;
     await act(async () => {
+      webViewCtrl.triggerLoadEnd();
       webViewCtrl.emitMessageToShell({ type: 'world:ready' });
     });
+    const recovered = webViewCtrl.injectedScripts
+      .slice(injectedBeforeRecovery)
+      .flatMap(extractShellMessagesFromInjectedScript);
+    expect(recovered.some((message) => message.type === 'shell:load')).toBe(true);
 
     // It is also in the history, like every other event.
     expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
@@ -1464,9 +1497,9 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       reduceMotion: true,
     });
 
-    // Replay Field Guide tutorial -> restarts at 1/3 -> Skip back to play
-    expect(await app.pressByLabel('Replay Field Guide')).toBe(true);
-    expect(app.getTextContent()).toContain('FIELD GUIDE · 1/3');
+    // Replay the tour -> restarts at 1/4 -> Skip back to play
+    expect(await app.pressByLabel('Replay the Tour')).toBe(true);
+    expect(app.getTextContent()).toContain('QUICK TOUR · 1/4');
     expect(await app.pressByLabel('Skip tour')).toBe(true);
 
     // Re-open Settings -> trigger Reset World confirmation -> Cancel first -> then Confirm Reset!
@@ -1510,6 +1543,568 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     });
 
     await app.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+
+  it('Journey 12: Light, Dark or system theme -> applies at once on both sides of the bridge -> follows the phone on system -> survives a reopen and a world reset -> never touches the save', async () => {
+    // The app as the root layout mounts it: the theme provider around the one screen.
+    const launch = () =>
+      mountMobileElement(React.createElement(ThemeProvider, null, React.createElement(HomeScreen)));
+    const startWorld = async () => {
+      await act(async () => {
+        webViewCtrl.triggerLoadEnd();
+        webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+      });
+    };
+    const themeSentToWorld = () =>
+      webViewCtrl.injectedScripts
+        .flatMap(extractShellMessagesFromInjectedScript)
+        .flatMap((m) => (m.type === 'shell:theme' ? [m.scheme] : []));
+    const chosen = (app: Awaited<ReturnType<typeof launch>>) =>
+      (['Light theme', 'Dark theme', 'Use system setting for theme'] as const).filter(
+        (label) => app.findByLabel(label)?.getAttribute('aria-checked') === 'true',
+      );
+    const hudFill = (app: Awaited<ReturnType<typeof launch>>) =>
+      app.findByLabel(/^Ecosystem (balance|status)/)?.getAttribute('data-bg');
+    const sheetFill = (app: Awaited<ReturnType<typeof launch>>) =>
+      (app.container.querySelector('[data-modal="true"]')?.querySelector(
+        `[data-bg="${themes.light.surface.sheet}"], [data-bg="${themes.dark.surface.sheet}"]`,
+      ) as HTMLElement | null)?.getAttribute('data-bg');
+
+    const app = await launch();
+    await startWorld();
+    await app.pressByLabel('Enter Ecosystem');
+    await app.pressByLabel('Skip tour');
+
+    // A meal on disk, to prove the theme never rewrites the save.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'lentil soup')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    await flushAutosaveQueue();
+    const saveBefore = storage.data.get(SAVE_KEY);
+    expect(saveBefore).toBeTruthy();
+
+    // 1. Default is the system setting. The phone is light, so the app and the world are.
+    expect(hudFill(app)).toBe(themes.light.surface.hud);
+    expect(themeSentToWorld().at(-1)).toBe('light');
+    expect(storage.data.has(THEME_PREFERENCE_KEY)).toBe(false);
+
+    // 2. On the system option the app follows the phone while it is open.
+    await act(async () => {
+      appearance.set('dark');
+    });
+    expect(hudFill(app)).toBe(themes.dark.surface.hud);
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+
+    // 3. Settings offers exactly three options, with the system one chosen.
+    expect(await app.pressByLabel('Settings')).toBe(true);
+    expect(app.container.querySelectorAll('[role="radio"]').length).toBe(3);
+    expect(chosen(app)).toEqual(['Use system setting for theme']);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+
+    // 4. Light applies at once, to the open sheet, the HUD and the world, whatever the phone says.
+    expect(await app.pressByLabel('Light theme')).toBe(true);
+    expect(chosen(app)).toEqual(['Light theme']);
+    expect(sheetFill(app)).toBe(themes.light.surface.sheet);
+    expect(hudFill(app)).toBe(themes.light.surface.hud);
+    expect(themeSentToWorld().at(-1)).toBe('light');
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('light');
+
+    // 5. A manual choice ignores later changes to the phone's setting.
+    await act(async () => {
+      appearance.set('light');
+      appearance.set('dark');
+    });
+    expect(hudFill(app)).toBe(themes.light.surface.hud);
+
+    // 6. Dark, chosen by hand.
+    expect(await app.pressByLabel('Dark theme')).toBe(true);
+    expect(chosen(app)).toEqual(['Dark theme']);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('dark');
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 7. None of that wrote to the game save: same bytes, and no theme inside it.
+    await flushAutosaveQueue();
+    expect(storage.data.get(SAVE_KEY)).toBe(saveBefore);
+    expect(saveBefore).not.toContain('theme');
+    expect((await loadShellSave())?.meals).toHaveLength(1);
+
+    // 8. Reopen with the phone back on light: the saved Dark choice wins, on both sides.
+    await app.unmount();
+    appearance.set('light');
+    webViewCtrl.reset();
+    const reopened = await launch();
+    await startWorld();
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+    await reopened.pressByLabel('Continue World');
+    expect(hudFill(reopened)).toBe(themes.dark.surface.hud);
+    expect(await reopened.pressByLabel('Settings')).toBe(true);
+    expect(chosen(reopened)).toEqual(['Dark theme']);
+
+    // 9. A world reset clears the game, not how the phone shows it.
+    expect(await reopened.pressByLabel('Reset World & Autosave')).toBe(true);
+    expect(await reopened.pressByLabel('Confirm Reset')).toBe(true);
+    await flushAutosaveQueue();
+    expect((await loadShellSave())?.meals).toEqual([]);
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('dark');
+    expect(hudFill(reopened)).toBe(themes.dark.surface.hud);
+
+    // 10. Back to the system option: the app follows the phone again, live.
+    expect(await reopened.pressByLabel('Settings')).toBe(true);
+    expect(await reopened.pressByLabel('Use system setting for theme')).toBe(true);
+    expect(storage.data.get(THEME_PREFERENCE_KEY)).toBe('system');
+    expect(sheetFill(reopened)).toBe(themes.light.surface.sheet);
+    await act(async () => {
+      appearance.set('dark');
+    });
+    expect(sheetFill(reopened)).toBe(themes.dark.surface.sheet);
+    expect(themeSentToWorld().at(-1)).toBe('dark');
+
+    await reopened.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+
+  it('Journey 13: Entering Play twice in one session leaves the Event History as it was (save with a doubled history -> repaired on load -> Play -> save read again -> Play again -> read -> saved)', async () => {
+    const AWAY =
+      'Ecosystem evolved while you were away — plants, water, and wildlife progressed in real time.';
+    const HYPOXIA =
+      'Pond dissolved oxygen dropped under dense surface shading — fish habitat faces hypoxia stress.';
+    const LAVA =
+      'Lava scars are spreading — pollution and extractive pressure are stressing habitat.';
+    const rowsEndingWith = (text: string) =>
+      app.findAllByLabel(new RegExp(`${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+
+    // The save found on the simulator on 13 Dec 2026: 13 events, each stored twice.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(duplicatedSave.savedAt + 5 * 60_000));
+    expect(duplicatedSave.eventLog.events).toHaveLength(26);
+    storage.data.set(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 3,
+        onboardingComplete: true,
+        tourStep: 3,
+        settings: { audioEnabled: true, reduceMotion: false },
+        meals: [],
+        callouts: duplicatedSave.callouts,
+        eventLog: duplicatedSave.eventLog,
+        savedAt: duplicatedSave.savedAt,
+      }),
+    );
+
+    // The save can be read again without restarting the app: React runs the screen's
+    // effects again with its state and refs kept, as a Metro hot update does, and
+    // the title screen comes back.
+    const screen = withRerunnableEffects(React.createElement(HomeScreen));
+    const readSaveAgain = screen.rerunEffects;
+
+    const app = await mountMobileElement(screen.element);
+    await act(async () => {
+      await Promise.resolve();
+      webViewCtrl.triggerLoadEnd();
+      webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+    });
+
+    // 1. First time into Play: the bell counts the 11 unread events, not 24.
+    expect(await app.pressByLabel('Continue World')).toBe(true);
+    expect(app.findByLabel('Notifications, 11 unread events')).not.toBeNull();
+
+    // 2. Something new happens in play.
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({
+        type: 'world:insights',
+        snapshot: {
+          ...buildMatureInsightsSnapshot(400),
+          callouts: [{ id: 'lava-400', at: 400, text: LAVA }],
+        },
+      });
+    });
+    expect(app.findByLabel('Notifications, 12 unread events')).not.toBeNull();
+
+    // 3. The save is read again without restarting the app. Back on the title
+    //    screen, into Play a second time: the history did not grow.
+    const readsBefore = storage.getItemCalls;
+    await readSaveAgain();
+    expect(storage.getItemCalls).toBe(readsBefore + 1);
+    expect(app.findByLabel(/^Notifications/)).toBeNull();
+    expect(await app.pressByLabel('Continue World')).toBe(true);
+    expect(app.findByLabel('Notifications, 12 unread events')).not.toBeNull();
+
+    // 4. The history shows each event once: 12 returns, the pond row and the new one.
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(rowsEndingWith(AWAY)).toHaveLength(12);
+    expect(rowsEndingWith(HYPOXIA)).toHaveLength(1);
+    expect(rowsEndingWith(LAVA)).toHaveLength(1);
+    expect(app.findAllByLabel(/^New, /)).toHaveLength(12);
+    expect(app.getTextContent()).toContain('×433');
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+
+    // 5. A third read and a third time into Play change nothing either.
+    await readSaveAgain();
+    expect(await app.pressByLabel('Continue World')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(rowsEndingWith(AWAY)).toHaveLength(12);
+    expect(rowsEndingWith(HYPOXIA)).toHaveLength(1);
+    expect(rowsEndingWith(LAVA)).toHaveLength(1);
+    expect(app.findAllByLabel(/^New, /)).toHaveLength(0);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 6. The save now holds the repaired history: the 13 original rows and the new one.
+    await flushAutosaveQueue();
+    const saved = await loadShellSave();
+    expect(saved?.eventLog.events.slice(0, 13)).toEqual(duplicatedSave.eventLog.events.slice(0, 13));
+    expect(saved?.eventLog.events.map((e) => e.id)).toEqual([
+      'evt-1', 'evt-2', 'evt-6', 'evt-7', 'evt-8', 'evt-9', 'evt-10',
+      'evt-11', 'evt-12', 'evt-13', 'evt-14', 'evt-15', 'evt-16', 'evt-30',
+    ]);
+    expect(saved?.eventLog.readSeq).toBe(saved?.eventLog.seq);
+
+    await app.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+  it('Journey 14: The Journal (empty for a new player -> first meal earns a rank, told in Meals and behind the bell -> the week, milestones, field guide and unlocks -> light and dark -> kept across a relaunch and a world reset)', async () => {
+    // Wednesday 9 Dec 2026, mid-morning.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 9, 10, 0, 0));
+    const launch = () =>
+      mountMobileElement(React.createElement(ThemeProvider, null, React.createElement(HomeScreen)));
+    const startWorld = async () => {
+      await act(async () => {
+        webViewCtrl.triggerLoadEnd();
+        webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+      });
+    };
+    const sheetFill = (target: Awaited<ReturnType<typeof launch>>) =>
+      (target.container.querySelector('[data-modal="true"]')?.querySelector(
+        `[data-bg="${themes.light.surface.sheet}"], [data-bg="${themes.dark.surface.sheet}"]`,
+      ) as HTMLElement | null)?.getAttribute('data-bg');
+    const storedJournal = () => JSON.parse(storage.data.get(PROGRESSION_KEY) ?? 'null');
+
+    const app = await launch();
+    await startWorld();
+    expect(await app.pressByLabel('Enter Ecosystem')).toBe(true);
+    expect(await app.pressByLabel('Skip tour')).toBe(true);
+
+    // 1. The Journal is the fifth place in the dock, and opens empty for a new player.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    let text = app.getTextContent();
+    expect(text).toContain('Your journal starts with your first meal');
+    expect(text).toContain('Visitor');
+    expect(text).toContain('2 more rings to Seed Sower');
+    expect(app.findByLabel('Wednesday, today: no meal logged')).not.toBeNull();
+    expect(sheetFill(app)).toBe(themes.light.surface.sheet);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
+
+    // 2. The first meal. What it earned is said in the Meals sheet the player lands on.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'greek salad')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    text = app.getTextContent();
+    expect(text).toContain('You are now a Seed Sower');
+    expect(text).toContain('Milestone: First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.');
+    expect(text.indexOf('You are now a Seed Sower')).toBeLessThan(text.indexOf('MEAL HISTORY'));
+    expect(await app.pressByLabel('Close')).toBe(true);
+    // Nothing is left over the world: the note went with the sheet.
+    expect(app.getTextContent()).not.toContain('Seed Sower');
+
+    // 3. Behind the bell: the meal's row and one Journal row.
+    expect(app.findByLabel('Notifications, 2 unread events')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    const journalRow = app.findByLabel(/^New, Journal, /);
+    expect(journalRow).not.toBeNull();
+    expect(journalRow!.getAttribute('aria-label')).toMatch(
+      /Milestone: First meal\. \+2 rings\. You are now a Seed Sower\. New in your Journal: Wildflower patch and Stone cairn\.$/,
+    );
+    expect(app.findAllByLabel(/^New, Meal effect, /)).toHaveLength(1);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 4. The world reports in. Its 103 animals are recorded in the field guide and are
+    // short of the 140 a lively world has, so the Journal adds nothing behind the bell.
+    await act(async () => {
+      webViewCtrl.emitMessageToShell({
+        type: 'world:insights',
+        snapshot: buildMatureInsightsSnapshot(2 * 86_400 + 600),
+      });
+    });
+    // One row: the world's own callout.
+    expect(app.findByLabel('Notifications, 1 unread event')).not.toBeNull();
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    expect(app.findAllByLabel(/^New, /)).toHaveLength(1);
+    expect(app.findAllByLabel(/^New, Journal, /)).toHaveLength(0);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 5. The Journal now: rank, rings, today ticked, the week's goals moving.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    text = app.getTextContent();
+    expect(text).not.toContain('Your journal starts with your first meal');
+    expect(app.findByLabel(/^Steward rank Seed Sower, 2 rings\. 4 more rings to Path Finder/)).not.toBeNull();
+    expect(app.findByLabel('Wednesday, today: meal logged')).not.toBeNull();
+    expect(app.findByLabel('Monday: no meal logged')).not.toBeNull();
+    expect(app.findByLabel('Sunday: still to come')).not.toBeNull();
+    expect(app.findByLabel(/^Steady week: 1 of 4 days\./)).not.toBeNull();
+    expect(app.findByLabel('Field guide, 16 species recorded, 0 settled')).not.toBeNull();
+
+    // 6. Milestones: the first meal is earned, dated and flagged as new.
+    expect(await app.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
+    expect(app.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
+    expect(app.findByLabel(/^10 meals, not yet earned, 1 of 10\./)).not.toBeNull();
+    expect(app.findByLabel(/^Lively world, not yet earned, 103 of 140\./)).not.toBeNull();
+    expect(app.getTextContent().match(/New/g)).toHaveLength(1);
+    // Done goes back to the Journal, not to the world.
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(app.getTextContent()).toContain('THIS WEEK');
+
+    // 7. The field guide and what the rank unlocked.
+    expect(await app.pressByLabel(/^Field guide, /)).toBe(true);
+    expect(app.findByLabel('Rabbit, Herbivore: Recorded. 1 of 7 days to settle')).not.toBeNull();
+    expect(app.findAllByLabel(/: Recorded\. 1 of 7 days to settle$/)).toHaveLength(16);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Places, 0 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    // What the new rank brought is flagged, this once.
+    expect(app.findByLabel(/^New\. Wildflower patch, Planting, unlocked\./)).not.toBeNull();
+    expect(app.findByLabel(/^New\. Stone cairn, Structure, unlocked\./)).not.toBeNull();
+    expect(app.findByLabel(/^Birch sapling, Planting, locked until Path Finder, 6 rings\./)).not.toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+    // Back in the Journal, the card that says what is new leads to Places while a place is free.
+    expect(app.findByLabel(/^Since you last looked: You are now a Seed Sower\./)).not.toBeNull();
+    expect(app.findByLabel('Open Places to put something in your world')).not.toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 8. Dark theme: the Journal follows it like every other sheet.
+    expect(await app.pressByLabel('Settings')).toBe(true);
+    expect(await app.pressByLabel('Dark theme')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+    expect(app.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
+    expect(app.findByLabel(/^Since you last looked/)).toBeNull();
+    // Opened a second time, nothing is new any more.
+    expect(await app.pressByLabel(/^Milestones, /)).toBe(true);
+    expect(sheetFill(app)).toBe(themes.dark.surface.sheet);
+    expect(app.getTextContent().match(/New/g)).toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 9. The journal is on disk under its own key, and the save does not hold it.
+    await act(async () => {
+      await flushProgressionStore();
+      await flushAutosaveQueue();
+    });
+    expect(storedJournal().milestones['first-meal']).toBeTruthy();
+    expect(storedJournal().unseen).toEqual([]);
+    expect(JSON.parse(storage.data.get(SAVE_KEY)!).progression).toBeUndefined();
+    expect(Object.keys(JSON.parse(storage.data.get(SAVE_KEY)!)).sort()).not.toContain('milestones');
+
+    // 10. A relaunch the next day: everything kept, no second credit, no new rows.
+    await app.unmount();
+    resetAutosaveStateForTests();
+    resetProgressionStoreForTests();
+    webViewCtrl.reset();
+    vi.setSystemTime(new Date(2026, 11, 10, 8, 0, 0));
+    const reopened = await launch();
+    await startWorld();
+    expect(await reopened.pressByLabel('Continue World')).toBe(true);
+    expect(reopened.findByLabel('Notifications, no unread events')).not.toBeNull();
+    expect(await reopened.pressByLabel('Journal')).toBe(true);
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
+    expect(reopened.findByLabel('Wednesday: meal logged')).not.toBeNull();
+    expect(reopened.findByLabel('Thursday, today: no meal logged')).not.toBeNull();
+    expect(await reopened.pressByLabel('Close')).toBe(true);
+
+    // 11. A world reset is a new world, not a new player: the rank stays.
+    expect(await reopened.pressByLabel('Settings')).toBe(true);
+    expect(await reopened.pressByLabel('Reset World & Autosave')).toBe(true);
+    expect(await reopened.pressByLabel('Confirm Reset')).toBe(true);
+    await act(async () => {
+      await flushProgressionStore();
+      await flushAutosaveQueue();
+    });
+    expect(await reopened.pressByLabel('Journal')).toBe(true);
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 2 rings\./)).not.toBeNull();
+    expect(reopened.findByLabel('Field guide, 0 species recorded, 0 settled')).not.toBeNull();
+    // The meal went with the old world, so this week's dot is open again. Its milestone is kept.
+    expect(reopened.findByLabel('Wednesday: no meal logged')).not.toBeNull();
+    expect(await reopened.pressByLabel(/^Milestones, 1 of \d+ earned$/)).toBe(true);
+    expect(reopened.findByLabel('First meal, Earned 9 Dec, 2 rings')).not.toBeNull();
+    // What the old world showed is not carried into the new one: its count starts again.
+    expect(reopened.findByLabel(/^Lively world, not yet earned, 0 of 140\./)).not.toBeNull();
+
+    await reopened.unmount();
+    expect(appState.listenerCount).toBe(0);
+  });
+
+  it('Journey 16: Placing what was earned (Places sheet -> the placing bar in the dock’s place -> a refused spot says why -> placed, told behind the bell -> listed, removed -> cancel -> an animal tapped is Spotted -> relaunch)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 9, 10, 0, 0));
+    const launch = () =>
+      mountMobileElement(React.createElement(ThemeProvider, null, React.createElement(HomeScreen)));
+    const startWorld = async () => {
+      await act(async () => {
+        webViewCtrl.triggerLoadEnd();
+        webViewCtrl.emitMessageToShell({ type: 'world:ready' });
+      });
+    };
+    const fromWorld = async (message: WorldToShellMessage) => {
+      await act(async () => {
+        webViewCtrl.emitMessageToShell(message);
+      });
+    };
+    /** What the shell has sent the world about placing, oldest first. */
+    const sentPlacing = (): ShellToWorldMessage[] =>
+      webViewCtrl.injectedScripts.flatMap((script) => {
+        const match = /\{ data: ("(?:[^"\\]|\\.)*") \}\)\); \}/.exec(script);
+        if (!match) return [];
+        const message = JSON.parse(JSON.parse(match[1]!) as string) as ShellToWorldMessage;
+        return message.type.startsWith('shell:plac') || message.type === 'shell:removePlaced' ? [message] : [];
+      });
+    const SEED_SOWER = { places: 1, kinds: ['wildflower-patch', 'stone-cairn'] };
+    const cairn = { id: 'pl-1', kind: 'stone-cairn', gridX: 12, gridY: 9, growth: 1, vitality: 1, flowering: 0, fruiting: 0, visitors: 0 };
+    const dock = ['Meals', 'Food Scan', 'Health Sync', 'Insights', 'Journal'];
+
+    const app = await launch();
+    await startWorld();
+    expect(await app.pressByLabel('Enter Ecosystem')).toBe(true);
+    expect(await app.pressByLabel('Skip tour')).toBe(true);
+
+    // 1. Before a rank there is nothing to place, and the sheet says how the first place is earned.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel('Places, 0 of 0 in use, 0 of 14 unlocked')).toBe(true);
+    let text = app.getTextContent();
+    expect(text).toContain('Your first rank gives you a place in your world to fill.');
+    expect(text).toContain('Log a meal to earn your first rank.');
+    expect(app.findAllByLabel(/^Place .+ in your world$/)).toHaveLength(0);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 2. The first meal earns a rank, one place, and two things to put in it.
+    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Enter Meal')).toBe(true);
+    expect(await app.changeTextByLabel('What did you eat', 'greek salad')).toBe(true);
+    expect(await app.pressByLabel('Add Meal')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    await fromWorld({ type: 'world:insights', snapshot: buildMatureInsightsSnapshot(2 * 86_400 + 600) });
+    await fromWorld({ type: 'world:playerLayer', items: [] });
+
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel('Places, 0 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    text = app.getTextContent();
+    expect(text).toContain('0 of 1 place in use.');
+    expect(text).toContain('Nothing placed yet');
+    expect(app.findAllByLabel(/^Place .+ in your world$/)).toHaveLength(2);
+
+    // 3. Choosing an item closes the sheets. The placing bar stands where the dock was.
+    expect(await app.pressByLabel('Place Stone cairn in your world')).toBe(true);
+    expect(app.container.querySelector('[data-modal="true"]')).toBeNull();
+    let bar = app.findByLabel('Placing Stone cairn')!;
+    expect(bar.textContent).toContain('Placing: Stone cairn');
+    expect(bar.textContent).toContain('Finding the spot under the marker.');
+    for (const label of dock) expect(app.findByLabel(label)).toBeNull();
+    expect(sentPlacing()).toEqual([{ type: 'shell:placing', kind: 'stone-cairn', allowance: SEED_SOWER }]);
+
+    // 4. The world refuses the sea and says why. The spot cannot be confirmed.
+    await fromWorld({ type: 'world:placing', spot: { kind: 'stone-cairn', ok: false, reason: 'sea', region: 'marine' } });
+    expect(app.findByLabel('Placing Stone cairn')!.textContent).toContain('This is the sea.');
+    await app.pressByLabel('Place Stone cairn here');
+    expect(sentPlacing()).toHaveLength(1);
+
+    // 5. A good spot is named, confirmed once, and the world is asked to place.
+    await fromWorld({ type: 'world:placing', spot: { kind: 'stone-cairn', ok: true, ground: 'turf', region: 'temperate' } });
+    expect(app.findByLabel('Placing Stone cairn')!.textContent).toContain('Good spot: turf.');
+    expect(await app.pressByLabel('Place Stone cairn here')).toBe(true);
+    await app.pressByLabel('Place Stone cairn here');
+    expect(sentPlacing().slice(1)).toEqual([{ type: 'shell:place', kind: 'stone-cairn', allowance: SEED_SOWER }]);
+
+    // 6. Placed: the dock is back, nothing covers the world, and the bell holds one Journal row.
+    await fromWorld({ type: 'world:placed', spot: { kind: 'stone-cairn', ok: true, ground: 'turf' }, item: cairn });
+    await fromWorld({ type: 'world:playerLayer', items: [cairn] });
+    expect(app.findByLabel('Placing Stone cairn')).toBeNull();
+    for (const label of dock) expect(app.findByLabel(label)).not.toBeNull();
+    expect(app.container.querySelector('[data-modal="true"]')).toBeNull();
+    expect(sentPlacing()[sentPlacing().length - 1]).toEqual({ type: 'shell:placing', kind: null });
+    expect(await app.pressByLabel(/^Notifications/)).toBe(true);
+    const row = app.findAllByLabel(/^New, Journal, /).map((el) => el.getAttribute('aria-label'));
+    expect(row.some((label) => /Milestone: First place\. \+1 ring\.$/.test(label ?? ''))).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 7. The Places sheet lists it. With the one place in use, nothing else can be placed.
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(app.findByLabel(/^Steward rank Seed Sower, 3 rings\./)).not.toBeNull();
+    expect(await app.pressByLabel('Places, 1 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    text = app.getTextContent();
+    expect(text).toContain('1 of 1 place in use. Remove something to place something else.');
+    expect(app.findByLabel('Stone cairn: Standing')).not.toBeNull();
+    const sentBefore = sentPlacing().length;
+    await app.pressByLabel('Place Wildflower patch in your world');
+    expect(sentPlacing()).toHaveLength(sentBefore);
+    expect(app.findByLabel('Placing Wildflower patch')).toBeNull();
+
+    // 8. Removing takes two taps, and the list changes when the world says it is gone.
+    expect(await app.pressByLabel('Remove Stone cairn')).toBe(true);
+    expect(sentPlacing()).toHaveLength(sentBefore);
+    expect(await app.pressByLabel('Confirm remove Stone cairn')).toBe(true);
+    expect(sentPlacing()[sentPlacing().length - 1]).toEqual({ type: 'shell:removePlaced', id: 'pl-1' });
+    expect(app.findByLabel('Stone cairn: Standing')).not.toBeNull();
+    await fromWorld({ type: 'world:playerLayer', items: [] });
+    expect(app.findByLabel('Stone cairn: Standing')).toBeNull();
+    expect(app.getTextContent()).toContain('0 of 1 place in use.');
+
+    // 9. Cancel puts the item down. So does opening any sheet.
+    expect(await app.pressByLabel('Place Wildflower patch in your world')).toBe(true);
+    bar = app.findByLabel('Placing Wildflower patch')!;
+    expect(await app.pressByLabel('Cancel')).toBe(true);
+    expect(app.findByLabel('Placing Wildflower patch')).toBeNull();
+    expect(sentPlacing()[sentPlacing().length - 1]).toEqual({ type: 'shell:placing', kind: null });
+    for (const label of dock) expect(app.findByLabel(label)).not.toBeNull();
+
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel(/^Places, /)).toBe(true);
+    expect(await app.pressByLabel('Place Wildflower patch in your world')).toBe(true);
+    expect(app.findByLabel('Placing Wildflower patch')).not.toBeNull();
+    expect(await app.pressByLabel('Settings')).toBe(true);
+    expect(app.findByLabel('Placing Wildflower patch')).toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 10. Tapping an animal in the world stamps its page Spotted.
+    await fromWorld({ type: 'world:spotted', speciesId: 'rabbit' });
+    expect(await app.pressByLabel('Journal')).toBe(true);
+    expect(await app.pressByLabel(/^Field guide, /)).toBe(true);
+    expect(app.findByLabel('Rabbit, Herbivore: Recorded and Spotted. 1 of 7 days to settle')).not.toBeNull();
+    expect(app.findAllByLabel(/Spotted\./)).toHaveLength(1);
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel(/^Milestones, 2 of \d+ earned$/)).toBe(true);
+    expect(app.findByLabel(/^5 spotted, not yet earned, 1 of 5\./)).not.toBeNull();
+    expect(app.findByLabel('First place, Earned 9 Dec, 1 ring')).not.toBeNull();
+    expect(await app.pressByLabel('Close')).toBe(true);
+    expect(await app.pressByLabel('Close')).toBe(true);
+
+    // 11. A relaunch: what is placed comes from the world's save, and the journal keeps the rest.
+    await act(async () => {
+      await flushProgressionStore();
+      await flushAutosaveQueue();
+    });
+    await app.unmount();
+    resetAutosaveStateForTests();
+    resetProgressionStoreForTests();
+    webViewCtrl.reset();
+    vi.setSystemTime(new Date(2026, 11, 10, 8, 0, 0));
+    const reopened = await launch();
+    await startWorld();
+    expect(await reopened.pressByLabel('Continue World')).toBe(true);
+    await fromWorld({ type: 'world:playerLayer', items: [{ ...cairn, id: 'pl-2' }] });
+    expect(await reopened.pressByLabel('Journal')).toBe(true);
+    expect(reopened.findByLabel(/^Steward rank Seed Sower, 3 rings\./)).not.toBeNull();
+    expect(await reopened.pressByLabel('Places, 1 of 1 in use, 2 of 14 unlocked')).toBe(true);
+    expect(reopened.findByLabel('Stone cairn: Standing')).not.toBeNull();
+
+    await reopened.unmount();
     expect(appState.listenerCount).toBe(0);
   });
 });

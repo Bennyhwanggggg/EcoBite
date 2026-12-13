@@ -3,21 +3,14 @@
  * `npm run world:dev` at `/model-sheet.html` and left out of the app bundle.
  *
  *   /model-sheet.html?species=rabbit,deer&pose=walk&cols=4&cell=300
+ *   /model-sheet.html?species=land-fauna (the thirteen newer land animals)
  */
 import * as THREE from 'three';
 
 import { getSpeciesLifeHistory } from '../sim/lifeHistory';
 import { getSpeciesLocomotionProfile } from '../sim/locomotion';
 import type { AnimalSpeciesId } from '../sim/species';
-import {
-  buildLandFauna,
-  isLandFaunaId,
-  LAND_FAUNA_IDS,
-  LAND_FAUNA_MODELS,
-  type LandFaunaId,
-} from '../render/models/landFauna';
-import { consolidateRigMeshes } from '../render/models/rigMerge';
-import type { AnimalRig, RigDraft } from '../render/models/rigTypes';
+import { LAND_FAUNA_SPECIES } from '../sim/species';
 import {
   buildAnimalRig,
   isRenderAnimalSpecies,
@@ -28,50 +21,11 @@ import {
   type RenderAnimalSpeciesId,
 } from '../render/speciesModels';
 
-type SheetId = RenderAnimalSpeciesId | LandFaunaId;
-
 const params = new URLSearchParams(window.location.search);
 const wanted = params.get('species') ?? '';
-const requested = wanted
-  .split(',')
-  .filter((id): id is SheetId => isRenderAnimalSpecies(id) || isLandFaunaId(id));
-const species: readonly SheetId[] =
-  wanted === 'land-fauna' ? LAND_FAUNA_IDS : requested.length > 0 ? requested : RENDER_ANIMAL_SPECIES;
-
-/**
- * A rig for a land animal that is sculpted but not yet a species in the simulation,
- * assembled the way `buildAnimalRig` assembles the registered ones.
- */
-function buildLandFaunaRig(id: LandFaunaId, pool: ModelResourcePool): AnimalRig {
-  const model = LAND_FAUNA_MODELS[id];
-  const root = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  bodyPivot.name = 'bodyPivot';
-  root.add(bodyPivot);
-  const headPivot = new THREE.Group();
-  headPivot.name = 'headPivot';
-  const draft: RigDraft = { bodyPivot, headPivot };
-  buildLandFauna(id, draft, pool);
-  consolidateRigMeshes(root, draft, pool);
-  root.scale.setScalar(model.renderScale);
-  return {
-    speciesId: id as unknown as RenderAnimalSpeciesId,
-    spec: {
-      id: id as unknown as RenderAnimalSpeciesId,
-      habitat: 'terrestrial',
-      scale: model.renderScale,
-      cruiseSpeed: 0.5,
-      flightAltitude: 0,
-      swimDepth: 0,
-    },
-    root,
-    ...draft,
-    baseHeadY: headPivot.position.y,
-    baseHeadRotX: headPivot.rotation.x,
-    baseNeckRotX: draft.neckPivot?.rotation.x ?? 0,
-    baseBodyY: bodyPivot.position.y,
-  };
-}
+const requested = wanted.split(',').filter(isRenderAnimalSpecies);
+const species: readonly RenderAnimalSpeciesId[] =
+  wanted === 'land-fauna' ? LAND_FAUNA_SPECIES : requested.length > 0 ? requested : RENDER_ANIMAL_SPECIES;
 const pose = (params.get('pose') ?? 'walk') as AnimalActionState;
 const cols = Math.max(1, Number(params.get('cols')) || 4);
 const cell = Math.max(120, Number(params.get('cell')) || 300);
@@ -114,9 +68,7 @@ let triangles = 0;
 const stats: { id: string; parts: number; meshes: number; triangles: number }[] = [];
 
 species.forEach((id, i) => {
-  const rig = isLandFaunaId(id)
-    ? buildLandFaunaRig(id, pool)
-    : buildAnimalRig(id, pool, Number(params.get('variant')) || 0);
+  const rig = buildAnimalRig(id, pool, Number(params.get('variant')) || 0);
   const meshes: THREE.Mesh[] = [];
   rig.root.traverse((node) => {
     if ((node as THREE.Mesh).isMesh) meshes.push(node as THREE.Mesh);
@@ -160,13 +112,12 @@ species.forEach((id, i) => {
   triangles += renderer.info.render.triangles;
   scene.remove(rig.root);
 
-  const named = isLandFaunaId(id)
-    ? LAND_FAUNA_MODELS[id]
-    : {
-        displayName: getSpeciesLifeHistory(id as AnimalSpeciesId).displayName,
-        scientificName: getSpeciesLifeHistory(id as AnimalSpeciesId).scientificName,
-        bodyLengthMeters: getSpeciesLocomotionProfile(id).bodyLengthMeters,
-      };
+  const life = getSpeciesLifeHistory(id as AnimalSpeciesId);
+  const named = {
+    displayName: life.displayName,
+    scientificName: life.scientificName,
+    bodyLengthMeters: getSpeciesLocomotionProfile(id).bodyLengthMeters,
+  };
   const label = document.createElement('div');
   label.className = 'label';
   label.style.left = `${left + cell / 2}px`;

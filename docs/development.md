@@ -74,16 +74,38 @@ Leave the phone unlocked until the install finishes. If more than one phone of t
 
 ### Frame time on a physical phone
 
-The world page is an inline HTML string, so `?perf=1` on a URL does not reach the installed app. A debug build can turn the readout on with a public env flag. It is off unless that flag is `1`, and a release build ignores it.
+The world page is an inline HTML string, so `?perf=1` on a URL does not reach the installed app. The readout is off unless `EXPO_PUBLIC_ECOBITE_PERF=1` was set when that build's JavaScript was bundled. That includes a release APK. A build that leaves the variable unset stays silent.
 
-From `mobile/`, rebuild the embedded world, then install a debug build with the flag set for the Metro bundle:
+Gradle does not otherwise treat that variable as an input of `createBundleReleaseJsAndAssets`. A plain release built straight after a perf-log release then reused the perf-on bundle, and the two APKs were byte-identical until the bundle task was forced. `app.json` applies `mobile/plugins/withEcobitePerfGradle.js` on `expo prebuild`, which records the variable on that task. `mobile/android` is generated, so the snippet has to come from the plugin. After pulling this change, regenerate the native project once so an existing `android/` directory picks it up:
+
+```bash
+npx expo prebuild --platform android
+```
+
+From `mobile/`, a debug install still uses Metro. Restart Metro if it was already running without the variable:
 
 ```bash
 npm run world:build
 EXPO_PUBLIC_ECOBITE_PERF=1 npx expo run:android --device
 ```
 
-Restart Metro if it was already running without the variable. The shell then calls `window.__ecobitePerf.setEnabled(true)` after the world loads.
+A release APK bakes the flag into the bundle. Build the measurement one and the everyday one as separate commands. The gradle input rebuilds the bundle when the variable changes:
+
+```bash
+npm run world:build
+EXPO_PUBLIC_ECOBITE_PERF=1 npx expo run:android --variant release --device
+# everyday build, log off:
+npx expo run:android --variant release --device
+```
+
+Every launch prints one line, `EcoBitePerf build enabled=1` or `enabled=0`. Frame lines are separate and appear only when the flag is on. Check an APK before installing it, and check a phone that already has a build:
+
+```bash
+node scripts/inspect-android-perf-apk.mjs android/app/build/outputs/apk/release/app-release.apk
+adb logcat -d -v brief ReactNativeJS:I *:S | grep "EcoBitePerf build"
+```
+
+The shell calls `window.__ecobitePerf.setEnabled(true)` after the world loads when the flag is on.
 
 On the phone, let the world sit (idle), then pan, then wait a couple of seconds so the last batch is logged. Capture the log and turn it into p50/p95:
 

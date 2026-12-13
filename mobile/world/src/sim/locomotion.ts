@@ -6,6 +6,9 @@
  * Reference specification: `docs/ecobite-animal-locomotion-and-time.md`.
  */
 
+import { LAND_FAUNA_SPECIES } from './landFauna/ids';
+import { LAND_FAUNA_LOCOMOTION } from './landFauna/locomotion';
+
 export const METERS_PER_RENDER_UNIT = 3.5;
 export const RENDER_UNITS_PER_METER = 1 / METERS_PER_RENDER_UNIT;
 export const DEFAULT_HORIZONTAL_SCALE = 2.4;
@@ -44,6 +47,7 @@ export const MARINE_LOCOMOTION_SPECIES = [
 export const LOCOMOTION_SPECIES_IDS = [
   ...INLAND_LOCOMOTION_SPECIES,
   ...MARINE_LOCOMOTION_SPECIES,
+  ...LAND_FAUNA_SPECIES,
 ] as const;
 
 export type InlandLocomotionSpeciesId = (typeof INLAND_LOCOMOTION_SPECIES)[number];
@@ -57,6 +61,9 @@ export type SpeedTier = 'rest' | 'forage' | 'cruise' | 'burst';
 export type LocomotorGaitStyle =
   | 'quadruped_trot'
   | 'quadruped_amble'
+  | 'quadruped_bound'
+  | 'chelonian_walk'
+  | 'limbless_undulation'
   | 'saltatory_hop'
   | 'chelonia_crawl_swim'
   | 'crocodilian_stalk_lunge'
@@ -1227,6 +1234,7 @@ export const SPECIES_LOCOMOTION_PROFILES: Record<
       night: 0.5,
     },
   },
+  ...LAND_FAUNA_LOCOMOTION,
 };
 
 const LOCOMOTION_SPECIES_SET = new Set<string>(LOCOMOTION_SPECIES_IDS);
@@ -1425,6 +1433,30 @@ export function computeMediumSpeedMultiplier(
 }
 
 /**
+ * How speed swings within one stride, as `floor + swing * max(0, sin(phase))`. A hop or a
+ * bell pulse surges above the figure for its speed tier and coasts below it, and averages
+ * under it over the stride. `speciesSpeedCeilingMps` reads the peaks from here.
+ */
+const BELL_PULSE_ENVELOPE = { floor: 0.52, swing: 0.68 } as const;
+/** A hopper at full flight keeps more ground speed between footfalls than one ambling. */
+const SPRINT_HOP_ENVELOPE = { floor: 0.62, swing: 0.52 } as const;
+const BOUT_HOP_ENVELOPE = { floor: 0.22, swing: 1.28 } as const;
+
+/** What a tired animal still fleeing or chasing makes of its walk figure. */
+const TIRED_ESCAPE_CRUISE_FACTOR = 1.14;
+const INDIVIDUAL_SPEED_SCALE_RANGE = { min: 0.82, max: 1.2 } as const;
+const JUVENILE_SPEED_SCALE_RANGE = { min: 0.5, max: 1.1 } as const;
+const DIEL_SPEED_MOD_RANGE = { min: 0.78, max: 1.08 } as const;
+
+function juvenileSpeedFactor(juvenileScale: number): number {
+  return clamp(
+    0.76 + 0.24 * clamp(juvenileScale, JUVENILE_SPEED_SCALE_RANGE.min, JUVENILE_SPEED_SCALE_RANGE.max),
+    0.82,
+    1.03,
+  );
+}
+
+/**
  * Evaluate deterministic per-entity intermittent bout-and-pause duty cycle +
  * optional saltatory hop or cnidarian bell-pulse velocity envelope.
  */
@@ -1473,10 +1505,12 @@ export function evaluateBoutDutyState(
     let pulseEnvelope = 1;
     if (profile.id === 'moon_jellyfish') {
       const bellPhase = wrapPhaseTwoPi(simTime * TWO_PI * 0.55 + entityPhaseSeed);
-      pulseEnvelope = 0.52 + 0.68 * Math.max(0, Math.sin(bellPhase));
+      pulseEnvelope =
+        BELL_PULSE_ENVELOPE.floor + BELL_PULSE_ENVELOPE.swing * Math.max(0, Math.sin(bellPhase));
     } else if (profile.saltatoryHopper && !inWater) {
       // Sprint bounds maintain higher ground momentum between footfalls.
-      pulseEnvelope = 0.62 + 0.52 * Math.max(0, Math.sin(locoPhase));
+      pulseEnvelope =
+        SPRINT_HOP_ENVELOPE.floor + SPRINT_HOP_ENVELOPE.swing * Math.max(0, Math.sin(locoPhase));
     }
     return { moving: true, boutProgress: 0.5, pulseEnvelope };
   }
@@ -1513,7 +1547,8 @@ export function evaluateBoutDutyState(
   let pulseEnvelope = 1;
   if (profile.saltatoryHopper && !inWater) {
     // Ballistic hop envelope: forward surges coincide with hind-limb push-off!
-    pulseEnvelope = 0.22 + 1.28 * Math.max(0, Math.sin(locoPhase));
+    pulseEnvelope =
+      BOUT_HOP_ENVELOPE.floor + BOUT_HOP_ENVELOPE.swing * Math.max(0, Math.sin(locoPhase));
   }
   return { moving: true, boutProgress, pulseEnvelope };
 }
@@ -1597,6 +1632,11 @@ export function computeTargetSpeedMps(
     nearHazard?: boolean;
     individualSpeedScale?: number;
     juvenileScale?: number;
+    /**
+     * What the animal's age, health and satiety make of its species' speed, 0 to 1
+     * (`conditionSpeedFactor` in `behaviour.ts`). It can only slow an animal.
+     */
+    conditionFactor?: number;
     dielActivityMultiplier?: number;
     horizontalScale?: number;
     metersPerRenderUnit?: number;
@@ -1663,7 +1703,7 @@ export function computeTargetSpeedMps(
   } else {
     // When wantsBurst is true (fleeing/hunting) after anaerobic exhaustion, sustain brisk aerobic top-end.
     baseMps = wantsBurst
-      ? profile.speedsMps.cruise * 1.14
+      ? profile.speedsMps.cruise * TIRED_ESCAPE_CRUISE_FACTOR
       : profile.speedsMps.cruise;
   }
 
@@ -1674,17 +1714,27 @@ export function computeTargetSpeedMps(
     tier,
   });
 
-  const indivScale = clamp(options.individualSpeedScale ?? 1, 0.82, 1.2);
-  const juvFactor = clamp(0.76 + 0.24 * clamp(options.juvenileScale ?? 1, 0.5, 1.1), 0.82, 1.03);
+  const indivScale = clamp(
+    options.individualSpeedScale ?? 1,
+    INDIVIDUAL_SPEED_SCALE_RANGE.min,
+    INDIVIDUAL_SPEED_SCALE_RANGE.max,
+  );
+  const juvFactor = juvenileSpeedFactor(options.juvenileScale ?? 1);
   // Diel modulation gently tunes calm patrol/forage speed while keeping escape sprints 100% responsive.
   const dielSpeedMod =
     tier === 'burst' || options.nearHazard
       ? 1.0
-      : clamp(0.82 + 0.18 * (options.dielActivityMultiplier ?? 1), 0.78, 1.08);
+      : clamp(
+          0.82 + 0.18 * (options.dielActivityMultiplier ?? 1),
+          DIEL_SPEED_MOD_RANGE.min,
+          DIEL_SPEED_MOD_RANGE.max,
+        );
+
+  const condition = clamp(options.conditionFactor ?? 1, 0, 1);
 
   const speedMps = Math.max(
     0,
-    baseMps * mediumMult * bout.pulseEnvelope * indivScale * juvFactor * dielSpeedMod,
+    baseMps * mediumMult * bout.pulseEnvelope * indivScale * juvFactor * dielSpeedMod * condition,
   );
 
   return {
@@ -1699,6 +1749,92 @@ export function computeTargetSpeedMps(
     moving: speedMps > 1e-4,
     burstActive,
   };
+}
+
+/**
+ * Every ground or water `computeMediumSpeedMultiplier` tells apart: the simulation's biomes,
+ * and the marine names the renderer also passes. Any other land counts as open ground.
+ */
+export const LOCOMOTION_MEDIA = [
+  'water_deep',
+  'water_shallow',
+  'coastal_shelf',
+  'coral_reef',
+  'kelp_forest',
+  'open_ocean',
+  'ocean_coastal',
+  'ocean_deep',
+  'seagrass',
+  'shore',
+  'coastal_shore',
+  'grass',
+  'flower_meadow',
+  'forest',
+  'dirt',
+  'mountain',
+  'snow_peak',
+  'lava',
+] as const;
+
+const speedCeilingCache = new Map<string, { peakMps: number; strideAverageMps: number }>();
+
+function speedCeilings(speciesId: string): { peakMps: number; strideAverageMps: number } {
+  const cached = speedCeilingCache.get(speciesId);
+  if (cached) return cached;
+  const profile = getSpeciesLocomotionProfile(speciesId);
+  const { forage, cruise, burst } = profile.speedsMps;
+  const bell = profile.id === 'moon_jellyfish';
+  const dielMax = DIEL_SPEED_MOD_RANGE.max;
+  let peak = 0;
+  let average = 0;
+  for (const biome of LOCOMOTION_MEDIA) {
+    const hops = profile.saltatoryHopper && !isAquaticOrMarineWaterBiome(biome);
+    // Fleeing, chasing, a hazard underfoot, or steady travel: the sprint envelope.
+    const escapePeak = bell
+      ? BELL_PULSE_ENVELOPE.floor + BELL_PULSE_ENVELOPE.swing
+      : hops
+        ? SPRINT_HOP_ENVELOPE.floor + SPRINT_HOP_ENVELOPE.swing
+        : 1;
+    // Ambling in bouts.
+    const boutPeak = hops ? BOUT_HOP_ENVELOPE.floor + BOUT_HOP_ENVELOPE.swing : 1;
+    for (const airborne of [false, true]) {
+      const medium = (tier: SpeedTier) =>
+        computeMediumSpeedMultiplier(speciesId, { biome, slope: 0, airborne, tier });
+      // A sprint ignores the hour of day. The slower tiers go a little faster at an animal's active hours.
+      const sprint = burst * medium('burst');
+      const travel =
+        Math.max(cruise * TIRED_ESCAPE_CRUISE_FACTOR * medium('cruise'), forage * medium('forage')) * dielMax;
+      peak = Math.max(
+        peak,
+        sprint * escapePeak,
+        travel * escapePeak,
+        Math.max(cruise * medium('cruise'), forage * medium('forage')) * dielMax * boutPeak,
+      );
+      // Over a whole stride a surge and its coast come out under the tier's figure.
+      average = Math.max(average, sprint, travel);
+    }
+  }
+  const individual = INDIVIDUAL_SPEED_SCALE_RANGE.max * juvenileSpeedFactor(JUVENILE_SPEED_SCALE_RANGE.max);
+  const out = { peakMps: peak * individual, strideAverageMps: average * individual };
+  speedCeilingCache.set(speciesId, out);
+  return out;
+}
+
+/**
+ * The fastest any animal of a species can move in an instant, in m/s: the best of its speed
+ * tiers, on the ground or water it is quickest in, for its fastest individual, at the top of
+ * a hop or bell pulse. `computeTargetSpeedMps` never returns more, whatever it is given.
+ */
+export function speciesSpeedCeilingMps(speciesId: string): number {
+  return speedCeilings(speciesId).peakMps;
+}
+
+/**
+ * The fastest any animal of a species can cover ground over a whole stride, in m/s. A hop or
+ * bell pulse surges above this and coasts below it, so it leaves the gait envelope out.
+ */
+export function speciesStrideAverageSpeedCeilingMps(speciesId: string): number {
+  return speedCeilings(speciesId).strideAverageMps;
 }
 
 /**

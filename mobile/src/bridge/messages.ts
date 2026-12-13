@@ -1,5 +1,7 @@
 /** Messages exchanged between the React Native shell and the Three.js WebView. */
 
+import type { ColorScheme } from '../theme';
+
 export type AttributeVector = {
   landIntensity: number;
   waterDemand: number;
@@ -222,9 +224,71 @@ export type ShellToWorldMessage =
     }
   | { type: 'shell:requestAutosave' }
   | { type: 'shell:reduceMotion'; reduceMotion: boolean }
+  /** Light or dark, for the DOM overlays the world draws. The 3D scene is not affected. */
+  | { type: 'shell:theme'; scheme: ColorScheme }
   | { type: 'shell:camera'; action: CameraAction; biome?: BiomeFocusId }
   /** Starts a new game instance on `seed`: the only message that changes the environment. */
-  | { type: 'shell:reset'; seed?: number; attributes?: AttributeVector };
+  | { type: 'shell:reset'; seed?: number; attributes?: AttributeVector }
+  /** The player is choosing a spot for `kind`, or has stopped (`null`). */
+  | { type: 'shell:placing'; kind: string | null; allowance?: PlaceAllowance }
+  /** Place `kind` on the tile at the middle of the screen. The world checks the spot itself. */
+  | { type: 'shell:place'; kind: string; allowance: PlaceAllowance }
+  | { type: 'shell:removePlaced'; id: string };
+
+/** What the Journal allows: how many places the rank gives, and which items are unlocked. */
+export type PlaceAllowance = {
+  places: number;
+  kinds: string[];
+};
+
+/** Why the world will not take an item on a tile. Mirrors `PlaceRefusal` in the world's sim. */
+export const PLACE_REFUSALS = [
+  'unknown-kind',
+  'not-unlocked',
+  'no-places-left',
+  'outside-patch',
+  'occupied',
+  'near-lava',
+  'sea',
+  'cannot-root',
+  'wrong-ground',
+  'too-wet',
+  'too-dry',
+  'wrong-region',
+  'needs-water-edge',
+  'needs-sea-edge',
+] as const;
+
+export type PlaceRefusal = (typeof PLACE_REFUSALS)[number];
+
+/** The world's answer about one tile for one item. */
+export type PlacingSpot = {
+  kind: string;
+  ok: boolean;
+  reason?: PlaceRefusal;
+  /** Ground and region of the tile, as the world names them. Absent off the home patch. */
+  ground?: string;
+  region?: string;
+  wetland?: string;
+};
+
+/** One item the player has placed, as the world reports it. */
+export type PlacedItemSnapshot = {
+  id: string;
+  kind: string;
+  gridX: number;
+  gridY: number;
+  /** Size of a planting, 0 to 1. A structure is always 1. */
+  growth: number;
+  /** How it is doing, 0 to 1. 0 is dormant. */
+  vitality: number;
+  flowering: number;
+  fruiting: number;
+  visitors: number;
+};
+
+/** The most items the world holds, and so the most the shell accepts in one report. */
+export const MAX_PLACED_ITEMS = 12;
 
 export type WorldPerfSummary = {
   n: number;
@@ -250,12 +314,21 @@ export type WorldPerfFrame = {
 };
 
 export type WorldToShellMessage =
-  | { type: 'world:ready' }
+  | { type: 'world:ready'; simThread?: 'worker' | 'main'; simThreadReason?: string }
+  | { type: 'world:simThread'; simThread: 'worker' | 'main'; reason?: string }
   | { type: 'world:autosave'; session: GameSessionSnapshot }
   | { type: 'world:insights'; snapshot: InsightsSnapshot }
   | { type: 'world:error'; message: string }
   | { type: 'world:perf'; summary: WorldPerfSummary }
-  | { type: 'world:perf'; frames: WorldPerfFrame[] };
+  | { type: 'world:perf'; frames: WorldPerfFrame[] }
+  /** While the player is choosing a spot: what the tile at mid-screen says. */
+  | { type: 'world:placing'; spot: PlacingSpot }
+  /** The world's answer to `shell:place`. */
+  | { type: 'world:placed'; spot: PlacingSpot; item?: PlacedItemSnapshot }
+  /** Everything placed in this world. Sent on load and when what it shows changes. */
+  | { type: 'world:playerLayer'; items: PlacedItemSnapshot[] }
+  /** The player tapped an animal of this species. */
+  | { type: 'world:spotted'; speciesId: string };
 
 const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -655,6 +728,70 @@ export function sanitizeGameSessionSnapshot(raw: unknown): GameSessionSnapshot |
   };
 }
 
+const PLACE_NAME = /^[a-z][a-z0-9_-]{0,47}$/;
+
+function placeName(value: unknown): string | null {
+  return typeof value === 'string' && PLACE_NAME.test(value) ? value : null;
+}
+
+export function sanitizePlacingSpot(raw: unknown): PlacingSpot | null {
+  if (!isPlainRecord(raw)) return null;
+  const kind = placeName(raw.kind);
+  if (!kind || typeof raw.ok !== 'boolean') return null;
+  const reason = (PLACE_REFUSALS as readonly unknown[]).includes(raw.reason)
+    ? (raw.reason as PlaceRefusal)
+    : undefined;
+  // A refusal the shell cannot name is still a refusal.
+  if (!raw.ok && !reason) return { kind, ok: false, reason: 'unknown-kind' };
+  const ground = placeName(raw.ground);
+  const region = placeName(raw.region);
+  const wetland = placeName(raw.wetland);
+  return {
+    kind,
+    ok: raw.ok,
+    ...(!raw.ok && reason ? { reason } : {}),
+    ...(ground ? { ground } : {}),
+    ...(region ? { region } : {}),
+    ...(wetland ? { wetland } : {}),
+  };
+}
+
+export function sanitizePlacedItem(raw: unknown): PlacedItemSnapshot | null {
+  if (!isPlainRecord(raw)) return null;
+  const kind = placeName(raw.kind);
+  if (!kind || typeof raw.id !== 'string' || !/^pl-\d{1,9}$/.test(raw.id)) return null;
+  const gridX = finiteNumber(raw.gridX);
+  const gridY = finiteNumber(raw.gridY);
+  if (gridX === null || gridY === null || gridX < 0 || gridY < 0 || gridX > 255 || gridY > 255) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    kind,
+    gridX: Math.floor(gridX),
+    gridY: Math.floor(gridY),
+    growth: clampUnit(raw.growth, 0),
+    vitality: clampUnit(raw.vitality, 0),
+    flowering: clampUnit(raw.flowering, 0),
+    fruiting: clampUnit(raw.fruiting, 0),
+    visitors: Math.min(3, Math.max(0, Math.floor(finiteNumber(raw.visitors) ?? 0))),
+  };
+}
+
+export function sanitizePlacedItems(raw: unknown): PlacedItemSnapshot[] {
+  if (!Array.isArray(raw)) return [];
+  const items: PlacedItemSnapshot[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw.slice(0, 64)) {
+    const item = sanitizePlacedItem(entry);
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    items.push(item);
+    if (items.length >= MAX_PLACED_ITEMS) break;
+  }
+  return items;
+}
+
 export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 8_000_000) {
     return null;
@@ -665,8 +802,22 @@ export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
   }
 
   switch (parsed.type) {
-    case 'world:ready':
-      return { type: 'world:ready' };
+    case 'world:ready': {
+      const simThread =
+        parsed.simThread === 'worker' || parsed.simThread === 'main' ? parsed.simThread : undefined;
+      const simThreadReason = typeof parsed.simThreadReason === 'string' ? parsed.simThreadReason : undefined;
+      if (!simThread && !simThreadReason) return { type: 'world:ready' };
+      return {
+        type: 'world:ready',
+        ...(simThread ? { simThread } : {}),
+        ...(simThreadReason ? { simThreadReason } : {}),
+      };
+    }
+    case 'world:simThread': {
+      if (parsed.simThread !== 'worker' && parsed.simThread !== 'main') return null;
+      const reason = typeof parsed.reason === 'string' ? parsed.reason : undefined;
+      return { type: 'world:simThread', simThread: parsed.simThread, ...(reason ? { reason } : {}) };
+    }
     case 'world:error': {
       const msg =
         typeof parsed.message === 'string' && parsed.message.trim().length > 0
@@ -723,6 +874,22 @@ export function parseWorldMessage(raw: unknown): WorldToShellMessage | null {
       }
       if (!isPlainRecord(parsed.summary)) return null;
       return { type: 'world:perf', summary: parsed.summary as WorldPerfSummary };
+    }
+    case 'world:placing': {
+      const spot = sanitizePlacingSpot(parsed.spot);
+      return spot ? { type: 'world:placing', spot } : null;
+    }
+    case 'world:placed': {
+      const spot = sanitizePlacingSpot(parsed.spot);
+      if (!spot) return null;
+      const item = spot.ok ? sanitizePlacedItem(parsed.item) : null;
+      return { type: 'world:placed', spot, ...(item ? { item } : {}) };
+    }
+    case 'world:playerLayer':
+      return { type: 'world:playerLayer', items: sanitizePlacedItems(parsed.items) };
+    case 'world:spotted': {
+      const speciesId = placeName(parsed.speciesId);
+      return speciesId ? { type: 'world:spotted', speciesId } : null;
     }
     default:
       return null;

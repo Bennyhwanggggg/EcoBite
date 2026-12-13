@@ -1,7 +1,8 @@
 import { StyleSheet, View } from 'react-native';
 
 import type { MealImpactBadge } from '../../meals/mealModel';
-import { colors, spacing } from '../../theme';
+import { spacing } from '../../theme';
+import { useTheme } from '../../theme/ThemeContext';
 import { TrendArrowIcon } from '../Icons';
 import { AppText, Chip } from '../kit';
 
@@ -19,6 +20,7 @@ export function ImpactChips({
   badges,
   emptyLabel = 'No noticeable change to your world',
 }: Props) {
+  const { colors } = useTheme();
   if (badges.length === 0) {
     return (
       <AppText variant="caption" tone="secondary">

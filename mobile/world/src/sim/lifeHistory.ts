@@ -1,11 +1,12 @@
 /**
  * Researched wild life expectancies, trophic tiers, metabolic hunger/starvation windows,
- * physical 3D collision radii, and human-readable inspector formatting for all 23 EcoBite
- * animal species (`11` inland/freshwater/aerial + `12` coastal/marine).
+ * physical 3D collision radii, and human-readable inspector formatting for every EcoBite
+ * animal species. The 13 newer land animals are in `landFauna/lifeHistory.ts`.
  *
  * Companion specification: `docs/ecobite-species-lifespan-and-food-chain.md`.
  */
 
+import { LAND_FAUNA_LIFE_HISTORY } from './landFauna/lifeHistory';
 import type { AnimalSpeciesId } from './species';
 
 export const SECONDS_PER_SIM_DAY = 86_400;
@@ -482,6 +483,7 @@ export const SPECIES_LIFE_HISTORY: Record<AnimalSpeciesId, SpeciesLifeHistoryPro
     tapTouchRadiusPx: 35,
     tapHitRadiusRu: 1.18,
   },
+  ...LAND_FAUNA_LIFE_HISTORY,
 };
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -586,12 +588,28 @@ export function computePredationBiteDamage(
   preySpecies: AnimalSpeciesId,
 ): number {
   if (predatorSpecies === 'wolf') {
-    if (preySpecies === 'deer') return 0.55;
-    if (preySpecies === 'fox') return 0.68;
+    if (preySpecies === 'deer' || preySpecies === 'ibex') return 0.55;
+    if (preySpecies === 'boar') return 0.5;
+    if (preySpecies === 'fox' || preySpecies === 'lynx') return 0.68;
+    if (preySpecies === 'badger' || preySpecies === 'wolverine') return 0.6;
     return 1.0;
   }
   if (predatorSpecies === 'bear') {
     if (preySpecies === 'deer') return 0.62;
+    if (preySpecies === 'boar' || preySpecies === 'ibex') return 0.6;
+    return 1.0;
+  }
+  if (predatorSpecies === 'lynx') {
+    if (preySpecies === 'deer') return 0.6;
+    if (preySpecies === 'fox') return 0.7;
+    return 1.0;
+  }
+  if (predatorSpecies === 'wolverine') {
+    if (preySpecies === 'deer') return 0.4;
+    return 1.0;
+  }
+  if (predatorSpecies === 'stoat' || predatorSpecies === 'badger') {
+    if (preySpecies === 'rabbit') return 0.6;
     return 1.0;
   }
   if (predatorSpecies === 'shark') {
@@ -677,27 +695,41 @@ export function formatCreatureLifespanSummary(
 }
 
 /**
- * Map raw simulation state, hunger, and locomotion domain into a plain-language inspector status.
+ * What the inspect card says an animal is doing: grazing, browsing, eating, hunting,
+ * fleeing, resting and so on. `activity` is what the simulation reports for animals on the
+ * home patch. Wildlife beyond it has only a movement state, read the same way.
  */
 export function describeCreatureBehaviorLabel(
   speciesId: AnimalSpeciesId,
   rawState: string | undefined,
   hunger: number,
   speedMag = 0,
+  activity?: string,
 ): string {
   const profile = getSpeciesLifeHistory(speciesId);
-  if (rawState === 'dying') return 'Fading';
-  if (rawState === 'flee') return 'Fleeing';
-  if (rawState === 'hunt') return 'Hunting';
+  if (rawState === 'dying' || activity === 'dying') return 'Fading';
+  if (rawState === 'flee' || activity === 'fleeing') return 'Fleeing';
+  if (
+    rawState === 'hunt' ||
+    activity === 'stalking' ||
+    activity === 'chasing' ||
+    activity === 'pouncing'
+  ) {
+    return 'Hunting';
+  }
+  if (activity === 'grazing') return 'Grazing';
+  if (activity === 'browsing') return 'Browsing';
+  if (activity === 'drinking') return 'Drinking';
+  if (activity === 'feeding' || activity === 'eating') return 'Eating';
   if (rawState === 'eat') {
     return profile.attackRadiusSim > 0 && profile.trophicCategory !== 'omnivore'
-      ? 'Feeding'
-      : 'Foraging';
+      ? 'Eating'
+      : 'Grazing';
   }
   if (hunger >= STARVATION_HUNGER_THRESHOLD) return 'Starving';
-  if (rawState === 'forage') return 'Foraging';
-  if (rawState === 'mate') return 'Courting';
-  if (rawState === 'idle' || speedMag < 0.003) return 'Resting';
+  if (activity ? activity === 'foraging' : rawState === 'forage') return 'Looking for food';
+  if (rawState === 'mate' || activity === 'courting') return 'Courting';
+  if (rawState === 'idle' || activity === 'resting' || speedMag < 0.003) return 'Resting';
   if (rawState === 'fly') return 'Gliding';
   if (rawState === 'swim') return 'Swimming';
   return 'Roaming';

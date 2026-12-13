@@ -13,6 +13,7 @@ import {
 } from '../sim/flora';
 import { DEFAULT_LAND_COVER } from '../sim/landCover';
 import { ALL_SPECIES, ANIMAL_SPECIES } from '../sim/species';
+import type { PlayerLayer } from '../sim/playerLayer';
 import { createTerrainGrid } from '../sim/terrain';
 import type {
   AnimalEntity,
@@ -40,7 +41,24 @@ export type PopulationVisual = {
   count: number;
 };
 
-/** Visual-facing snapshot — subset of GameSession the renderer needs. */
+/**
+ * A kill drawn where it fell. These are the fields the animal sync reads to lay the body down.
+ * `visualPicture` in `simThread.ts` is the only place that copies them onto the snapshot.
+ */
+export type VisualCarcass = {
+  id: string;
+  speciesId: string;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  scale: number;
+  /** Seconds until the body is gone. */
+  ttl: number;
+  /** Seconds it started with. The body shrinks as `ttl / duration` falls. */
+  duration: number;
+};
+
 export type WorldVisualSnapshot = {
   simTime: number;
   worldSeed: number;
@@ -49,12 +67,16 @@ export type WorldVisualSnapshot = {
   populations: PopulationVisual[];
   landCover: LandCoverFractions;
   entities?: AnimalEntity[];
+  /** Kills being eaten, drawn where they fell. Empty or absent when nothing has died. */
+  carcasses?: VisualCarcass[];
   terrain?: TerrainGrid;
   floraStands?: FloraStand[];
   pondState?: PondWaterState;
   marineState?: MarineWaterState;
   effectiveAttributes?: AttributeVector;
   season?: SeasonName;
+  /** What the player has placed. Present in every picture of a session that has a layer. */
+  playerLayer?: PlayerLayer;
   /** When true (initial boot / load / reset), snap visual buffers instead of lerping from prior state. */
   immediate?: boolean;
 };
@@ -209,6 +231,7 @@ export function gameSessionToVisualSnapshot(
     })),
     landCover: landCoverToFractions(session.state.landCover),
     entities: session.state.entities,
+    carcasses: session.state.carcasses,
     terrain: session.state.terrain,
     floraStands: session.state.floraStands,
     pondState: session.state.pondState,

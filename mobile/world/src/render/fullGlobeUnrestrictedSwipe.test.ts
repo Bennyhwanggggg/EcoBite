@@ -4,10 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSession, tick } from '../sim';
 import { createAnimalSystem } from './animals';
 import { createBiome } from './biome';
-import {
-  PatchCameraControls,
-  SWIPES_PER_FULL_GLOBE_AT_DEFAULT_ZOOM,
-} from './cameraControls';
+import { PatchCameraControls } from './cameraControls';
 import {
   buildInspectorViewModel,
   createCreatureInspector,
@@ -53,7 +50,7 @@ function createMobileCanvas(width = 430, height = 932) {
 }
 
 describe('Unrestricted 360°/720° whole-globe swiping, scrolling, flora/fauna coverage & tap inspector', () => {
-  it('swipes and scrolls continuously across 360° and 720° horizontally, across North & South poles, and diagonally with zero clamp and ~14 full-width swipes per revolution', () => {
+  it('swipes and scrolls continuously across 360° and 720° horizontally, across North & South poles, and diagonally with zero clamp', () => {
     const width = 430;
     const height = 932;
     const terrain = createTerrainField(20261128);
@@ -65,40 +62,65 @@ describe('Unrestricted 360°/720° whole-globe swiping, scrolling, flora/fauna c
       getGroundHeightAtLocalDir: (ux, uy, uz) => terrain.heightAtDirection(ux, uy, uz),
     });
 
-    // 1. Verify exact 14 full-width horizontal finger swipes at default zoom complete 360° and 28 complete 720°!
-    controls.setPose({ panX: 0, panZ: 0, yaw: 0, pitch: 0.54, height: WORLD.cameraHeight });
+    // 1. Full-width horizontal finger swipes, zoomed right out, go all the way round and round again.
+    controls.setPose({ panX: 0, panZ: 0, yaw: 0, pitch: 0.54, height: WORLD.maxZoom });
     const startNorm = new THREE.Vector3(...controls.getState().anchorNormal);
-    expect(SWIPES_PER_FULL_GLOBE_AT_DEFAULT_ZOOM).toBeGreaterThanOrEqual(10);
-    expect(SWIPES_PER_FULL_GLOBE_AT_DEFAULT_ZOOM).toBeLessThanOrEqual(18);
+    const arcStart = controls.getState().greatCircleArcRad;
 
     let visitedEast = false;
     let visitedAntipode = false;
     let visitedWest = false;
+    let returnedHome = 0;
+    let leftHome = false;
+    let swipes = 0;
+    let smallestSwipeRad = Infinity;
+    let largestSwipeRad = 0;
 
-    const totalSwipes = SWIPES_PER_FULL_GLOBE_AT_DEFAULT_ZOOM * 2; // 720°
-    for (let s = 1; s <= totalSwipes; s += 1) {
+    let northMost = 0;
+    while (returnedHome < 2 && swipes < 600) {
+      swipes += 1;
+      const s = swipes;
+      const arcBefore = controls.getState().greatCircleArcRad;
       // Interleave WebKit-order `pointerdown(touch)` before `touchstart` to prove zero touch/pointer conflict!
-      canvas.emit('pointerdown', { pointerId: s, pointerType: 'touch', clientX: width, clientY: 460 });
-      canvas.emit('touchstart', { touches: [{ identifier: s, clientX: width, clientY: 460 }] });
-      canvas.emit('pointermove', { pointerId: s, pointerType: 'touch', clientX: 0, clientY: 460 });
-      canvas.emit('touchmove', { touches: [{ identifier: s, clientX: 0, clientY: 460 }] });
-      canvas.emit('pointerup', { pointerId: s, pointerType: 'touch', clientX: 0, clientY: 460 });
-      canvas.emit('touchend', { touches: [], changedTouches: [{ identifier: s, clientX: 0, clientY: 460 }] });
+      canvas.emit('pointerdown', { pointerId: s, pointerType: 'touch', clientX: width, clientY: height / 2 });
+      canvas.emit('touchstart', { touches: [{ identifier: s, clientX: width, clientY: height / 2 }] });
+      for (let x = width - 43; x >= 0; x -= 43) {
+        canvas.emit('pointermove', { pointerId: s, pointerType: 'touch', clientX: x, clientY: height / 2 });
+        canvas.emit('touchmove', { touches: [{ identifier: s, clientX: x, clientY: height / 2 }] });
+      }
+      canvas.emit('pointerup', { pointerId: s, pointerType: 'touch', clientX: 0, clientY: height / 2 });
+      canvas.emit('touchend', { touches: [], changedTouches: [{ identifier: s, clientX: 0, clientY: height / 2 }] });
+
+      const swipeRad = controls.getState().greatCircleArcRad - arcBefore;
+      smallestSwipeRad = Math.min(smallestSwipeRad, swipeRad);
+      largestSwipeRad = Math.max(largestSwipeRad, swipeRad);
 
       const n = new THREE.Vector3(...controls.getState().anchorNormal);
       if (n.x > 0.92) visitedEast = true;
       if (n.z < -0.92) visitedAntipode = true;
       if (n.x < -0.92) visitedWest = true;
-
-      if (s === SWIPES_PER_FULL_GLOBE_AT_DEFAULT_ZOOM) {
-        // Exact 360° return to starting landmark!
-        expect(n.distanceTo(startNorm)).toBeLessThan(1e-4);
+      northMost = Math.max(northMost, Math.abs(n.y));
+      const nearHome = n.dot(startNorm) > 0.9;
+      if (!nearHome) leftHome = true;
+      if (nearHome && leftHome) {
+        returnedHome += 1;
+        leftHome = false;
       }
     }
     expect(visitedEast).toBe(true);
     expect(visitedAntipode).toBe(true);
     expect(visitedWest).toBe(true);
-    expect(new THREE.Vector3(...controls.getState().anchorNormal).distanceTo(startNorm)).toBeLessThan(1e-4);
+    // Round the globe twice, passing the starting landmark each time.
+    expect(returnedHome).toBeGreaterThanOrEqual(2);
+    // A swipe moves the ground the finger covers: dozens of them go round once, zoomed right out.
+    expect(swipes).toBeGreaterThan(60);
+    expect(swipes).toBeLessThan(600);
+    expect(controls.getState().greatCircleArcRad - arcStart).toBeGreaterThan(Math.PI * 3.5);
+    // No swipe stalls at a seam or a clamp, and none leaps: the ground speed only follows the terrain.
+    expect(smallestSwipeRad).toBeGreaterThan(0);
+    expect(largestSwipeRad / smallestSwipeRad).toBeLessThan(2);
+    // Swiping straight across keeps to the equator it started on.
+    expect(northMost).toBeLessThan(0.2);
 
     // 2. Vertical swiping straight across North Pole -> Antipode -> South Pole -> Home (720°, zero polar clamp!)
     controls.setPose({ panX: 0, panZ: 0, yaw: 0, pitch: 0.54, height: WORLD.cameraHeight });
@@ -106,9 +128,13 @@ describe('Unrestricted 360°/720° whole-globe swiping, scrolling, flora/fauna c
     let visitedSouthPole = false;
     let visitedBackside = false;
 
-    for (let i = 0; i < 36; i += 1) {
-      canvas.emit('touchstart', { touches: [{ identifier: 100 + i, clientX: 215, clientY: 220 }] });
-      canvas.emit('touchmove', { touches: [{ identifier: 100 + i, clientX: 215, clientY: 640 }] });
+    controls.setPose({ panX: 0, panZ: 0, yaw: 0, pitch: 0.54, height: WORLD.maxZoom });
+    const polarArcStart = controls.getState().greatCircleArcRad;
+    for (let i = 0; i < 400 && controls.getState().greatCircleArcRad - polarArcStart < Math.PI * 2; i += 1) {
+      canvas.emit('touchstart', { touches: [{ identifier: 1000 + i, clientX: 215, clientY: 420 }] });
+      for (let y = 462; y <= 840; y += 42) {
+        canvas.emit('touchmove', { touches: [{ identifier: 1000 + i, clientX: 215, clientY: y }] });
+      }
       canvas.emit('touchend', { touches: [] });
 
       const n = new THREE.Vector3(...controls.getState().anchorNormal);
@@ -124,11 +150,11 @@ describe('Unrestricted 360°/720° whole-globe swiping, scrolling, flora/fauna c
     controls.setPose({ panX: 0, panZ: 0, yaw: 0, pitch: 0.54, height: WORLD.cameraHeight });
     const arcBeforeWheel = controls.getState().greatCircleArcRad;
     let wheelReachedOppositeHemisphere = false;
-    for (let w = 0; w < 80; w += 1) {
+    for (let w = 0; w < 4000; w += 1) {
       canvas.emit('wheel', {
         deltaX: 95,
         deltaY: -110,
-        deltaMode: 0,
+        deltaMode: 1,
         ctrlKey: false,
       });
       const st = controls.getState();
@@ -136,6 +162,7 @@ describe('Unrestricted 360°/720° whole-globe swiping, scrolling, flora/fauna c
       if (st.anchorNormal[2] < -0.85) {
         wheelReachedOppositeHemisphere = true;
       }
+      if (st.greatCircleArcRad - arcBeforeWheel > Math.PI * 2) break;
     }
     expect(wheelReachedOppositeHemisphere).toBe(true);
     expect(controls.getState().greatCircleArcRad - arcBeforeWheel).toBeGreaterThan(Math.PI * 2);

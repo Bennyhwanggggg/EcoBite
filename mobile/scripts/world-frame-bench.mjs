@@ -18,7 +18,40 @@ import { gateRepeats, loadBudgets, reportBlock } from './frameBudget.mjs';
 
 const VIEW = { width: 390, height: 844, deviceScaleFactor: 2 };
 const IDLE_FRAMES = 40;
-const PAN_FRAMES = 48;
+/**
+ * Ground the pan run covers each frame, in degrees of arc east and north. Same step the budgets
+ * were measured with (about 1.22° and 5.6 render units a frame). The run keeps that step and
+ * repeats it until the camera has gone once around the globe, so the p95 is taken over every
+ * direction, not a 58° arc of the home patch. The run fails if it did not travel that far.
+ */
+const PAN_STEP_DEG = { east: -1.0297, north: 0.6509 };
+const PAN_STEP_ARC_DEG = Math.hypot(PAN_STEP_DEG.east, PAN_STEP_DEG.north);
+const PAN_FRAMES = Math.ceil(360 / PAN_STEP_ARC_DEG);
+const PAN_ARC_RAD = (PAN_STEP_ARC_DEG * Math.PI * PAN_FRAMES) / 180;
+/** Six days away. Catch-up integrates at most one day of ecology, which is the saved-world path. */
+const AGED_WORLD_SEC = 6 * 24 * 60 * 60;
+
+/**
+ * WORLD_FRAME_PLACED=1 fills the player's twelve places before measuring, to price a full
+ * player layer against the same budgets. The gate itself runs without it.
+ */
+const PLACED_KINDS =
+  process.env.WORLD_FRAME_PLACED === '1'
+    ? [
+        'oak-sapling',
+        'birch-sapling',
+        'pine-sapling',
+        'wildflower-patch',
+        'berry-bush',
+        'reed-bed',
+        'willow',
+        'nest-box',
+        'beehive',
+        'jetty',
+        'lookout-hide',
+        'lighthouse',
+      ]
+    : [];
 
 function repeatCount() {
   const raw = process.env.WORLD_FRAME_REPEATS;
@@ -83,15 +116,26 @@ async function collect(page, run) {
   await page.waitForFunction(
     (start) => window.__ecobitePerf.read().length >= start + 8,
     mark,
-    { timeout: 60_000 },
+    { timeout: 180_000 },
   );
   return page.evaluate((start) => window.__ecobitePerf.read().slice(start), mark);
 }
 
 async function measure(page, url) {
+  page.setDefaultTimeout(180_000);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await page.waitForFunction(() => window.__ecobiteWorld && window.__ecobitePerf, null, { timeout: 90_000 });
+  await page.waitForFunction(
+    () => window.__ecobiteWorld && window.__ecobitePerf && window.__ecobiteDebug,
+    null,
+    { timeout: 90_000 },
+  );
   await page.evaluate(() => window.__ecobitePerf.setEnabled(true));
+  await page.evaluate((seconds) => window.__ecobiteDebug.simulateOfflineSeconds(seconds), AGED_WORLD_SEC);
+  if (PLACED_KINDS.length > 0) {
+    // Not part of the gate: measures a world with the player's places full.
+    const placed = await page.evaluate((kinds) => window.__ecobiteDebug.furnish(kinds), PLACED_KINDS);
+    console.error(`frame-budget placed ${placed.length} items: ${placed.map((item) => item.kind).join(', ')}`);
+  }
   await page.waitForTimeout(800);
 
   const idle = await collect(page, async () => {
@@ -110,22 +154,30 @@ async function measure(page, url) {
     );
   });
 
+  const arcBefore = await page.evaluate(() => window.__ecobiteWorld.getCameraState().greatCircleArcRad);
   const pan = await collect(page, async () => {
     await page.evaluate(
-      (frames) =>
+      ({ frames, stepDeg }) =>
         new Promise((resolve) => {
           let n = 0;
           const step = () => {
-            window.__ecobiteWorld.panBy(16, 7);
+            window.__ecobiteWorld.panGreatCircleDeg(stepDeg.east, stepDeg.north);
             n += 1;
             if (n >= frames) resolve();
             else requestAnimationFrame(step);
           };
           requestAnimationFrame(step);
         }),
-      PAN_FRAMES,
+      { frames: PAN_FRAMES, stepDeg: PAN_STEP_DEG },
     );
   });
+  const panArcRad =
+    (await page.evaluate(() => window.__ecobiteWorld.getCameraState().greatCircleArcRad)) - arcBefore;
+  if (!(panArcRad >= PAN_ARC_RAD * 0.98)) {
+    throw new Error(
+      `Pan run travelled ${panArcRad.toFixed(3)} rad of arc, expected ${PAN_ARC_RAD.toFixed(3)}: the pan phase is not panning.`,
+    );
+  }
 
   const counts = await page.evaluate(() => ({
     animals: window.__ecobiteWorld.animalCount,
@@ -138,6 +190,7 @@ async function measure(page, url) {
   return {
     idle: reportBlock('idle', idle),
     pan: reportBlock('pan', pan),
+    panArcRad: Math.round(panArcRad * 1000) / 1000,
     counts,
   };
 }
@@ -201,6 +254,7 @@ try {
       `pan js p95 [${nums(repeats, 'pan', 'jsMs', 'p95')}] best ${gated.pan.jsMsP95}`,
       `pan snap p50 [${nums(repeats, 'pan', 'snapMs', 'p50')}] median ${gated.pan.snapMsP50}`,
       `pan snap p95 [${nums(repeats, 'pan', 'snapMs', 'p95')}] best ${gated.pan.snapMsP95}`,
+      `pan frames ${PAN_FRAMES} arc rad [${repeats.map((r) => r.panArcRad).join(', ')}]`,
     ].join('; '),
   );
   if (violations.length > 0) {

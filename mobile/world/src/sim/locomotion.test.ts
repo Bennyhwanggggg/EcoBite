@@ -7,6 +7,7 @@ import {
   getSpeciesLocomotionProfile,
   INLAND_LOCOMOTION_SPECIES,
   isLocomotionSpeciesId,
+  LOCOMOTION_MEDIA,
   LOCOMOTION_SPECIES_IDS,
   MARINE_LOCOMOTION_SPECIES,
   METERS_PER_RENDER_UNIT,
@@ -16,18 +17,21 @@ import {
   renderSpeedToMetersPerSec,
   simSpeedToMetersPerSec,
   SPECIES_LOCOMOTION_PROFILES,
+  speciesSpeedCeilingMps,
+  speciesStrideAverageSpeedCeilingMps,
   stepHeadingAndBank,
   stepSprintStamina,
   stepStrideAnimationPhase,
 } from './locomotion';
 import { ANIMAL_SPECIES } from './species';
+import { BIOME_TYPES } from './types';
 
 describe('species locomotion profiles & physical scale calibration', () => {
-  it('covers all 23 unique canonical inland + marine species and every current ANIMAL_SPECIES entry', () => {
+  it('covers the 23 founding inland and marine species, the 13 newer land animals, and every ANIMAL_SPECIES entry', () => {
     expect(INLAND_LOCOMOTION_SPECIES).toHaveLength(11);
     expect(MARINE_LOCOMOTION_SPECIES).toHaveLength(12);
-    expect(LOCOMOTION_SPECIES_IDS).toHaveLength(23);
-    expect(new Set(LOCOMOTION_SPECIES_IDS).size).toBe(23);
+    expect(LOCOMOTION_SPECIES_IDS).toHaveLength(36);
+    expect(new Set(LOCOMOTION_SPECIES_IDS).size).toBe(36);
 
     for (const id of ANIMAL_SPECIES) {
       expect(isLocomotionSpeciesId(id)).toBe(true);
@@ -418,5 +422,116 @@ describe('intermittent duty cycles, sprint stamina, turn inertia, and stride pha
       locoPhase = next.locoPhase;
       idlePhase = next.idlePhase;
     }
+  });
+});
+
+describe('the fastest a species can move', () => {
+  const STATES = ['idle', 'wander', 'forage', 'eat', 'flee', 'hunt', 'mate', 'fly', 'swim', 'dying'];
+  // The fastest individual at its most active hour, values far outside any range, an ordinary animal, the slowest.
+  const INDIVIDUALS = [
+    { individualSpeedScale: 1.2, juvenileScale: 1.1, dielActivityMultiplier: 1.35 },
+    { individualSpeedScale: 5, juvenileScale: 5, dielActivityMultiplier: 5 },
+    { individualSpeedScale: 1, juvenileScale: 1, dielActivityMultiplier: 1 },
+    { individualSpeedScale: 0.82, juvenileScale: 0.5, dielActivityMultiplier: 0.35 },
+  ];
+  // The top of a hop, and the top of a bell pulse (0.55 pulses a second), among other moments.
+  const STRIDE_PHASES = [Math.PI / 2, 0, 1, 4];
+  const TIMES = [0.25 / 0.55, 0, 0.9, 2.3, 5.1, 11.7];
+
+  it('knows every biome of the simulation', () => {
+    for (const biome of BIOME_TYPES) expect(LOCOMOTION_MEDIA).toContain(biome);
+  });
+
+  it('is never passed, and is reached, in any state, on any ground or water, at any point of a stride', () => {
+    for (const speciesId of LOCOMOTION_SPECIES_IDS) {
+      const ceiling = speciesSpeedCeilingMps(speciesId);
+      let fastest = 0;
+      let where = '';
+      for (const behaviorState of STATES) {
+        for (const biome of LOCOMOTION_MEDIA) {
+          for (const flags of [0, 1, 2, 3, 4, 5, 6, 7]) {
+            const airborne = (flags & 1) !== 0;
+            const nearHazard = (flags & 2) !== 0;
+            const exhausted = (flags & 4) !== 0;
+            for (const individual of INDIVIDUALS) {
+              for (const locoPhase of STRIDE_PHASES) {
+                for (const simTime of TIMES) {
+                  const { speedMps } = computeTargetSpeedMps(speciesId, {
+                    behaviorState,
+                    biome,
+                    airborne,
+                    nearHazard,
+                    exhausted,
+                    locoPhase,
+                    simTime,
+                    entityPhaseSeed: 0,
+                    slope: 0,
+                    ...individual,
+                  });
+                  if (speedMps > fastest) {
+                    fastest = speedMps;
+                    where = `${behaviorState} on ${biome}${airborne ? ', airborne' : ''}`;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      expect(fastest, `${speciesId}, ${where}`).toBeLessThanOrEqual(ceiling * (1 + 1e-9));
+      // The ceiling is the true top, not a loose guess above it.
+      expect(fastest, `${speciesId}, ${where}`).toBeGreaterThan(ceiling * (1 - 1e-6));
+    }
+  });
+
+  it('holds a whole stride to the speed tier figures: a hop or bell pulse surges above them and coasts below', () => {
+    const SAMPLES = 64;
+    for (const speciesId of LOCOMOTION_SPECIES_IDS) {
+      const ceiling = speciesStrideAverageSpeedCeilingMps(speciesId);
+      for (const behaviorState of ['flee', 'hunt', 'mate', 'wander', 'forage']) {
+        for (const biome of LOCOMOTION_MEDIA) {
+          for (const exhausted of [false, true]) {
+            for (const nearHazard of [false, true]) {
+              let sum = 0;
+              for (let k = 0; k < SAMPLES; k += 1) {
+                sum += computeTargetSpeedMps(speciesId, {
+                  behaviorState,
+                  biome,
+                  exhausted,
+                  nearHazard,
+                  airborne: SPECIES_LOCOMOTION_PROFILES[speciesId].gaitStyle === 'avian_flap_soar',
+                  // One whole hop, and one whole bell pulse.
+                  locoPhase: (k / SAMPLES) * Math.PI * 2,
+                  simTime: k / SAMPLES / 0.55,
+                  entityPhaseSeed: 0,
+                  ...INDIVIDUALS[1],
+                }).speedMps;
+              }
+              expect(sum / SAMPLES, `${speciesId} ${behaviorState} on ${biome}`).toBeLessThanOrEqual(
+                ceiling * (1 + 1e-9),
+              );
+            }
+          }
+        }
+      }
+      const surges =
+        SPECIES_LOCOMOTION_PROFILES[speciesId].saltatoryHopper || speciesId === 'moon_jellyfish';
+      if (surges) expect(speciesSpeedCeilingMps(speciesId), speciesId).toBeGreaterThan(ceiling * 1.1);
+      else expect(speciesSpeedCeilingMps(speciesId), speciesId).toBeCloseTo(ceiling, 9);
+    }
+  });
+
+  it('covers a moon jellyfish fleeing in deep water at the top of a bell pulse', () => {
+    const { burst } = SPECIES_LOCOMOTION_PROFILES.moon_jellyfish.speedsMps;
+    const { speedMps } = computeTargetSpeedMps('moon_jellyfish', {
+      behaviorState: 'flee',
+      biome: 'water_deep',
+      individualSpeedScale: 1.2,
+      simTime: 0.25 / 0.55,
+      entityPhaseSeed: 0,
+    });
+    // Its sprint, for the fastest individual, in the water it is quickest in, at the pulse's peak.
+    expect(speedMps).toBeCloseTo(burst * 1.2 * 1.03 * 1.2, 9);
+    expect(speedMps).toBeLessThanOrEqual(speciesSpeedCeilingMps('moon_jellyfish'));
   });
 });

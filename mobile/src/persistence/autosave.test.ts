@@ -223,7 +223,7 @@ describe('single-slot autosave', () => {
     const now = Date.now();
     const save = createEmptyShellSave();
     save.eventLog = {
-      version: 1,
+      version: 2,
       seq: 2,
       readSeq: 1,
       events: [
@@ -258,7 +258,7 @@ describe('single-slot autosave', () => {
     );
     const loaded = await loadShellSave();
     expect(loaded?.callouts).toHaveLength(1);
-    expect(loaded?.eventLog).toEqual({ version: 1, events: [], seq: 0, readSeq: 0 });
+    expect(loaded?.eventLog).toEqual({ version: 2, events: [], seq: 0, readSeq: 0 });
   });
 
   it('tells an empty slot, a damaged save and a storage failure apart', async () => {

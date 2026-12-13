@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
-import { borderWidth, colors, elevation, motion, touch } from '../../theme';
+import { borderWidth, elevation, motion, touch } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import type { IconComponent } from './Button';
 
 type Variant = 'hud' | 'primary';
@@ -20,11 +21,6 @@ type Props = {
   children?: ReactNode;
 };
 
-const ICON_COLOR: Record<Variant, string> = {
-  hud: colors.text.primary,
-  primary: colors.action.primary.label,
-};
-
 /** A round icon-only control. Always needs an accessibility label. */
 export function IconButton({
   icon: Icon,
@@ -37,6 +33,8 @@ export function IconButton({
   style,
   children,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const diameter = Math.max(size, touch.min);
   return (
     <Pressable
@@ -53,31 +51,36 @@ export function IconButton({
         style,
       ]}
     >
-      <Icon size={iconSize} color={ICON_COLOR[variant]} />
+      <Icon
+        size={iconSize}
+        color={variant === 'primary' ? colors.action.primary.label : colors.text.primary}
+      />
       {children}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  hud: {
-    backgroundColor: colors.surface.hud,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.hud,
-    ...elevation.floating,
-  },
-  primary: {
-    backgroundColor: colors.action.primary.face,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.action.primary.border,
-    ...elevation.card,
-  },
-  pressed: {
-    opacity: motion.press.opacity,
-    transform: [{ scale: motion.press.scale }],
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    base: {
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    hud: {
+      backgroundColor: colors.surface.hud,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.hud,
+      ...elevation.floating,
+    },
+    primary: {
+      backgroundColor: colors.action.primary.face,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.action.primary.border,
+      ...elevation.card,
+    },
+    pressed: {
+      opacity: motion.press.opacity,
+      transform: [{ scale: motion.press.scale }],
+    },
+  }),
+);

@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import {
   ANIMAL_SPECIES,
+  breedingIntervalSec,
+  catchUpHeadCount,
   classifySatietyBand,
   createAnimalEntity,
   createSession,
   FIXED_DT,
+  GROWTH_CAPACITY_MARGIN,
+  growthHeadCount,
   preyRefugeCount,
   speciesCarryingCapacity,
   STARVATION_HUNGER_THRESHOLD,
@@ -22,6 +26,10 @@ const NO_MIGRATION = Object.fromEntries(ANIMAL_SPECIES.map((id) => [id, 999])) a
   AnimalSpeciesId,
   number
 >;
+
+// These tests step the simulation flat out, about a minute in all on a slow runner. The
+// test runner gives a file 60 s to report back, so each test hands it a turn when it ends.
+afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 function withAnimals(
   base: GameSession,
@@ -46,6 +54,66 @@ function fed(session: GameSession, speciesId: AnimalSpeciesId): number {
   );
 }
 
+function capacity(session: GameSession, speciesId: AnimalSpeciesId): number {
+  const { state } = session;
+  return speciesCarryingCapacity(
+    speciesId,
+    state.landCover,
+    session.effectiveAttributes,
+    state.pondState,
+    state.marineState,
+    state.floraStands,
+    state.terrain,
+  );
+}
+
+const POOR_DIET = { landIntensity: 0.9, waterDemand: 0.4, trophicPressure: 0.9, pollution: 0.7, recovery: 0, energy: 0.5 };
+const RICH_DIET = { landIntensity: 0, waterDemand: 0.4, trophicPressure: 0, pollution: 0, recovery: 1, energy: 0.5 };
+
+/**
+ * The same world with its diet set, between a poor one and a rich one, so that the habitat
+ * feeds exactly `target` of a species. Plants and ground move the capacity as a world
+ * plays, so a test that needs it held calls this before every step.
+ */
+function withCapacity(session: GameSession, speciesId: AnimalSpeciesId, target: number): GameSession {
+  const at = (t: number): GameSession => {
+    const diet = Object.fromEntries(
+      Object.entries(POOR_DIET).map(([key, poor]) => [
+        key,
+        poor + (RICH_DIET[key as keyof typeof RICH_DIET] - poor) * t,
+      ]),
+    ) as GameSession['attributes'];
+    return { ...session, attributes: diet, effectiveAttributes: diet };
+  };
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 30; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (capacity(at(mid), speciesId) < target) lo = mid;
+    else hi = mid;
+  }
+  const held = at((lo + hi) / 2);
+  expect(capacity(held, speciesId), `${speciesId} capacity held`).toBeCloseTo(target, 3);
+  return held;
+}
+
+/** Play with the capacity of one species held at `target`. */
+function playAtCapacity(
+  start: GameSession,
+  speciesId: AnimalSpeciesId,
+  target: number,
+  seconds: number,
+): GameSession {
+  let session = start;
+  for (let i = 0; i < seconds / FIXED_DT; i += 1) {
+    session = step(withCapacity(session, speciesId, target));
+  }
+  return session;
+}
+
+/** The same turn for the runner inside a test that plays through minutes. */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 function landTile(session: GameSession) {
   return session.state.terrain.tiles.find((t) => t.biome === 'grass' && t.elevation > 0.3)!;
 }
@@ -63,27 +131,117 @@ describe('what a habitat feeds', () => {
     expect([0, 1.9, 3.2, 5, 7.6, 15, 60].map(preyRefugeCount)).toEqual([2, 2, 2, 4, 6, 12, 32]);
   });
 
+  it('adds an animal only with a tenth of an animal of capacity to spare, and changes no other head-count', () => {
+    expect(GROWTH_CAPACITY_MARGIN).toBe(0.1);
+    // A capacity that sits on a rounding edge: what the habitat feeds moves with it, and
+    // the head-count a species can be added to does not.
+    expect([1.49, 1.51, 1.59].map(sustainableHeadCount)).toEqual([1, 2, 2]);
+    expect([1.49, 1.51, 1.59, 1.61].map(growthHeadCount)).toEqual([1, 1, 1, 2]);
+    expect([8.42, 8.5, 8.59, 8.61].map(growthHeadCount)).toEqual([8, 8, 8, 9]);
+    expect([0.44, 0.59, 0.61, 60].map(growthHeadCount)).toEqual([0, 0, 1, 40]);
+    for (let c = 0; c < 45; c += 0.01) {
+      expect(growthHeadCount(c)).toBeLessThanOrEqual(sustainableHeadCount(c));
+      expect(sustainableHeadCount(c) - growthHeadCount(c)).toBeLessThanOrEqual(1);
+      // An animal added at this capacity is not starved by a capacity up to the margin lower.
+      expect(growthHeadCount(c)).toBeLessThanOrEqual(sustainableHeadCount(c - GROWTH_CAPACITY_MARGIN + 1e-9));
+    }
+  });
+
+  it('settles a species while away by the same two numbers: it loses the excess, and gains only with capacity to spare', () => {
+    // The mouse on the edge: one animal at 1.51 gets no mate, so none starves at 1.49.
+    expect(catchUpHeadCount(1, 1.51)).toBe(1);
+    expect(catchUpHeadCount(1, 1.49)).toBe(1);
+    expect(catchUpHeadCount(1, 1.61)).toBe(2);
+    // The ninth bird: eight at 8.50 stay eight, and nine at 8.50 are all fed.
+    expect(catchUpHeadCount(8, 8.5)).toBe(8);
+    expect(catchUpHeadCount(9, 8.5)).toBe(9);
+    expect(catchUpHeadCount(9, 8.42)).toBe(8);
+    // An empty patch, and a herd beyond what the habitat feeds.
+    expect([0.55, 0.61, 1.55, 1.61, 2.61, 7.61].map((c) => catchUpHeadCount(0, c))).toEqual([0, 1, 1, 2, 3, 8]);
+    expect([0.2, 2.4, 2.55, 2.61].map((c) => catchUpHeadCount(9, c))).toEqual([0, 2, 3, 3]);
+
+    for (let c = 0; c < 45; c += 0.01) {
+      for (const count of [0, 1, 2, 3, 7, 40]) {
+        const settled = catchUpHeadCount(count, c);
+        expect(settled, `${count} at ${c}`).toBeLessThanOrEqual(Math.max(count, sustainableHeadCount(c)));
+        // It gains exactly where play would add an animal, and loses exactly the excess.
+        expect(settled > count, `${count} at ${c}`).toBe(count < growthHeadCount(c));
+        expect(settled < count, `${count} at ${c}`).toBe(count > sustainableHeadCount(c));
+        // Where it has settled it stays, however many steps the time away is cut into.
+        expect(catchUpHeadCount(settled, c), `${count} at ${c}`).toBe(settled);
+      }
+    }
+  });
+
+  it('lets a pair breed only once the capacity is past the margin, and no further than it feeds', async () => {
+    const base = createSession(20261128);
+    const tile = landTile(base);
+    // Five rabbits, fed and ready to mate, side by side, with no migrant due.
+    const rabbits = [0, 1, 2, 3, 4].map((i) =>
+      createAnimalEntity({
+        id: `rabbit-${i}`,
+        speciesId: 'rabbit',
+        x: tile.x + (i % 3) * 0.4,
+        z: tile.z + Math.floor(i / 3) * 0.4,
+        terrain: base.state.terrain,
+        hunger: 0.2,
+        sex: i % 2 === 0 ? 'female' : 'male',
+        reproductiveUrge: 1,
+        mateCooldownTimer: 0,
+      }),
+    );
+    const herd = withAnimals(base, rabbits);
+
+    // At 5.55 the habitat feeds six, and a sixth born now would starve at 5.49. However long
+    // the herd waits there, longer than its breeding interval, no sixth is born.
+    const interval = breedingIntervalSec('rabbit');
+    const onTheEdge = playAtCapacity(herd, 'rabbit', 5.55, interval + 20);
+    expect(fed(withCapacity(onTheEdge, 'rabbit', 5.55), 'rabbit')).toBe(6);
+    expect(count(onTheEdge, 'rabbit')).toBe(5);
+    await breathe();
+
+    // Past the margin there is room for a sixth. The place stands open for the breeding
+    // interval first, then the sixth is born, and it is the last.
+    const waiting = playAtCapacity(onTheEdge, 'rabbit', 5.65, interval - 2);
+    expect(count(waiting, 'rabbit')).toBe(5);
+    await breathe();
+    const pastTheMargin = playAtCapacity(waiting, 'rabbit', 5.65, 40);
+    expect(count(pastTheMargin, 'rabbit')).toBe(6);
+    const born = pastTheMargin.state.entities.filter(
+      (e) => e.speciesId === 'rabbit' && !rabbits.some((r) => r.id === e.id),
+    );
+    expect(born).toHaveLength(1);
+
+    // Back on the edge all six are still fed: losing an animal reads the rounded capacity.
+    const back = playAtCapacity(pastTheMargin, 'rabbit', 5.55, 60);
+    expect(count(back, 'rabbit')).toBe(6);
+    for (const e of back.state.entities.filter((e) => e.speciesId === 'rabbit')) {
+      expect(e.health, e.id).toBe(1);
+      expect(e.hunger, e.id).toBeLessThanOrEqual(SUBSISTENCE_HUNGER + 1e-9);
+    }
+  });
+
   it('keeps a predator with nothing to hunt lean but alive while its species is within what the habitat feeds', () => {
     const base = createSession(20261128);
-    expect(fed(base, 'fox')).toBeGreaterThanOrEqual(2);
+    expect(fed(base, 'wolf')).toBeGreaterThanOrEqual(2);
     const tile = landTile(base);
     let session = withAnimals(base, [
-      createAnimalEntity({ id: 'fox-alone', speciesId: 'fox', x: tile.x, z: tile.z, terrain: base.state.terrain, hunger: 0.3 }),
+      createAnimalEntity({ id: 'wolf-alone', speciesId: 'wolf', x: tile.x, z: tile.z, terrain: base.state.terrain, hunger: 0.3 }),
     ]);
 
     let highest = 0;
-    // Three minutes. On the old rules a fox that caught nothing was dead in about two.
+    // Three minutes. On the old rules a wolf that caught nothing was dead in about two.
     for (let i = 0; i < 180 / FIXED_DT; i += 1) {
       session = step(session);
       highest = Math.max(highest, session.state.entities[0]?.hunger ?? 1);
     }
-    const fox = session.state.entities.find((e) => e.id === 'fox-alone')!;
-    expect(fox).toBeDefined();
-    expect(fox.health).toBe(1);
-    expect(fox.hunger).toBeCloseTo(SUBSISTENCE_HUNGER, 6);
+    const wolf = session.state.entities.find((e) => e.id === 'wolf-alone')!;
+    expect(wolf).toBeDefined();
+    expect(wolf.health).toBe(1);
+    expect(wolf.hunger).toBeCloseTo(SUBSISTENCE_HUNGER, 6);
     expect(highest).toBeLessThan(STARVATION_HUNGER_THRESHOLD);
     // Still hungry enough to hunt the moment prey is there.
-    expect(classifySatietyBand(fox.hunger)).toBe('Hungry');
+    expect(classifySatietyBand(wolf.hunger)).toBe('Hungry');
   });
 
   it('starves exactly the animals a habitat cannot feed, and never touches the health of the rest', () => {
@@ -145,7 +303,68 @@ describe('what a habitat feeds', () => {
     // One more rabbit in the patch and the same wolf takes the one beside it.
     const common = step(withAnimals(base, [wolf, rabbit, ...herd]));
     expect(common.state.entities.find((e) => e.id === 'rabbit')).toBeUndefined();
-    expect(common.state.entities.find((e) => e.id === 'wolf')!.hunger).toBeLessThan(0.2);
+    // It eats the kill where it fell, and is fed as it eats.
+    const feeding = common.state.entities.find((e) => e.id === 'wolf')!;
+    expect(feeding.state).toBe('eat');
+    expect(feeding.mealRemaining).toBeGreaterThan(0.7);
+    let fedSession = common;
+    for (let i = 0; i < 13 / FIXED_DT; i += 1) fedSession = step(fedSession);
+    expect(fedSession.state.entities.find((e) => e.id === 'wolf')!.hunger).toBeLessThan(0.2);
+  });
+});
+
+describe('the wait before a birth', () => {
+  it('counts how long a species has had room for one more, and starts again when a hunter takes one', () => {
+    const base = createSession(31);
+    const tile = landTile(base);
+    const interval = breedingIntervalSec('rabbit');
+    // A habitat that feeds ten rabbits and keeps eight as a refuge, holding nine: one place
+    // is open and one rabbit can be hunted. The wolf is touching that one.
+    const held = withCapacity(base, 'rabbit', 9.7);
+    expect(fed(held, 'rabbit')).toBe(10);
+    const wolf = createAnimalEntity({ id: 'wolf', speciesId: 'wolf', x: tile.x, z: tile.z, terrain: base.state.terrain, hunger: 0.2 });
+    const rabbit = createAnimalEntity({ id: 'rabbit', speciesId: 'rabbit', x: tile.x + 0.3, z: tile.z, terrain: base.state.terrain, hunger: 0.2 });
+    const herd = herdAboveRefuge(held, 'rabbit', tile);
+    expect(herd).toHaveLength(8);
+    let session = withAnimals(held, [wolf, rabbit, ...herd]);
+
+    // The place stands open, and the wait counts up, to the interval and no further. The
+    // wolf is fed and leaves the rabbit alone.
+    session = playAtCapacity(session, 'rabbit', 9.7, 10);
+    expect(session.state.recruitTimers?.rabbit).toBeCloseTo(10, 1);
+    session = { ...session, state: { ...session.state, recruitTimers: { ...session.state.recruitTimers, rabbit: interval - 1 } } };
+    session = playAtCapacity(session, 'rabbit', 9.7, 3);
+    expect(count(session, 'rabbit')).toBeGreaterThanOrEqual(9);
+    const waited = session.state.recruitTimers?.rabbit ?? 0;
+    // Either it reached the interval and stopped there, or a kit was born and it began again.
+    if (count(session, 'rabbit') === 9) expect(waited).toBe(interval);
+    else expect(waited).toBeLessThan(5);
+
+    // The wolf, hungry now, takes the rabbit beside it. The wait starts again from nothing,
+    // however long the place had stood open, so no birth can follow the kill closely.
+    const ready = {
+      ...session,
+      state: {
+        ...session.state,
+        entities: [
+          { ...wolf, hunger: 0.8 },
+          rabbit,
+          ...herd,
+        ],
+        recruitTimers: { ...session.state.recruitTimers, rabbit: interval },
+      },
+    };
+    const killed = step(withCapacity(ready, 'rabbit', 9.7));
+    expect(killed.state.entities.find((e) => e.id === 'rabbit')).toBeUndefined();
+    expect(killed.state.recruitTimers?.rabbit).toBe(0);
+    const later = playAtCapacity(killed, 'rabbit', 9.7, 20);
+    expect(count(later, 'rabbit')).toBe(8);
+    expect(later.state.recruitTimers?.rabbit).toBeCloseTo(20, 1);
+
+    // A species with no room has nothing to wait for.
+    const full = step(withCapacity(withAnimals(held, [rabbit, ...herd]), 'rabbit', 8.7));
+    expect(fed(full, 'rabbit')).toBe(9);
+    expect(full.state.recruitTimers?.rabbit).toBe(0);
   });
 });
 
@@ -180,6 +399,41 @@ describe('recolonisation from beyond the patch', () => {
       expect(new Set(cohort.map((e) => e.sex)).size, id).toBe(2);
     }
     expect(pairs).toBeGreaterThanOrEqual(20);
+  });
+
+  it('sends a lone animal its mate only once the capacity is past the margin', () => {
+    const base = createSession(20261128);
+    const tile = landTile(base);
+    const wolf = createAnimalEntity({
+      id: 'wolf-alone',
+      speciesId: 'wolf',
+      x: tile.x,
+      z: tile.z,
+      terrain: base.state.terrain,
+      hunger: 0.3,
+      sex: 'male',
+    });
+    const onlyWolves = Object.fromEntries(
+      ANIMAL_SPECIES.map((id) => [id, id === 'wolf' ? 0 : 999]),
+    );
+    const alone = withAnimals(base, [wolf], onlyWolves);
+
+    // At 1.55 the habitat feeds two wolves, and a mate that came now would starve at 1.49.
+    const onTheEdge = playAtCapacity(alone, 'wolf', 1.55, 40);
+    expect(fed(withCapacity(onTheEdge, 'wolf', 1.55), 'wolf')).toBe(2);
+    expect(count(onTheEdge, 'wolf')).toBe(1);
+
+    // Past the margin she comes, after the 10.8 seconds a species first owed a migrant waits.
+    const waiting = playAtCapacity(onTheEdge, 'wolf', 1.65, 10);
+    expect(count(waiting, 'wolf')).toBe(1);
+    const pastTheMargin = playAtCapacity(waiting, 'wolf', 1.65, 2);
+    const wolves = (session: GameSession) => session.state.entities.filter((e) => e.speciesId === 'wolf');
+    expect(wolves(pastTheMargin).map((e) => e.sex).sort()).toEqual(['female', 'male']);
+
+    // Back on the edge the pair are both fed.
+    const back = playAtCapacity(pastTheMargin, 'wolf', 1.55, 60);
+    expect(count(back, 'wolf')).toBe(2);
+    for (const e of wolves(back)) expect(e.health, e.id).toBe(1);
   });
 
   it('sends the missing sex to a species that cannot breed, and no one to a species that can', () => {

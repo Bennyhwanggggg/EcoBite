@@ -1,7 +1,7 @@
 import React from 'react';
 import type { WebViewMessageEvent } from 'react-native-webview';
 
-import type { MockAppStateController } from './mobileTestHarness';
+import { MockAppearanceController, type MockAppStateController } from './mobileTestHarness';
 
 export type MockWebViewControl = {
   injectedScripts: string[];
@@ -10,7 +10,12 @@ export type MockWebViewControl = {
   triggerLoadEnd: () => void;
   triggerError: () => void;
   triggerProcessTerminate: () => void;
+  triggerRenderProcessGone: () => void;
   reloadCalls: number;
+  /** Times the world page was mounted with its inlined HTML. */
+  documentLoads: number;
+  /** HTML supplied each time the world page mounted. */
+  htmlLoads: string[];
   reset: () => void;
 };
 
@@ -19,6 +24,7 @@ export function createMockWebViewControl(): MockWebViewControl {
   let latestOnLoadEnd: (() => void) | undefined;
   let latestOnError: (() => void) | undefined;
   let latestOnTerminate: (() => void) | undefined;
+  let latestOnRenderGone: (() => void) | undefined;
 
   const ctrl: MockWebViewControl & {
     __bindHandlers: (handlers: {
@@ -26,16 +32,20 @@ export function createMockWebViewControl(): MockWebViewControl {
       onLoadEnd?: () => void;
       onError?: () => void;
       onContentProcessDidTerminate?: () => void;
+      onRenderProcessGone?: () => void;
     }) => void;
   } = {
     injectedScripts: [],
     throwOnInject: false,
     reloadCalls: 0,
+    documentLoads: 0,
+    htmlLoads: [],
     __bindHandlers(handlers) {
       latestOnMessage = handlers.onMessage;
       latestOnLoadEnd = handlers.onLoadEnd;
       latestOnError = handlers.onError;
       latestOnTerminate = handlers.onContentProcessDidTerminate;
+      latestOnRenderGone = handlers.onRenderProcessGone;
     },
     emitMessageToShell(rawPayload: unknown) {
       const data =
@@ -53,17 +63,43 @@ export function createMockWebViewControl(): MockWebViewControl {
     triggerProcessTerminate() {
       latestOnTerminate?.();
     },
+    triggerRenderProcessGone() {
+      latestOnRenderGone?.();
+    },
     reset() {
       ctrl.injectedScripts.length = 0;
       ctrl.throwOnInject = false;
       ctrl.reloadCalls = 0;
+      ctrl.documentLoads = 0;
+      ctrl.htmlLoads.length = 0;
     },
   };
 
   return ctrl;
 }
 
-export function buildReactNativeMockModule(appState: MockAppStateController) {
+type MockStyle = Record<string, unknown>;
+
+/** Resolves a React Native `style` prop (object, array, or pressed-state function) to one object. */
+function flattenMockStyle(style: unknown): MockStyle {
+  if (typeof style === 'function') {
+    return flattenMockStyle((style as (state: { pressed: boolean }) => unknown)({ pressed: false }));
+  }
+  if (Array.isArray(style)) {
+    return style.reduce<MockStyle>((acc, part) => ({ ...acc, ...flattenMockStyle(part) }), {});
+  }
+  return style && typeof style === 'object' ? (style as MockStyle) : {};
+}
+
+function colorAttr(style: unknown, key: 'backgroundColor' | 'color'): string | undefined {
+  const value = flattenMockStyle(style)[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+export function buildReactNativeMockModule(
+  appState: MockAppStateController,
+  appearance: MockAppearanceController = new MockAppearanceController(),
+) {
   const View = React.forwardRef<
     HTMLDivElement,
     {
@@ -82,6 +118,8 @@ export function buildReactNativeMockModule(appState: MockAppStateController) {
         'aria-label': props.accessibilityLabel,
         role: props.accessibilityRole,
         'data-pointer-events': props.pointerEvents as string | undefined,
+        // The fill a view is painted with, so tests can tell which theme drew it.
+        'data-bg': colorAttr(props.style, 'backgroundColor'),
       },
       props.children as React.ReactNode,
     );
@@ -90,11 +128,17 @@ export function buildReactNativeMockModule(appState: MockAppStateController) {
   const Text = ({
     children,
     accessibilityLabel,
+    style,
   }: {
     children?: React.ReactNode;
     accessibilityLabel?: string;
+    style?: unknown;
   } & Record<string, unknown>) =>
-    React.createElement('span', { 'aria-label': accessibilityLabel }, children);
+    React.createElement(
+      'span',
+      { 'aria-label': accessibilityLabel, 'data-color': colorAttr(style, 'color') },
+      children,
+    );
 
   const Pressable = ({
     children,
@@ -102,12 +146,16 @@ export function buildReactNativeMockModule(appState: MockAppStateController) {
     disabled,
     accessibilityLabel,
     accessibilityRole,
+    accessibilityState,
+    style,
   }: {
     children?: React.ReactNode | ((state: { pressed: boolean }) => React.ReactNode);
     onPress?: () => void;
     disabled?: boolean;
     accessibilityLabel?: string;
     accessibilityRole?: string;
+    accessibilityState?: { checked?: boolean; selected?: boolean };
+    style?: unknown;
   } & Record<string, unknown>) =>
     React.createElement(
       'button',
@@ -115,6 +163,9 @@ export function buildReactNativeMockModule(appState: MockAppStateController) {
         type: 'button',
         disabled: Boolean(disabled),
         'aria-label': accessibilityLabel,
+        'aria-checked': accessibilityState?.checked,
+        'aria-selected': accessibilityState?.selected,
+        'data-bg': colorAttr(style, 'backgroundColor'),
         role: accessibilityRole ?? 'button',
         onClick: (ev: React.MouseEvent) => {
           ev.stopPropagation();
@@ -206,6 +257,7 @@ export function buildReactNativeMockModule(appState: MockAppStateController) {
     AppState: appState,
     // Matches the 430x932 phone the WebGL journeys drive.
     useWindowDimensions: () => ({ width: 430, height: 932, scale: 3, fontScale: 1 }),
+    useColorScheme: () => React.useSyncExternalStore(appearance.subscribe, appearance.getScheme),
     Platform: { OS: 'ios', select: <T,>(obj: { ios?: T; default?: T }) => obj.ios ?? obj.default },
   };
 }
@@ -218,6 +270,8 @@ export function buildMockWebViewComponent(webViewCtrl: MockWebViewControl) {
       onLoadEnd?: () => void;
       onError?: () => void;
       onContentProcessDidTerminate?: () => void;
+      onRenderProcessGone?: () => void;
+      source?: { html?: string };
     } & Record<string, unknown>
   >(function MockRNWebViewImpl(props, ref) {
     (
@@ -225,6 +279,12 @@ export function buildMockWebViewComponent(webViewCtrl: MockWebViewControl) {
         __bindHandlers: (p: typeof props) => void;
       }
     ).__bindHandlers(props);
+
+    React.useEffect(() => {
+      webViewCtrl.documentLoads += 1;
+      const html = (props.source as { html?: unknown } | undefined)?.html;
+      if (typeof html === 'string') webViewCtrl.htmlLoads.push(html);
+    }, [props.source]);
 
     React.useImperativeHandle(ref, () => ({
       injectJavaScript: (script: string) => {

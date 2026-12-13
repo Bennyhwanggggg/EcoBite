@@ -8,63 +8,15 @@ import {
   attachSprawledLimbs,
   loftedGeo,
 } from './rigHelpers';
+import type { LandFaunaId } from '../../sim/landFauna/ids';
 import { addPart, markRestRot, type ModelResourcePool, type RigDraft } from './rigTypes';
 
 /**
- * Thirteen land animals sculpted to the standard of the first five mammals: a lofted torso,
- * a separate head with eyes, nose and ears, jointed legs, and the features each species is
- * known by. The research behind them is in `docs/land-animal-species.md`.
+ * Rigs for the thirteen land animals added after the first five, sculpted to the same
+ * standard: a lofted torso, a separate head with eyes, nose and ears, jointed legs, and the
+ * features each species is known by. The research behind them is in
+ * `docs/land-animal-species.md`.
  */
-export const LAND_FAUNA_IDS = [
-  'mouse',
-  'squirrel',
-  'marmot',
-  'hedgehog',
-  'stoat',
-  'badger',
-  'wolverine',
-  'lynx',
-  'boar',
-  'ibex',
-  'bison',
-  'tortoise',
-  'adder',
-] as const;
-
-export type LandFaunaId = (typeof LAND_FAUNA_IDS)[number];
-
-export type LandFaunaModelSpec = {
-  id: LandFaunaId;
-  displayName: string;
-  scientificName: string;
-  /** Head and body length of a typical adult, in metres. */
-  bodyLengthMeters: number;
-  /** Model scale on the sphere, compressed the way the existing cast is. */
-  renderScale: number;
-};
-
-export const LAND_FAUNA_MODELS: Record<LandFaunaId, LandFaunaModelSpec> = {
-  mouse: { id: 'mouse', displayName: 'Wood Mouse', scientificName: 'Apodemus sylvaticus', bodyLengthMeters: 0.09, renderScale: 0.82 },
-  squirrel: { id: 'squirrel', displayName: 'Red Squirrel', scientificName: 'Sciurus vulgaris', bodyLengthMeters: 0.22, renderScale: 0.98 },
-  marmot: { id: 'marmot', displayName: 'Alpine Marmot', scientificName: 'Marmota marmota', bodyLengthMeters: 0.5, renderScale: 1.2 },
-  hedgehog: { id: 'hedgehog', displayName: 'European Hedgehog', scientificName: 'Erinaceus europaeus', bodyLengthMeters: 0.25, renderScale: 1.0 },
-  stoat: { id: 'stoat', displayName: 'Stoat', scientificName: 'Mustela erminea', bodyLengthMeters: 0.28, renderScale: 1.0 },
-  badger: { id: 'badger', displayName: 'European Badger', scientificName: 'Meles meles', bodyLengthMeters: 0.75, renderScale: 1.46 },
-  wolverine: { id: 'wolverine', displayName: 'Wolverine', scientificName: 'Gulo gulo', bodyLengthMeters: 0.85, renderScale: 1.54 },
-  lynx: { id: 'lynx', displayName: 'Eurasian Lynx', scientificName: 'Lynx lynx', bodyLengthMeters: 1.0, renderScale: 1.62 },
-  boar: { id: 'boar', displayName: 'Wild Boar', scientificName: 'Sus scrofa', bodyLengthMeters: 1.5, renderScale: 1.86 },
-  ibex: { id: 'ibex', displayName: 'Alpine Ibex', scientificName: 'Capra ibex', bodyLengthMeters: 1.4, renderScale: 1.84 },
-  bison: { id: 'bison', displayName: 'European Bison', scientificName: 'Bison bonasus', bodyLengthMeters: 2.9, renderScale: 2.36 },
-  tortoise: { id: 'tortoise', displayName: "Hermann's Tortoise", scientificName: 'Testudo hermanni', bodyLengthMeters: 0.18, renderScale: 0.96 },
-  adder: { id: 'adder', displayName: 'Common Adder', scientificName: 'Vipera berus', bodyLengthMeters: 0.6, renderScale: 0.74 },
-};
-
-const LAND_FAUNA_SET = new Set<string>(LAND_FAUNA_IDS);
-
-export function isLandFaunaId(id: string): id is LandFaunaId {
-  return LAND_FAUNA_SET.has(id);
-}
-
 const HALF_PI = Math.PI / 2;
 
 export function buildLandFauna(

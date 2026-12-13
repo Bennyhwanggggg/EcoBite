@@ -1,4 +1,6 @@
 import type { AttributeVector } from '../attributes/types';
+import type { AnimalActivity } from './behaviour';
+import type { PlayerLayer } from './playerLayer';
 import type {
   AnimalSpeciesId,
   FloraChannelId,
@@ -30,6 +32,7 @@ export const TEMPERATE_TREE_SPECIES = [
   'common_alder',
   'white_willow',
   'rowan',
+  'crab_apple',
 ] as const;
 
 export const ASIAN_TREE_SPECIES = [
@@ -46,6 +49,7 @@ export const SHRUB_SPECIES = [
   'japanese_camellia',
   'satsuki_azalea',
   'bigleaf_hydrangea',
+  'bramble',
 ] as const;
 
 export const FLOWER_SPECIES = [
@@ -321,6 +325,14 @@ export type SerializedFloraStand = {
   age?: number;
 };
 
+/**
+ * Where a patch stands with its top-up of fruiting plants. `gaveWay` counts the established
+ * plants that have given a place to a sprout, never more than `FOOD_PLANT_FLOOR` in
+ * `flora.ts`. `complete` is set once the patch has held that many fruiting plants, and the
+ * top-up plants nothing after that.
+ */
+export type FoodPlantTopUp = { gaveWay: number; complete: boolean };
+
 export const BIOME_TYPES = [
   'water_deep',
   'water_shallow',
@@ -490,6 +502,43 @@ export type AnimalEntity = {
   sprintExhausted?: boolean;
   /** Deterministic per-individual phase offset in [0, 2π) for intermittent bouts. */
   phaseSeed?: number;
+  /** What it is doing, for the inspect card and the renderer's poses. */
+  activity?: AnimalActivity;
+  /** The predator it is running from. */
+  threatId?: string | null;
+  /** Seconds it keeps running after it last saw that predator. */
+  fleeTimer?: number;
+  /** Seconds since it noticed the prey it is after. */
+  chaseTimer?: number;
+  /** Distance to that prey when it last looked, in simulation units. */
+  chaseLastDist?: number;
+  /** Seconds until it will hunt again after a hunt that failed. */
+  huntRestTimer?: number;
+  /** Seconds left of digesting a kill. Its hunger does not rise until this runs out. */
+  digestTimer?: number;
+  /** Satiety still to be eaten from the kill it is feeding on. */
+  mealRemaining?: number;
+  /** The plant it is walking to or eating. Null with `forageTileIdx` set means the turf of that tile. */
+  forageStandId?: string | null;
+  /** Tile of the plant or turf it is foraging on, or -1. */
+  forageTileIdx?: number;
+  /** Seconds spent getting to that food. Negative while it waits to pick another. */
+  forageTimer?: number;
+};
+
+/** What is left of a kill while the predator eats it. Drawn in place and gone when eaten. */
+export type Carcass = {
+  id: string;
+  speciesId: AnimalSpeciesId;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  scale: number;
+  /** Seconds until it is gone. */
+  ttl: number;
+  /** Seconds it started with. */
+  duration: number;
 };
 
 export type PopulationStock = {
@@ -523,6 +572,8 @@ export type EcosystemState = {
   entities: AnimalEntity[];
   terrain: TerrainGrid;
   floraStands: FloraStand[];
+  /** Kills being eaten. Absent on worlds saved before hunting left remains. */
+  carcasses?: Carcass[];
   pondState: PondWaterState;
   marineState: MarineWaterState;
   tileMicroclimates: TileMicroclimate[];
@@ -536,6 +587,18 @@ export type EcosystemState = {
   nextFloraSeq: number;
   rngState: number;
   migrationTimers: Partial<Record<AnimalSpeciesId, number>>;
+  /** Where the patch stands with its top-up of fruiting plants. Absent on older saves. */
+  foodPlantTopUp?: FoodPlantTopUp;
+  /**
+   * Seconds each species has had room for one more animal since it last gained one by a
+   * birth. A birth waits for `breedingIntervalSec`. Absent on older saves, which start at 0.
+   */
+  recruitTimers?: Partial<Record<AnimalSpeciesId, number>>;
+  /**
+   * Species the player has earned, for those that have to be earned
+   * (`RANK_REWARD_LAND_FAUNA`). Absent on a world that has been told of none.
+   */
+  allowedSpecies?: AnimalSpeciesId[];
 };
 
 /** Chart / insights sample emitted on a cadence (pure data for UI workers). */
@@ -561,6 +624,8 @@ export type GameSession = {
   timeAccumulator: number;
   /** Recent samples for growth charts (capped). */
   samples: SimSample[];
+  /** What the player has placed. The step never reads it. See `playerLayer.ts`. */
+  playerLayer?: PlayerLayer;
   version: 1;
 };
 
@@ -568,6 +633,7 @@ export type SerializedEcosystemState = {
   entities?: AnimalEntity[];
   terrain?: SerializedTerrainGrid;
   floraStands?: SerializedFloraStand[];
+  carcasses?: Carcass[];
   pondState?: PondWaterState;
   marineState?: Partial<MarineWaterState>;
   populations: PopulationStock[];
@@ -578,6 +644,11 @@ export type SerializedEcosystemState = {
   nextFloraSeq?: number;
   rngState?: number;
   migrationTimers?: Partial<Record<AnimalSpeciesId, number>>;
+  /** The player's placements. Saved under `state` so older shells pass it through untouched. */
+  playerLayer?: unknown;
+  recruitTimers?: Partial<Record<AnimalSpeciesId, number>>;
+  foodPlantTopUp?: FoodPlantTopUp;
+  allowedSpecies?: string[];
 };
 
 /** Wire / autosave blob — full serializable session without runtime-only fields. */

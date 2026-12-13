@@ -4,8 +4,8 @@
  * From mobile/:
  *   node scripts/world-model-sheet.mjs out.png [species,ids] [pose] [cols] [view]
  *
- * With no species it draws every rig in the simulation. `land-fauna` draws the land
- * animals that are sculpted and not yet species. View is side, top, front or the
+ * With no species it draws every rig in the simulation. `land-fauna` draws the
+ * thirteen newer land animals. View is side, top, front or the
  * default three-quarter. Set CHROME_PATH to use an installed Chrome.
  */
 import { spawn } from 'node:child_process';

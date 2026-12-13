@@ -1,4 +1,4 @@
-import { colors } from './colors';
+import { palette } from './palette';
 
 /** 4pt spacing scale. */
 export const spacing = {
@@ -41,7 +41,8 @@ export type Elevation = {
 
 function shadow(height: number, radius: number, opacity: number, android: number): Elevation {
   return {
-    shadowColor: colors.shadow,
+    // One dark shadow serves both themes.
+    shadowColor: palette.soil900,
     shadowOffset: { width: 0, height },
     shadowOpacity: opacity,
     shadowRadius: radius,
@@ -61,6 +62,8 @@ export const motion = {
   duration: {
     fast: 90,
     base: 160,
+    /** A number counting up or a bar filling, to show what was just earned. */
+    reveal: 700,
   },
   /** Applied while a control is held down. */
   press: {

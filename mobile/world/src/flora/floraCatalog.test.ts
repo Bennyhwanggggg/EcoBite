@@ -41,6 +41,7 @@ describe('EcoBite botanical catalog & procedural 3D flora models', () => {
         'common_alder',
         'white_willow',
         'rowan',
+        'crab_apple',
       ],
       asian_tree: [
         'japanese_maple',
@@ -55,6 +56,7 @@ describe('EcoBite botanical catalog & procedural 3D flora models', () => {
         'japanese_camellia',
         'satsuki_azalea',
         'bigleaf_hydrangea',
+        'bramble',
       ],
       flower: [
         'english_bluebell',

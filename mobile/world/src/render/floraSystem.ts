@@ -16,6 +16,7 @@ import {
   FERN_MOSS_SPECIES,
   FLORA_SPECIES_SPECS,
   FLOWER_SPECIES,
+  FOOD_PLANT_SPECIES,
   GRASS_BAMBOO_SPECIES,
   isFloraSpeciesId,
   MAX_FLORA_STANDS,
@@ -148,6 +149,35 @@ type SpeciesBucket = {
   fruitMesh: THREE.InstancedMesh | null;
 };
 
+/** Parts of one plant as drawn in the last upload. */
+export type FloraDrawnParts = {
+  id: string;
+  speciesId: FloraSpeciesId;
+  /** The species has a crown mesh, so a trunk without foliage is a bare tree. */
+  hasCrown: boolean;
+  /** On the near cap, where crowns are drawn. Past it a plant keeps only its trunk. */
+  nearCap: boolean;
+  structure: boolean;
+  foliage: boolean;
+  blossom: boolean;
+  fruit: boolean;
+};
+
+/** Plants are drawn on the cap in front of the camera, about 52° wide. */
+const FLORA_DRAW_COS = 0.62;
+/** Foliage, blossom and fruit are drawn on the near cap. Past it, over the horizon, a plant keeps its trunk. */
+const FLORA_DETAIL_COS = 0.84;
+
+/**
+ * Season the title preview draws. It follows the world's season, except that
+ * winter is drawn as the spring after it: bare trunks behind the title read
+ * as a broken world, and the preview carries no label that says it is winter.
+ * Every season it returns is one Play draws, so the preview costs no more.
+ */
+export function showcaseFloraSeason(season: FloraSeason): FloraSeason {
+  return season === 'winter' ? 'spring' : season;
+}
+
 export type FloraRenderSystem = {
   group: THREE.Group;
   maxStands: number;
@@ -168,6 +198,8 @@ export type FloraRenderSystem = {
   ) => number;
   getActiveSpeciesIds: () => FloraSpeciesId[];
   getStandPlacement: (id: string) => StandPlacementSnapshot | undefined;
+  /** Parts drawn for each plant on the cap in front of the camera. */
+  getDrawnParts: () => FloraDrawnParts[];
   dispose: () => void;
 };
 
@@ -216,6 +248,15 @@ export function chooseGlobalFloraSpecies(
   return null;
 }
 
+/**
+ * The trees and shrubs the globe is planted with: the lists as they were before the food
+ * plants joined them. A spot's plant is picked by its place in the list, so a longer list
+ * would change the plant at spots all over a planet that already exists. The food plants
+ * grow on the home patch, where plants are simulated and can be eaten.
+ */
+const GLOBE_TREE_SPECIES = TEMPERATE_TREE_SPECIES.filter((id) => !FOOD_PLANT_SPECIES.includes(id));
+const GLOBE_SHRUB_SPECIES = SHRUB_SPECIES.filter((id) => !FOOD_PLANT_SPECIES.includes(id));
+
 function chooseBiomeFloraSpecies(
   biome: BiomeType,
   ux: number,
@@ -249,28 +290,28 @@ function chooseBiomeFloraSpecies(
     case 'forest': {
       if (rollA < 0.62) {
         if (Math.abs(uz) < 0.32 && ux < 0.25) {
-          return pick([...TROPICAL_PACK_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+          return pick([...TROPICAL_PACK_SPECIES, ...GLOBE_TREE_SPECIES]);
         }
         if (ux > 0.28) {
-          return pick([...ASIAN_TREE_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+          return pick([...ASIAN_TREE_SPECIES, ...GLOBE_TREE_SPECIES]);
         }
         if (uy < -0.25 && uz > 0.1) {
-          return pick([...AUSTRALIAN_PACK_SPECIES, ...TEMPERATE_TREE_SPECIES]);
+          return pick([...AUSTRALIAN_PACK_SPECIES, ...GLOBE_TREE_SPECIES]);
         }
-        return pick(TEMPERATE_TREE_SPECIES);
+        return pick(GLOBE_TREE_SPECIES);
       }
-      if (rollA < 0.82) return pick([...SHRUB_SPECIES, ...FERN_MOSS_SPECIES]);
+      if (rollA < 0.82) return pick([...GLOBE_SHRUB_SPECIES, ...FERN_MOSS_SPECIES]);
       return pick([...FLOWER_SPECIES, ...GRASS_BAMBOO_SPECIES]);
     }
     case 'flower_meadow':
       if (rollA < 0.62) return pick(FLOWER_SPECIES);
-      if (rollA < 0.86) return pick(SHRUB_SPECIES);
-      return pick(TEMPERATE_TREE_SPECIES);
+      if (rollA < 0.86) return pick(GLOBE_SHRUB_SPECIES);
+      return pick(GLOBE_TREE_SPECIES);
     case 'grass':
       if (rollA < 0.42) return pick(GRASS_BAMBOO_SPECIES);
       if (rollA < 0.72) return pick(FLOWER_SPECIES);
-      if (rollA < 0.9) return pick(SHRUB_SPECIES);
-      return pick(uy < -0.2 ? AUSTRALIAN_PACK_SPECIES : TEMPERATE_TREE_SPECIES);
+      if (rollA < 0.9) return pick(GLOBE_SHRUB_SPECIES);
+      return pick(uy < -0.2 ? AUSTRALIAN_PACK_SPECIES : GLOBE_TREE_SPECIES);
     case 'mountain':
       if (rollA < 0.55) return pick(['scots_pine', 'japanese_black_pine', 'rowan', 'silver_birch']);
       if (rollA < 0.85) return pick(['heather', 'bilberry', 'male_fern']);
@@ -343,6 +384,8 @@ export function createFloraSystem(options?: {
   let currentSeason: FloraSeason = 'spring';
   let needsMatrixUpload = false;
   let hasSyncedOnce = false;
+  /** Cleared on a full sync (load, restored save, title preview) so the next frame uploads every species before slicing. */
+  let floraSliceArmed = false;
   let lastElapsedTime = 0;
   const viewAnchorDir = new THREE.Vector3(0, 1, 0);
 
@@ -753,7 +796,11 @@ export function createFloraSystem(options?: {
     standIdScratch.push(id);
   };
 
-  function uploadInstances(elapsedTime: number, reduceMotion: boolean): void {
+  function uploadInstances(
+    elapsedTime: number,
+    reduceMotion: boolean,
+    speciesIncluded: ((id: FloraSpeciesId) => boolean) | null = null,
+  ): void {
     for (const list of groupedStands.values()) list.length = 0;
     standIdScratch.length = 0;
     activeStands.forEach(collectStandId);
@@ -762,6 +809,7 @@ export function createFloraSystem(options?: {
       const id = standIdScratch[standI]!;
       const stand = activeStands.get(id);
       if (!stand) continue;
+      if (speciesIncluded && !speciesIncluded(stand.speciesId)) continue;
       const growthScale =
         (0.22 + 0.78 * stand.displayGrowth) *
         stand.jitterScale *
@@ -792,6 +840,7 @@ export function createFloraSystem(options?: {
     }
 
     for (const [speciesId, bucket] of buckets.entries()) {
+      if (speciesIncluded && !speciesIncluded(speciesId)) continue;
       if (!groupedStands.has(speciesId)) {
         for (const m of [
           bucket.structureMesh,
@@ -810,6 +859,7 @@ export function createFloraSystem(options?: {
     const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
 
     for (const [speciesId, list] of groupedStands) {
+      if (speciesIncluded && !speciesIncluded(speciesId)) continue;
       const bucket = ensureBucket(speciesId, list.length);
       const { proto } = bucket;
       const { spec } = proto;
@@ -838,12 +888,11 @@ export function createFloraSystem(options?: {
           1 - stand.displayHealth + (stand.senescing ? (1 - stand.spawnBlend) * 0.45 : 0),
         );
 
-        // Draw the cap in front of the camera (~52°). Stands past that stay in
-        // memory, keep swaying phase, and come back when the globe turns.
+        // Stands past the drawn cap stay in memory, keep swaying phase, and
+        // come back when the globe turns.
         const facing = stand.ux * vx + stand.uy * vy + stand.uz * vz;
-        if (facing < 0.62) continue;
-        // Horizon plants keep their trunk. Foliage, blossom, and fruit stay on the near cap.
-        const detailed = facing >= 0.84;
+        if (facing < FLORA_DRAW_COS) continue;
+        const detailed = facing >= FLORA_DETAIL_COS;
 
         directionToSpherePoint(
           stand.ux,
@@ -1070,6 +1119,10 @@ export function createFloraSystem(options?: {
     }
     const immediate = (syncOpts?.immediate ?? false) || !hasSyncedOnce;
     hasSyncedOnce = true;
+    // Load, a restored save, and the title preview all sync with immediate.
+    // The next frame must upload every species before any slice, or a crown
+    // can be missing while the trunk is already drawn.
+    if (immediate) floraSliceArmed = false;
 
     const seenIds = new Set<string>();
     const homeLimit = Math.min(stands.length, maxStands);
@@ -1350,7 +1403,22 @@ export function createFloraSystem(options?: {
     }
   };
 
-  let animAccum = 0;
+  /**
+   * Species are spread across this many frames. A plant is damped with
+   * `dt * FLORA_FRAME_SLICES`, so three quiet frames cover the same growth
+   * as one frame that touched every stand.
+   */
+  const FLORA_FRAME_SLICES = 3;
+  let floraSlice = 0;
+
+  const speciesInFloraSlice = (id: string): boolean => {
+    let hash = 2166136261;
+    for (let i = 0; i < id.length; i += 1) {
+      hash ^= id.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0) % FLORA_FRAME_SLICES === floraSlice;
+  };
 
   const update: FloraRenderSystem['update'] = (dt, elapsedTime, reduceMotion) => {
     if (floraBacklog) streamFloraToAnchor();
@@ -1388,6 +1456,9 @@ export function createFloraSystem(options?: {
         continue;
       }
 
+      const catchUp = !floraSliceArmed;
+      if (!catchUp && !speciesInFloraSlice(stand.speciesId)) continue;
+
       const prevBlend = stand.spawnBlend;
       const prevG = stand.displayGrowth;
       const prevH = stand.displayHealth;
@@ -1395,13 +1466,14 @@ export function createFloraSystem(options?: {
       const prevFr = stand.displayFruiting;
       const prevBl = stand.displayBleaching;
 
+      const stepDt = catchUp ? dt : dt * FLORA_FRAME_SLICES;
       const targetBlend = stand.senescing ? 0 : 1;
-      stand.spawnBlend = THREE.MathUtils.damp(prevBlend, targetBlend, 3.2, dt);
-      stand.displayGrowth = THREE.MathUtils.damp(prevG, stand.targetGrowth, 3.8, dt);
-      stand.displayHealth = THREE.MathUtils.damp(prevH, stand.targetHealth, 3.6, dt);
-      stand.displayFlowering = THREE.MathUtils.damp(prevFl, stand.targetFlowering, 4.8, dt);
-      stand.displayFruiting = THREE.MathUtils.damp(prevFr, stand.targetFruiting, 4.8, dt);
-      stand.displayBleaching = THREE.MathUtils.damp(prevBl, stand.targetBleaching, 2.8, dt);
+      stand.spawnBlend = THREE.MathUtils.damp(prevBlend, targetBlend, 3.2, stepDt);
+      stand.displayGrowth = THREE.MathUtils.damp(prevG, stand.targetGrowth, 3.8, stepDt);
+      stand.displayHealth = THREE.MathUtils.damp(prevH, stand.targetHealth, 3.6, stepDt);
+      stand.displayFlowering = THREE.MathUtils.damp(prevFl, stand.targetFlowering, 4.8, stepDt);
+      stand.displayFruiting = THREE.MathUtils.damp(prevFr, stand.targetFruiting, 4.8, stepDt);
+      stand.displayBleaching = THREE.MathUtils.damp(prevBl, stand.targetBleaching, 2.8, stepDt);
 
       if (stand.senescing && stand.spawnBlend <= 0.03) {
         activeStands.delete(id);
@@ -1428,13 +1500,19 @@ export function createFloraSystem(options?: {
       return;
     }
 
-    animAccum += dt;
-    if (
-      (anyDamped || needsMatrixUpload || animAccum >= 0.05)
-    ) {
-      animAccum = 0;
+    // The frame after load, a restored save, or the title preview uploads
+    // every species (trunk and crown together). Slicing starts the frame after.
+    if (!floraSliceArmed) {
       uploadInstances(elapsedTime, false);
+      floraSliceArmed = true;
+      return;
     }
+
+    // One species slice per frame. Sync and cell streaming still upload the
+    // stands they just changed. `anyDamped` used to rebuild every matrix on
+    // every frame, because a 10 Hz snapshot keeps some stand damping forever.
+    uploadInstances(elapsedTime, false, speciesInFloraSlice);
+    floraSlice = (floraSlice + 1) % FLORA_FRAME_SLICES;
   };
 
   const getVisibleStandCount = (speciesId?: FloraSpeciesId): number => {
@@ -1511,6 +1589,28 @@ export function createFloraSystem(options?: {
     };
   };
 
+  const getDrawnParts = (): FloraDrawnParts[] => {
+    const out: FloraDrawnParts[] = [];
+    const vx = viewAnchorDir.x, vy = viewAnchorDir.y, vz = viewAnchorDir.z;
+    for (const stand of activeStands.values()) {
+      const facing = stand.ux * vx + stand.uy * vy + stand.uz * vz;
+      if (facing < FLORA_DRAW_COS) continue;
+      const bucket = buckets.get(stand.speciesId);
+      if (!bucket) continue;
+      out.push({
+        id: stand.id,
+        speciesId: stand.speciesId,
+        hasCrown: bucket.foliageMesh !== null,
+        nearCap: facing >= FLORA_DETAIL_COS,
+        structure: bucket.structureMesh !== null,
+        foliage: stand.foliageVisible,
+        blossom: stand.blossomVisible,
+        fruit: stand.fruitVisible,
+      });
+    }
+    return out;
+  };
+
   const dispose = () => {
     for (const bucket of buckets.values()) {
       for (const m of [
@@ -1543,6 +1643,7 @@ export function createFloraSystem(options?: {
     getVisibleStandCountInCap,
     getActiveSpeciesIds,
     getStandPlacement,
+    getDrawnParts,
     dispose,
   };
 }

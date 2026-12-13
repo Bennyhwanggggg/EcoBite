@@ -1,3 +1,4 @@
+import type { ColorScheme } from '../theme';
 import type {
   BiomeFocusId,
   CameraAction,
@@ -120,6 +121,14 @@ export const WORLD_WEBVIEW_BOOTSTRAP_JS = `
 })();
 true;
 `;
+
+/**
+ * Runs before the world page's own script, so the world's overlays are drawn in the
+ * right theme from their first frame. Later changes go over the bridge as `shell:theme`.
+ */
+export function buildThemePreloadScript(scheme: ColorScheme): string {
+  return `window.__ecobiteTheme = ${JSON.stringify(scheme === 'dark' ? 'dark' : 'light')}; true;`;
+}
 
 export function buildCameraFallbackScript(
   action: CameraAction,

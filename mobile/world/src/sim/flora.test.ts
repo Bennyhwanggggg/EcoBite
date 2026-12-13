@@ -82,6 +82,7 @@ describe('canonical botanical species catalog & multi-axis specs', () => {
       'common_alder',
       'white_willow',
       'rowan',
+      'crab_apple',
     ]);
     expect(ASIAN_TREE_SPECIES).toEqual([
       'japanese_maple',
@@ -96,6 +97,7 @@ describe('canonical botanical species catalog & multi-axis specs', () => {
       'japanese_camellia',
       'satsuki_azalea',
       'bigleaf_hydrangea',
+      'bramble',
     ]);
     expect(FLOWER_SPECIES).toEqual([
       'english_bluebell',

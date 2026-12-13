@@ -1,50 +1,25 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { buildAnimalRig, poseAnimalRig, type AnimalActionState } from '../speciesModels';
+import { getSpeciesLifeHistory } from '../../sim/lifeHistory';
+import { SPECIES_LOCOMOTION_PROFILES } from '../../sim/locomotion';
+import { LAND_FAUNA_SPECIES, type LandFaunaId } from '../../sim/species';
 import {
-  buildLandFauna,
-  isLandFaunaId,
-  LAND_FAUNA_IDS,
-  LAND_FAUNA_MODELS,
-  type LandFaunaId,
-} from './landFauna';
-import { consolidateRigMeshes } from './rigMerge';
-import {
-  ModelResourcePool,
-  type AnimalRig,
-  type RenderAnimalSpeciesId,
-  type RigDraft,
-} from './rigTypes';
+  buildAnimalRig,
+  poseAnimalRig,
+  SPECIES_RENDER_SPECS,
+  type AnimalActionState,
+} from '../speciesModels';
+import { ModelResourcePool, type AnimalRig, type RenderAnimalSpeciesId } from './rigTypes';
+
+const LAND_FAUNA_IDS = LAND_FAUNA_SPECIES;
 
 function buildRig(id: LandFaunaId, pool: ModelResourcePool): AnimalRig {
-  const model = LAND_FAUNA_MODELS[id];
-  const root = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  root.add(bodyPivot);
-  const headPivot = new THREE.Group();
-  const draft: RigDraft = { bodyPivot, headPivot };
-  buildLandFauna(id, draft, pool);
-  consolidateRigMeshes(root, draft, pool);
-  root.scale.setScalar(model.renderScale);
-  return {
-    speciesId: id as unknown as RenderAnimalSpeciesId,
-    spec: {
-      id: id as unknown as RenderAnimalSpeciesId,
-      habitat: 'terrestrial',
-      scale: model.renderScale,
-      cruiseSpeed: 0.5,
-      flightAltitude: 0,
-      swimDepth: 0,
-    },
-    root,
-    ...draft,
-    baseHeadY: headPivot.position.y,
-    baseHeadRotX: headPivot.rotation.x,
-    baseNeckRotX: draft.neckPivot?.rotation.x ?? 0,
-    baseBodyY: bodyPivot.position.y,
-  };
+  return buildAnimalRig(id, pool, 0);
 }
+
+const scaleOf = (id: LandFaunaId): number => SPECIES_RENDER_SPECS[id].scale;
+const lengthOf = (id: LandFaunaId): number => SPECIES_LOCOMOTION_PROFILES[id].bodyLengthMeters;
 
 function meshesOf(root: THREE.Object3D): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
@@ -70,29 +45,25 @@ const LIMBLESS: readonly LandFaunaId[] = ['adder'];
 const ACTIONS: readonly AnimalActionState[] = ['idle', 'walk', 'run', 'eat', 'hunt', 'dying'];
 
 describe('land fauna models', () => {
-  it('names thirteen species, each with a scientific name, a length and a scale in step with its size', () => {
+  it('draws thirteen land species as land animals, each at a scale in step with its size', () => {
     expect(LAND_FAUNA_IDS).toHaveLength(13);
     expect(new Set(LAND_FAUNA_IDS).size).toBe(13);
     for (const id of LAND_FAUNA_IDS) {
-      const model = LAND_FAUNA_MODELS[id];
-      expect(model.id).toBe(id);
-      expect(isLandFaunaId(id)).toBe(true);
-      expect(model.displayName.length).toBeGreaterThan(3);
-      expect(model.scientificName).toMatch(/^[A-Z][a-z]+ [a-z]+$/);
-      expect(model.bodyLengthMeters).toBeGreaterThan(0.05);
-      expect(model.renderScale).toBeGreaterThan(0.7);
-      expect(model.renderScale).toBeLessThan(2.5);
+      const spec = SPECIES_RENDER_SPECS[id];
+      expect(spec.habitat, id).toBe('terrestrial');
+      expect(spec.scale, id).toBeGreaterThan(0.7);
+      expect(spec.scale, id).toBeLessThan(2.5);
+      expect(spec.cruiseSpeed, id).toBeGreaterThan(0);
+      expect(getSpeciesLifeHistory(id).scientificName, id).toMatch(/^[A-Z][a-z]+ [a-z]+$/);
     }
-    expect(isLandFaunaId('rabbit')).toBe(false);
     // Bigger animals are drawn bigger, compressed as the first five mammals are.
-    const bySize = LAND_FAUNA_IDS.filter((id) => id !== 'adder').sort(
-      (a, b) => LAND_FAUNA_MODELS[a].bodyLengthMeters - LAND_FAUNA_MODELS[b].bodyLengthMeters,
-    );
+    const bySize = LAND_FAUNA_IDS.filter((id) => id !== 'adder').sort((a, b) => lengthOf(a) - lengthOf(b));
     for (let i = 1; i < bySize.length; i += 1) {
-      expect(LAND_FAUNA_MODELS[bySize[i]!].renderScale, bySize[i]).toBeGreaterThanOrEqual(
-        LAND_FAUNA_MODELS[bySize[i - 1]!].renderScale,
-      );
+      expect(scaleOf(bySize[i]!), bySize[i]).toBeGreaterThanOrEqual(scaleOf(bySize[i - 1]!));
     }
+    // The bison is the largest land animal and the mouse the smallest.
+    expect(scaleOf('bison')).toBeGreaterThan(SPECIES_RENDER_SPECS.bear.scale);
+    expect(scaleOf('mouse')).toBeLessThan(SPECIES_RENDER_SPECS.rabbit.scale);
   });
 
   it('sculpts each one to the standard of the first five mammals, inside the same triangle and draw cost', () => {
@@ -172,7 +143,7 @@ describe('land fauna models', () => {
     expect(rigs.boar.gait).toBe('heavy');
     expect(rigs.tortoise.gait).toBe('plod');
     // The tallest at the shoulder is the bison and the lowest the adder.
-    const height = (id: LandFaunaId) => rigs[id].bodyPivot.position.y * LAND_FAUNA_MODELS[id].renderScale;
+    const height = (id: LandFaunaId) => rigs[id].bodyPivot.position.y * scaleOf(id);
     for (const id of LAND_FAUNA_IDS) {
       if (id !== 'bison') expect(height('bison'), id).toBeGreaterThan(height(id));
       if (id !== 'adder') expect(height('adder'), id).toBeLessThan(height(id));
@@ -186,8 +157,8 @@ describe('land fauna models', () => {
       const rig = buildRig(id, pool);
       poseAnimalRig(rig, 'idle', 0, 0, 0, 0, { strideLocked: true, idlePhase: 0 });
       const lowest = lowestPoint(rig);
-      expect(lowest, id).toBeGreaterThan(-0.06 * LAND_FAUNA_MODELS[id].renderScale);
-      expect(lowest, id).toBeLessThan(0.03 * LAND_FAUNA_MODELS[id].renderScale);
+      expect(lowest, id).toBeGreaterThan(-0.06 * scaleOf(id));
+      expect(lowest, id).toBeLessThan(0.03 * scaleOf(id));
     }
     pool.dispose();
   });

@@ -64,6 +64,7 @@ const { flushAutosaveQueue, resetAutosaveStateForTests } = await import(
 );
 const { useGameController } = await import('../../state/useGameController');
 const { default: HomeScreen } = await import('../../app/index');
+const { ThemeProvider } = await import('../../theme/ThemeProvider');
 
 const MEAL_FOOD_IDS: readonly unknown[] = [
   'greek_salad',
@@ -632,7 +633,9 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
 
     // Also fuzz full HomeScreen UI component tree across rapid sheet mounts/unmounts & interactions!
     storage.mode = 'out_of_space_640';
-    const screen = await mountMobileElement(React.createElement(HomeScreen));
+    const screen = await mountMobileElement(
+      React.createElement(ThemeProvider, null, React.createElement(HomeScreen)),
+    );
     webViewCtrl.triggerLoadEnd();
     await screen.pressByLabel(/Enter Ecosystem|Continue World/);
     await screen.pressByLabel('Skip tour');
@@ -648,6 +651,19 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
       expect(await screen.pressByLabel(label)).toBe(true);
       expect(await screen.pressByLabel('Close')).toBe(true);
     }
+
+    // The theme still switches when the device cannot store the choice.
+    expect(await screen.pressByLabel('Settings')).toBe(true);
+    for (const label of [
+      'Dark theme',
+      'Light theme',
+      'Use system setting for theme',
+      'Dark theme',
+    ]) {
+      expect(await screen.pressByLabel(label)).toBe(true);
+      expect(screen.findByLabel(label)?.getAttribute('aria-checked')).toBe('true');
+    }
+    expect(await screen.pressByLabel('Close')).toBe(true);
     await screen.unmount();
   });
 });

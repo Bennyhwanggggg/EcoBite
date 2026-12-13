@@ -1,6 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 
-import { colors, radii, spacing, type ToneName } from '../../theme';
+import { radii, spacing, type ToneName } from '../../theme';
+import { themedStyles, useTheme } from '../../theme/ThemeContext';
 import { AppText } from './AppText';
 
 type BarProps = {
@@ -28,6 +29,8 @@ export function ProgressBar({
   minVisible = 0,
   accessibilityLabel,
 }: BarProps) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const percent = clampPercent(value);
   const drawn = percent > 0 ? Math.max(minVisible, percent) : 0;
   return (
@@ -57,6 +60,7 @@ type MeterProps = BarProps & {
 
 /** A labelled bar: name on the left, value on the right, bar below. */
 export function Meter({ label, valueLabel, note, ...bar }: MeterProps) {
+  const styles = useStyles();
   return (
     <View style={styles.meter}>
       <View style={styles.meterHead}>
@@ -75,30 +79,32 @@ export function Meter({ label, valueLabel, note, ...bar }: MeterProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  track: {
-    height: 10,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface.track,
-    overflow: 'hidden',
-  },
-  trackSmall: {
-    height: 7,
-  },
-  fill: {
-    height: '100%',
-    borderRadius: radii.pill,
-  },
-  meter: {
-    gap: spacing.xs,
-  },
-  meterHead: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  meterLabel: {
-    flexShrink: 1,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    track: {
+      height: 10,
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface.track,
+      overflow: 'hidden',
+    },
+    trackSmall: {
+      height: 7,
+    },
+    fill: {
+      height: '100%',
+      borderRadius: radii.pill,
+    },
+    meter: {
+      gap: spacing.xs,
+    },
+    meterHead: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    meterLabel: {
+      flexShrink: 1,
+    },
+  }),
+);

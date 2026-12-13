@@ -13,6 +13,7 @@ import {
   computeLandCoverFromTerrain,
   createAnimalEntity,
   createSession,
+  breedingIntervalSec,
   createTerrainGrid,
   deserializeSession,
   FIXED_DT,
@@ -67,7 +68,8 @@ describe('14-species & 4-domain contract', () => {
       'amphibious',
       'aerial',
     ]);
-    expect(TERRESTRIAL_SPECIES).toEqual(['rabbit', 'deer', 'fox', 'wolf', 'bear']);
+    expect(TERRESTRIAL_SPECIES.slice(0, 5)).toEqual(['rabbit', 'deer', 'fox', 'wolf', 'bear']);
+    expect(TERRESTRIAL_SPECIES).toHaveLength(18);
     expect(AQUATIC_SPECIES).toEqual([
       'fish',
       'clownfish',
@@ -88,7 +90,7 @@ describe('14-species & 4-domain contract', () => {
       'sea_otter',
     ]);
     expect(AERIAL_SPECIES).toEqual(['bird', 'falcon', 'seagull']);
-    expect(ANIMAL_SPECIES).toHaveLength(23);
+    expect(ANIMAL_SPECIES).toHaveLength(36);
     expect(FLORA_SPECIES).toEqual(['grass', 'shrubs', 'trees', 'flowers']);
 
     for (const domain of LOCOMOTION_DOMAINS) {
@@ -498,14 +500,16 @@ describe('grazing, predation & reproduction', () => {
     expect(rabbitMidChase).toBeDefined();
     expect(rabbitMidChase!.health).toBe(1);
 
-    // Continuing the sprint pursuit closes to physical 3D contact and consumes the rabbit.
-    session = runSteps(session, 85);
+    // Continuing the sprint pursuit closes to physical 3D contact and kills the rabbit.
+    session = runSteps(session, 185);
+    expect(session.state.entities.find((e) => e.id === 'rabbit-prey')).toBeUndefined();
+    // The wolf eats the kill where it fell and is fed as it eats.
+    session = runSteps(session, 260);
     const wolfAfter = session.state.entities.find((e) => e.id === 'wolf-hunter')!;
     expect(wolfAfter).toBeDefined();
-    expect(session.state.entities.find((e) => e.id === 'rabbit-prey')).toBeUndefined();
     expect(wolfAfter.hunger).toBeLessThan(0.5);
     // The herd is now at its refuge count and is left alone.
-    expect(populationCounts(session).rabbit).toBe(rabbitHerd.length);
+    expect(populationCounts(session).rabbit).toBeGreaterThanOrEqual(rabbitHerd.length);
     expect(populationCounts(session).wolf).toBe(1);
   });
 
@@ -648,14 +652,29 @@ describe('grazing, predation & reproduction', () => {
       },
     };
 
-    session = runSteps(session, 10);
+    // A place in a species has to stand open for its breeding interval before a birth fills
+    // it. The pair are ready from the first step, and still wait.
+    const interval = breedingIntervalSec('rabbit');
+    expect(interval).toBe(90);
+    session = runSteps(session, Math.round((interval - 2) / FIXED_DT));
+    expect(populationCounts(session).rabbit).toBe(2);
+    // Once it has, the kit follows within seconds.
+    let waited = 0;
+    while (populationCounts(session).rabbit === 2 && waited < 30 / FIXED_DT) {
+      session = step(session);
+      waited += 1;
+    }
     expect(populationCounts(session).rabbit).toBe(3);
+    expect(waited * FIXED_DT).toBeLessThan(20);
     const kit = session.state.entities.find(
       (e) => e.id !== 'rabbit-f' && e.id !== 'rabbit-m',
     )!;
     expect(kit).toBeDefined();
     expect(kit.juvenile).toBe(true);
     expect(kit.scale).toBeLessThan(0.75);
+    // And the next one waits the interval again.
+    session = runSteps(session, Math.round(30 / FIXED_DT));
+    expect(populationCounts(session).rabbit).toBe(3);
   });
 });
 

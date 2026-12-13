@@ -11,10 +11,16 @@ import {
   createCreatureInspector,
   type CreatureInspectorHandle,
 } from './creatureInspector';
-import { createFloraSystem, type FloraRenderSystem } from './floraSystem';
-import { Palette, WORLD } from './palette';
+import {
+  createFloraSystem,
+  showcaseFloraSeason,
+  type FloraRenderSystem,
+} from './floraSystem';
+import { Palette, RENDER_HORIZONTAL_SCALE, WORLD } from './palette';
+import { createPlayerPlaces, drawnGroundAtTile, type PlayerPlaces } from './playerPlaces';
 import type { SimSnapshotConsumer, WorldVisualSnapshot } from './simAdapter';
 import { createMockVisualSnapshot } from './simAdapter';
+import { placedStands } from '../sim/playerLayer';
 import {
   computeRealWorldDayCycle,
   type DayCyclePhaseId,
@@ -25,6 +31,8 @@ import {
   type BiomeFocusTarget,
   type TerrainField,
 } from './terrain';
+import type { GroundType } from '../environment/rules';
+import type { ColorScheme } from '../ui/worldTheme';
 
 export type WorldOptions = {
   seed?: number;
@@ -134,13 +142,22 @@ export type WorldHandle = SimSnapshotConsumer & {
   flora: FloraRenderSystem;
   animals: AnimalSystem;
   inspector: CreatureInspectorHandle;
+  places: PlayerPlaces;
   terrain: TerrainField;
+  /**
+   * The home-patch tile drawn at the middle of the screen. Off the patch the indices are -1.
+   * Null over the sky.
+   */
+  tileAtScreenCentre: () => { gridX: number; gridY: number } | null;
+  /** The ground drawn at a home-patch tile's centre, which a sculpted landform can change. */
+  drawnGroundAt: (gridX: number, gridY: number) => GroundType | null;
   getAtmosphereState: () => AtmosphereVisualState;
   getDayCycleState: () => DayCycleState;
   setLocalHourOverride: (hour: number | null) => void;
   dispose: () => void;
   setPaused: (paused: boolean) => void;
   setReduceMotion: (value: boolean) => void;
+  setThemeScheme: (scheme: ColorScheme) => void;
   setMode: (mode: CameraMode) => void;
   getMode: () => CameraMode;
   handleCameraCommand: (action: string, biome?: BiomeFocusTarget) => void;
@@ -294,6 +311,9 @@ export function createWorld(
   });
   localRoot.add(inspector.ringGroup);
 
+  const places = createPlayerPlaces({ terrain });
+  localRoot.add(places.group);
+
   const greyboxLabel = describeCameraGreybox();
 
   let paused = false;
@@ -434,7 +454,7 @@ export function createWorld(
   const syncAnimals = (snapshot: WorldVisualSnapshot, immediate = false) => {
     if (snapshot.entities !== undefined) {
       // Strict 1:1 sync with live `session.state.entities` (both in preview & play!).
-      animals.syncEntities(snapshot.entities, { immediate });
+      animals.syncEntities(snapshot.entities, { immediate, carcasses: snapshot.carcasses });
       return;
     }
     const counts: Record<string, number> = {};
@@ -442,6 +462,20 @@ export function createWorld(
       counts[p.speciesId] = p.count;
     }
     animals.syncCounts(counts);
+  };
+
+  const syncFlora = (snapshot: WorldVisualSnapshot, immediate: boolean) => {
+    if (snapshot.floraStands === undefined) return;
+    // Placed plantings are species the world already grows, so they ride in its batches.
+    const placed = placedStands(snapshot.playerLayer, snapshot.terrain ?? terrain.getSimGrid());
+    const stands = placed.length > 0 ? [...placed, ...snapshot.floraStands] : snapshot.floraStands;
+    flora.syncStands(stands, {
+      season:
+        mode === 'preview' && snapshot.season
+          ? showcaseFloraSeason(snapshot.season)
+          : snapshot.season,
+      immediate,
+    });
   };
 
   const applySnapshot = (snapshot: WorldVisualSnapshot) => {
@@ -467,12 +501,8 @@ export function createWorld(
       { immediate, marineState: snapshot.marineState },
     );
     const floraT = performance.now();
-    if (snapshot.floraStands !== undefined) {
-      flora.syncStands(snapshot.floraStands, {
-        season: snapshot.season,
-        immediate,
-      });
-    }
+    syncFlora(snapshot, immediate);
+    places.sync(snapshot.playerLayer, snapshot.terrain ?? terrain.getSimGrid());
     const animalT = performance.now();
     syncAnimals(snapshot, immediate);
     (window as Window & { __ecobiteSnapParts?: { land: number; flora: number; animals: number } }).__ecobiteSnapParts = {
@@ -485,8 +515,11 @@ export function createWorld(
   applySnapshot({ ...lastSnapshot, immediate: true });
 
   const setMode = (nextMode: CameraMode) => {
+    const modeChanged = mode !== nextMode;
     mode = nextMode;
     controls.setMode(nextMode, reduceMotion);
+    // The preview and Play draw winter differently, so the plants follow the mode at once.
+    if (modeChanged) syncFlora(lastSnapshot, false);
     targetAtmosphere = computeAtmosphereTargets(lastSnapshot, {
       previewShowcase: mode === 'preview' && localHourOverride === null,
       nowMs: Date.now(),
@@ -501,9 +534,28 @@ export function createWorld(
     syncAnimals(lastSnapshot);
   };
 
+  const tileAtScreenCentre = (): { gridX: number; gridY: number } | null => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const hit = controls.groundAtClientPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (!hit) return null;
+    // World direction `(wx, wy, wz)` is `localRoot` direction `(wx, wz, -wy)`.
+    const coords = terrain.coordsFromDirection(hit.direction[0], hit.direction[2], -hit.direction[1]);
+    const grid = terrain.getSimGrid();
+    const half = grid.patchSize / 2;
+    const x = coords.x / RENDER_HORIZONTAL_SCALE;
+    const z = coords.z / RENDER_HORIZONTAL_SCALE;
+    if (Math.abs(x) >= half || Math.abs(z) >= half) return { gridX: -1, gridY: -1 };
+    return {
+      gridX: Math.min(grid.width - 1, Math.floor(((x + half) / grid.patchSize) * grid.width)),
+      gridY: Math.min(grid.height - 1, Math.floor(((z + half) / grid.patchSize) * grid.height)),
+    };
+  };
+
   const handleCameraCommand = (action: string, targetBiome?: BiomeFocusTarget) => {
+    const leftPreview = mode !== 'play';
     mode = 'play';
     controls.handleCameraCommand(action, targetBiome, reduceMotion);
+    if (leftPreview) syncFlora(lastSnapshot, false);
   };
 
   (window as unknown as { __ecobiteHandlesCamera?: boolean }).__ecobiteHandlesCamera = true;
@@ -537,6 +589,46 @@ export function createWorld(
     get floraSpeciesCount() {
       return flora.getActiveSpeciesIds().length;
     },
+    /**
+     * Parts drawn for each plant, and whether the plant is in the camera's view:
+     * inside the frame and not behind the curve of the globe. Hills are ignored,
+     * so a plant hidden only by terrain still counts as in view.
+     */
+    floraDrawnParts: () => {
+      localRoot.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+      const globeCenter = localRoot.localToWorld(new THREE.Vector3(0, -sphereRadius, 0));
+      const eye = camera.getWorldPosition(new THREE.Vector3());
+      const point = new THREE.Vector3();
+      const sight = new THREE.Vector3();
+      const toCenter = new THREE.Vector3();
+      const seen = (local: THREE.Vector3): boolean => {
+        point.copy(local);
+        flora.group.localToWorld(point);
+        sight.subVectors(point, eye);
+        const along = THREE.MathUtils.clamp(
+          toCenter.subVectors(globeCenter, eye).dot(sight) / sight.lengthSq(),
+          0,
+          1,
+        );
+        const nearest = toCenter.copy(eye).addScaledVector(sight, along).distanceTo(globeCenter);
+        if (nearest < sphereRadius - 0.5) return false;
+        point.project(camera);
+        return Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1 && Math.abs(point.z) <= 1;
+      };
+      return flora.getDrawnParts().map((parts) => {
+        const placement = flora.getStandPlacement(parts.id);
+        const inView = placement
+          ? seen(placement.worldPos) ||
+            seen(
+              placement.worldPos
+                .clone()
+                .addScaledVector(placement.radialNormal, placement.scaledHeight),
+            )
+          : false;
+        return { ...parts, inView };
+      });
+    },
     atmosphereState: () => getAtmosphereState(),
     dayCycleState: () => getDayCycleState(),
     setLocalHourOverride,
@@ -551,10 +643,18 @@ export function createWorld(
     setMode,
     handleCameraCommand,
     getCameraState: () => controls.getState(),
+    /** Pan as if the ground at mid-screen were dragged by `(dx, dy)` CSS pixels. */
     panBy: (dx: number, dy: number) => {
       controls.panByScreenDelta(dx, dy);
       syncSphericalSkyAndLights();
     },
+    /** Ground drawn at a client point, and where a ground point is drawn: for gesture tests. */
+    groundAtClient: (clientX: number, clientY: number) =>
+      controls.groundAtClientPoint(clientX, clientY),
+    clientOfGround: (direction: [number, number, number], radius: number) =>
+      controls.clientPointOfGround(direction, radius),
+    screenCentreGroundPerPx: () => controls.getScreenCentreGroundPerPx(),
+    isGliding: () => controls.isGliding(),
     panGreatCircleDeg: (eastDeg: number, northDeg: number) => {
       const radPerDeg = Math.PI / 180;
       controls.panByTangentDelta(eastDeg * radPerDeg * sphereRadius, northDeg * radPerDeg * sphereRadius);
@@ -567,9 +667,22 @@ export function createWorld(
       syncSphericalSkyAndLights();
     },
     selectCreature: (entityId: string | null) => inspector.selectEntity(entityId),
+    /**
+     * How an animal is drawn now, or what is left of a kill (`carcass-<animal id>`).
+     * Null when nothing is drawn for that id.
+     */
+    drawnAnimal: (entityId: string) => {
+      const agent = animals.getAgentById(entityId);
+      return agent ? { speciesId: agent.speciesId, action: agent.actionState } : null;
+    },
     tapCreatureAt: (clientX: number, clientY: number) =>
       inspector.tapAtClientPoint(clientX, clientY),
     getSelectedCreature: () => inspector.getSelectedViewModel(),
+    /** Colour of the selection ring's inner band, as `rrggbb`. */
+    selectionRingColor: () => inspector.getRingColorHex(),
+    /** Where the selected creature's card lands if the creature were at this screen point. */
+    inspectorCardBoxAt: (clientX: number, clientY: number) =>
+      inspector.layoutCardAt(clientX, clientY),
     speciesCounts: () => {
       const out: Record<string, number> = {};
       for (const s of RENDER_ANIMAL_SPECIES) {
@@ -591,6 +704,9 @@ export function createWorld(
       });
       return out;
     },
+    /** Structures, visitors and the placing marker as drawn. */
+    placedStats: () => places.getStats(),
+    tileAtScreenCentre: () => tileAtScreenCentre(),
     renderInfo: () => ({
       calls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
@@ -712,6 +828,7 @@ export function createWorld(
     const animalMs = mark() - cursor;
     cursor = mark();
     inspector.update(dt, reduceMotion);
+    places.update(t, reduceMotion);
     const inspectorMs = mark() - cursor;
     const jsMs = performance.now() - jsStart;
     const renderStart = performance.now();
@@ -763,7 +880,10 @@ export function createWorld(
     flora,
     animals,
     inspector,
+    places,
     terrain,
+    tileAtScreenCentre,
+    drawnGroundAt: (gridX, gridY) => drawnGroundAtTile(terrain, terrain.getSimGrid(), gridX, gridY),
     getAtmosphereState,
     getDayCycleState,
     setLocalHourOverride,
@@ -788,10 +908,15 @@ export function createWorld(
     setReduceMotion: (value: boolean) => {
       reduceMotion = value;
     },
+    /** Light or dark for the inspector's selection ring. Nothing else in the scene follows the theme. */
+    setThemeScheme: (scheme: ColorScheme) => {
+      inspector.setScheme(scheme);
+    },
     dispose: () => {
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', resize);
       inspector.dispose();
+      places.dispose();
       controls.dispose();
       animals.dispose();
       flora.dispose();

@@ -37,6 +37,7 @@ export class FaultInjectingAsyncStorage {
   readDelayMs = 0;
   setItemCalls = 0;
   getItemCalls = 0;
+  readKeys: string[] = [];
   removeItemCalls = 0;
   customWriteInterceptor: ((key: string, value: string) => Promise<void> | void) | null =
     null;
@@ -48,12 +49,19 @@ export class FaultInjectingAsyncStorage {
     this.readDelayMs = 0;
     this.setItemCalls = 0;
     this.getItemCalls = 0;
+    this.readKeys = [];
     this.removeItemCalls = 0;
     this.customWriteInterceptor = null;
   }
 
+  /** How many times one key was read: the save and the journal are separate keys. */
+  getItemCallsFor(key: string): number {
+    return this.readKeys.filter((read) => read === key).length;
+  }
+
   getItem = async (key: string): Promise<string | null> => {
     this.getItemCalls += 1;
+    this.readKeys.push(key);
     if (this.readDelayMs > 0) {
       await new Promise<void>((r) => setTimeout(r, this.readDelayMs));
     }
@@ -122,6 +130,32 @@ export class MockAppStateController {
 
   reset(): void {
     this.currentState = 'active';
+    this.listeners.clear();
+  }
+}
+
+/** The phone's light or dark setting, as `useColorScheme` reports it. */
+export class MockAppearanceController {
+  scheme: 'light' | 'dark' = 'light';
+  private listeners = new Set<() => void>();
+
+  getScheme = (): 'light' | 'dark' => this.scheme;
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** The player changes the system setting while the app is open. */
+  set(next: 'light' | 'dark'): void {
+    this.scheme = next;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  reset(): void {
+    this.scheme = 'light';
     this.listeners.clear();
   }
 }
@@ -227,6 +261,36 @@ export async function mountMobileElement(
     toggleSwitchByLabel,
     unmount,
   };
+}
+
+/**
+ * Wrap a screen so a test can make React run its effects again with its state and
+ * refs kept, by hiding the screen and showing it again. A Metro hot update does the
+ * same to a running app, so anything the screen does on mount (reading the save)
+ * happens a second time in the same JS session.
+ */
+export function withRerunnableEffects(screen: React.ReactElement): {
+  element: React.ReactElement;
+  rerunEffects: () => Promise<void>;
+} {
+  let setShown: (shown: boolean) => void = () => undefined;
+  function Host() {
+    const [shown, set] = React.useState(true);
+    setShown = set;
+    return <React.Activity mode={shown ? 'visible' : 'hidden'}>{screen}</React.Activity>;
+  }
+  const rerunEffects = async () => {
+    await act(async () => {
+      setShown(false);
+    });
+    await act(async () => {
+      setShown(true);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+  return { element: <Host />, rerunEffects };
 }
 
 /** Parse dispatched shell messages from `WorldWebView`'s `injectJavaScript` calls. */

@@ -351,6 +351,29 @@ const SPECIES_BUILDERS: Record<FloraSpeciesId, (ctx: FloraPartsContext) => void>
     addMesh(foliage, lobePuffGeo(0.2, 'dodec'), mats.foliageSec, [0, 0.96, 0], [0, 0.5, 0], [1.0, 0.8, 1.0]);
   },
 
+  crab_apple: ({ structure, foliage, blossom, fruit, mats }) => {
+    // Short crooked trunk + low rounded crown + pink-white blossom + apples hung round the crown
+    addMesh(structure, stemCylinderGeo(0.07, 0.115, 0.44, 6), mats.bark, [0, 0, 0], [0.07, 0, -0.06]);
+    for (let i = 0; i < 5; i += 1) {
+      const yaw = (i / 5) * Math.PI * 2 + 0.2;
+      const tip = addBranch(structure, mats.barkSec, [0, 0.4, 0], yaw, 0.82, 0.36, 0.045, 0.022);
+      addMesh(
+        foliage,
+        lobePuffGeo(0.25, i % 2 === 0 ? 'dodec' : 'ico'),
+        i % 2 === 0 ? mats.foliagePrim : mats.foliageSec,
+        [tip[0], tip[1] + 0.1, tip[2]],
+        [0, yaw, 0],
+        [1.1, 0.86, 1.1],
+      );
+      addMesh(blossom, lobePuffGeo(0.1, 'ico'), i % 2 === 0 ? mats.blossom : mats.blossomSec, [tip[0] * 1.12, tip[1] + 0.2, tip[2] * 1.12]);
+      // Two apples under each bough, large enough to read from the play camera
+      addMesh(fruit, lobePuffGeo(0.062, 'ico'), mats.fruit, [tip[0] * 1.3, tip[1] - 0.06, tip[2] * 1.3]);
+      addMesh(fruit, lobePuffGeo(0.052, 'ico'), mats.fruit, [tip[0] * 0.82, tip[1] - 0.1, tip[2] * 0.82]);
+    }
+    addMesh(foliage, lobePuffGeo(0.27, 'dodec'), mats.foliagePrim, [0, 0.9, 0], [0, 0.4, 0], [1.1, 0.82, 1.1]);
+    addMesh(fruit, lobePuffGeo(0.055, 'ico'), mats.fruit, [0.05, 1.1, 0.03]);
+  },
+
   // --- 2. EAST ASIAN TREES (Natural mature wild silhouettes) ---
   japanese_maple: ({ structure, foliage, blossom, fruit, mats }) => {
     // Low-forking sinuous grey stems + pagoda horizontal palmate foliage planes
@@ -451,6 +474,28 @@ const SPECIES_BUILDERS: Record<FloraSpeciesId, (ctx: FloraPartsContext) => void>
   },
 
   // --- 3. SHRUBS ---
+  bramble: ({ structure, foliage, blossom, fruit, mats }) => {
+    // Arching prickly canes rooting at the tip + toothed leaflets + berry clusters along each arch
+    for (let i = 0; i < 5; i += 1) {
+      const yaw = (i / 5) * Math.PI * 2 + 0.5;
+      const mid = addBranch(structure, mats.bark, [0, 0, 0], yaw, 0.62, 0.46, 0.028, 0.02);
+      const tip = addBranch(structure, mats.barkSec, mid, yaw, 1.75, 0.34, 0.02, 0.012);
+      addMesh(
+        foliage,
+        lobePuffGeo(0.17, i % 2 === 0 ? 'ico' : 'dodec'),
+        i % 2 === 0 ? mats.foliagePrim : mats.foliageSec,
+        [mid[0], mid[1] + 0.05, mid[2]],
+        [0, yaw, 0],
+        [1.25, 0.7, 1.05],
+      );
+      addMesh(foliage, lobePuffGeo(0.11, 'octa'), mats.foliageSec, [tip[0], tip[1] + 0.05, tip[2]], [0, yaw, 0], [1.2, 0.6, 1.0]);
+      addMesh(blossom, lobePuffGeo(0.05, 'octa'), i % 2 === 0 ? mats.blossom : mats.blossomSec, [mid[0] * 1.1, mid[1] + 0.14, mid[2] * 1.1]);
+      addMesh(fruit, lobePuffGeo(0.05, 'ico'), mats.fruit, [mid[0] * 1.18, mid[1] + 0.02, mid[2] * 1.18], [0, 0, 0], [1.0, 1.15, 1.0]);
+      addMesh(fruit, lobePuffGeo(0.042, 'ico'), mats.fruit, [(mid[0] + tip[0]) * 0.5, (mid[1] + tip[1]) * 0.5 + 0.04, (mid[2] + tip[2]) * 0.5]);
+    }
+    addMesh(foliage, lobePuffGeo(0.2, 'dodec'), mats.foliagePrim, [0, 0.3, 0], [0, 0.3, 0], [1.3, 0.75, 1.3]);
+  },
+
   hawthorn: ({ structure, foliage, blossom, fruit, mats }) => {
     // Dense multi-stem zigzag thorny shrub + white May clusters + crimson haws
     for (let i = 0; i < 4; i += 1) {

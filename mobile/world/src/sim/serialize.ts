@@ -19,12 +19,14 @@ import {
   createFloraStand,
   createInitialFloraState,
   DEFAULT_POND_WATER_STATE,
+  FOOD_PLANT_FLOOR,
   isFloraSpeciesId,
 } from './flora';
 import {
   isMarineFloraSpecies,
 } from '../flora/marineFlora';
 import { normalizeGeneratorVersion } from '../environment/rules';
+import { isAnimalActivity, MAX_CARCASSES } from './behaviour';
 import { DEFAULT_LAND_COVER } from './landCover';
 import {
   computeIndividualLifeExpectancyDays,
@@ -39,9 +41,11 @@ import {
 import {
   MARINE_SPECIES_IDS,
 } from './marineSpecies';
+import { copyPlayerLayer, sanitizePlayerLayer } from './playerLayer';
 import {
   ANIMAL_SPECIES,
   isAnimalSpecies,
+  LAND_FAUNA_SPECIES,
   SPECIES_DEFS,
   type AnimalSpeciesId,
 } from './species';
@@ -63,6 +67,7 @@ import {
   BIOME_TYPES,
   type AnimalBehaviorState,
   type AnimalEntity,
+  type Carcass,
   type BiomeType,
   type EcosystemState,
   type FloraStand,
@@ -281,6 +286,8 @@ function sanitizeEntities(
           state,
           Math.hypot(vx, vz),
           isWaterBiome(tile.biome),
+          // A hunter still walking in on its prey is not running yet.
+          state === 'hunt' && isAnimalActivity(e.activity) ? e.activity !== 'stalking' : undefined,
         ),
         hunger,
         satiety: Math.min(1, Math.max(0, 1 - hunger)),
@@ -317,6 +324,24 @@ function sanitizeEntities(
         bankRad: isFiniteNumber(e.bankRad) ? e.bankRad : 0,
         sprintExhausted: Boolean(e.sprintExhausted),
         phaseSeed: isFiniteNumber(e.phaseSeed) ? e.phaseSeed : undefined,
+        // Absent on saves made before animals chased and foraged: they start with none in hand.
+        activity: isAnimalActivity(e.activity) ? e.activity : undefined,
+        threatId: typeof e.threatId === 'string' ? e.threatId : null,
+        fleeTimer: isFiniteNumber(e.fleeTimer) ? Math.min(10, Math.max(0, e.fleeTimer)) : 0,
+        chaseTimer: isFiniteNumber(e.chaseTimer) ? Math.max(0, e.chaseTimer) : 0,
+        chaseLastDist: isFiniteNumber(e.chaseLastDist) ? Math.max(0, e.chaseLastDist) : undefined,
+        huntRestTimer: isFiniteNumber(e.huntRestTimer) ? Math.min(60, Math.max(0, e.huntRestTimer)) : 0,
+        digestTimer: isFiniteNumber(e.digestTimer) ? Math.min(900, Math.max(0, e.digestTimer)) : 0,
+        mealRemaining: isFiniteNumber(e.mealRemaining) ? Math.min(1, Math.max(0, e.mealRemaining)) : 0,
+        forageStandId: typeof e.forageStandId === 'string' ? e.forageStandId : null,
+        forageTileIdx:
+          isFiniteNumber(e.forageTileIdx) &&
+          Number.isInteger(e.forageTileIdx) &&
+          e.forageTileIdx >= 0 &&
+          e.forageTileIdx < terrain.tiles.length
+            ? e.forageTileIdx
+            : -1,
+        forageTimer: isFiniteNumber(e.forageTimer) ? Math.min(60, Math.max(-60, e.forageTimer)) : 0,
       });
     }
     return out;
@@ -372,6 +397,9 @@ function sanitizeEntities(
     if (entities.length > 0 && hasHabitableTiles) {
       for (const speciesId of ANIMAL_SPECIES) {
         if (seenAnimalSpecies.has(speciesId)) continue;
+        // A save from before the newer land animals existed gains them the way a living
+        // world does, a migrant at a time, not as a herd on the frame it loads.
+        if (isLandFauna(speciesId)) continue;
         const spawned = spawnSpeciesCohortOnTerrain(
           terrain,
           speciesId,
@@ -388,6 +416,37 @@ function sanitizeEntities(
   }
 
   return hasHabitableTiles ? spawnInitialEntities(terrain, rng).entities : [];
+}
+
+const LAND_FAUNA_SET = new Set<string>(LAND_FAUNA_SPECIES);
+
+function isLandFauna(speciesId: string): boolean {
+  return LAND_FAUNA_SET.has(speciesId);
+}
+
+function sanitizeCarcasses(raw: unknown, terrain: TerrainGrid): Carcass[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Carcass[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Partial<Carcass>;
+    if (typeof c.speciesId !== 'string' || !isAnimalSpecies(c.speciesId)) continue;
+    if (!isFiniteNumber(c.x) || !isFiniteNumber(c.z) || !isFiniteNumber(c.ttl) || c.ttl <= 0) continue;
+    const ttl = Math.min(20, c.ttl);
+    out.push({
+      id: typeof c.id === 'string' && c.id.length > 0 ? c.id : `carcass-${out.length + 1}`,
+      speciesId: c.speciesId,
+      x: wrapSimCoord(c.x, terrain.patchSize),
+      y: isFiniteNumber(c.y) ? c.y : 0,
+      z: wrapSimCoord(c.z, terrain.patchSize),
+      heading: isFiniteNumber(c.heading) ? c.heading : 0,
+      scale: isFiniteNumber(c.scale) ? Math.min(1.5, Math.max(0.3, c.scale)) : 1,
+      ttl,
+      duration: isFiniteNumber(c.duration) && c.duration >= ttl ? Math.min(20, c.duration) : ttl,
+    });
+    if (out.length >= MAX_CARCASSES) break;
+  }
+  return out;
 }
 
 function sanitizeSamples(raw: unknown): SimSample[] {
@@ -413,6 +472,31 @@ function sanitizeMigrationTimers(
     const v = (raw as Record<string, unknown>)[id];
     if (isFiniteNumber(v)) out[id] = Math.max(0, v);
   }
+  return out;
+}
+
+/** Seconds of play before the first of the newer land animals reaches an older world. */
+export const FIRST_ARRIVAL_DELAY_SEC = 20;
+/** Seconds between the first migrants of one newer species and the next. */
+export const FIRST_ARRIVAL_SPACING_SEC = 20;
+
+/**
+ * A world saved before the newer land animals existed has no arrival timer for them. Left
+ * alone they would all be due at once. They are given their turns instead, one species
+ * every `FIRST_ARRIVAL_SPACING_SEC` in the order of `LAND_FAUNA_SPECIES`, each first
+ * migrant followed by its mate after the usual wait.
+ */
+function withFirstArrivals(
+  timers: Partial<Record<AnimalSpeciesId, number>>,
+  entities: readonly AnimalEntity[],
+): Partial<Record<AnimalSpeciesId, number>> {
+  const present = new Set<string>(entities.map((e) => e.speciesId));
+  const out = { ...timers };
+  LAND_FAUNA_SPECIES.forEach((id, turn) => {
+    if (out[id] === undefined && !present.has(id)) {
+      out[id] = FIRST_ARRIVAL_DELAY_SEC + turn * FIRST_ARRIVAL_SPACING_SEC;
+    }
+  });
   return out;
 }
 
@@ -561,6 +645,7 @@ export function serializeSession(
       })),
       terrain: serializeTerrain(session.state.terrain),
       floraStands: floraStands.map((f) => ({ ...f })),
+      carcasses: (session.state.carcasses ?? []).map((c) => ({ ...c })),
       pondState: { ...(session.state.pondState ?? DEFAULT_POND_WATER_STATE) },
       marineState: { ...(session.state.marineState ?? DEFAULT_MARINE_WATER_STATE) },
       populations,
@@ -571,6 +656,12 @@ export function serializeSession(
       nextFloraSeq: session.state.nextFloraSeq ?? floraStands.length + 1,
       rngState: session.state.rngState,
       migrationTimers: { ...session.state.migrationTimers },
+      ...(session.playerLayer ? { playerLayer: copyPlayerLayer(session.playerLayer) } : {}),
+      recruitTimers: { ...session.state.recruitTimers },
+      ...(session.state.foodPlantTopUp
+        ? { foodPlantTopUp: { ...session.state.foodPlantTopUp } }
+        : {}),
+      ...(session.state.allowedSpecies ? { allowedSpecies: [...session.state.allowedSpecies] } : {}),
     },
     samples: session.samples.map((s) => ({
       simTime: s.simTime,
@@ -703,6 +794,7 @@ export function deserializeSession(raw: unknown): GameSession {
     entities,
     terrain,
     floraStands,
+    carcasses: sanitizeCarcasses(blob.state?.carcasses, terrain),
     pondState,
     marineState,
     tileMicroclimates,
@@ -719,8 +811,27 @@ export function deserializeSession(raw: unknown): GameSession {
     rngState: isFiniteNumber(blob.state?.rngState)
       ? blob.state!.rngState! >>> 0
       : (seed ^ 0x51a7_ec02) >>> 0,
-    migrationTimers: sanitizeMigrationTimers(blob.state?.migrationTimers),
+    migrationTimers: withFirstArrivals(
+      sanitizeMigrationTimers(blob.state?.migrationTimers),
+      entities,
+    ),
+    recruitTimers: sanitizeMigrationTimers(blob.state?.recruitTimers),
+    ...(blob.state?.foodPlantTopUp && typeof blob.state.foodPlantTopUp === 'object'
+      ? {
+          foodPlantTopUp: {
+            gaveWay: isFiniteNumber(blob.state.foodPlantTopUp.gaveWay)
+              ? Math.min(FOOD_PLANT_FLOOR, Math.max(0, Math.floor(blob.state.foodPlantTopUp.gaveWay)))
+              : 0,
+            complete: blob.state.foodPlantTopUp.complete === true,
+          },
+        }
+      : {}),
+    ...(Array.isArray(blob.state?.allowedSpecies)
+      ? { allowedSpecies: ANIMAL_SPECIES.filter((id) => blob.state!.allowedSpecies!.includes(id)) }
+      : {}),
   };
+
+  const playerLayer = sanitizePlayerLayer(blob.state?.playerLayer, terrain, simTime);
 
   return {
     worldSeed: seed,
@@ -732,6 +843,7 @@ export function deserializeSession(raw: unknown): GameSession {
     state,
     timeAccumulator: 0,
     samples: sanitizeSamples(blob.samples),
+    ...(playerLayer ? { playerLayer } : {}),
     version: 1,
   };
 }

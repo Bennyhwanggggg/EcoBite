@@ -20,7 +20,7 @@ Rationale: mid-tier phones can hit the ≥30 FPS bar with a budgeted scene (sphe
 mobile/
   src/app/           Expo Router screens (title → tour → play)
   src/bridge/        RN ↔ WebView messages + WorldWebView
-  src/theme/         Design tokens: colour, type, spacing, radii, elevation, motion (docs/design-system.md)
+  src/theme/         Design tokens: light and dark colour, type, spacing, radii, elevation, motion; theme provider (docs/design-system.md)
   src/ui/            Title, HUD chrome, meal history/meal entry/photo scan/health/insights/settings sheets
   src/ui/kit/        Shared components: text, buttons, cards, rows, chips, bars, top bar, gems
   src/meals/         Meal records, manual-entry food list, and the meal history → attributes model
@@ -45,7 +45,7 @@ mobile/
 | Sphere | `r = 320` world units |
 | Camera height | `8–28` clamped (`default 14`) — ratio ≈ **23:1** so the patch reads nearly flat |
 | FOV | `55°` |
-| Touch | One-finger orbit (yaw + soft pitch); pinch / wheel zoom; two-finger pan — all clamped to the patch |
+| Touch | One-finger drag pans, with the grabbed ground staying under the finger; pinch zooms about the fingers; a two-finger twist turns. The camera moves only on a gesture. Tuning: `world/src/render/cameraTuning.ts` |
 | Biome | Dirt, meadow, shore+water, lava scar, instanced trees + flowers |
 | Animals | ≥6 low-poly placeholders (`rabbit`, `deer`, `wolf`, `bear`, `bird`, `fish`, `falcon`, `seagull`) on tangent space |
 | Animation | Procedural `idle` / `walk` clips via **`AnimationMixer`** — same hooks swap to skinned glTF clips later |
@@ -78,6 +78,6 @@ npm install
 npm run world:dev
 ```
 
-Touch / mouse: drag to orbit, scroll to zoom, two-finger / trackpad pan within the surface patch.
+Touch: drag to pan, pinch to zoom, twist to turn. Mouse: drag to pan, shift-drag to orbit, scroll to pan, ctrl-scroll to zoom.
 
 Targets: iPhone 13+; Android last 7 major OS versions. Custom GLBs are not required yet — geometric placeholders are AnimationMixer-ready.

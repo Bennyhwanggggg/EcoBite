@@ -11,7 +11,6 @@ import { buildNotificationBellModel } from '../events/eventHistoryModel';
 import type { EventLog } from '../events/eventLog';
 import {
   borderWidth,
-  colors,
   elevation,
   fontScaleLimit,
   motion,
@@ -20,12 +19,14 @@ import {
   touch,
   type ToneName,
 } from '../theme';
+import { themedStyles, useTheme } from '../theme/ThemeContext';
 import {
   BellIcon,
   ChartBarsIcon,
   FoodScanIcon,
   GearIcon,
   HeartLeafIcon,
+  JournalIcon,
   LeafPairIcon,
   MoonCrescentIcon,
   PawIcon,
@@ -33,8 +34,14 @@ import {
 } from './Icons';
 import {
   buildHudTopStatusModel,
+  HUD_DOCK_ITEMS,
+  HUD_DOCK_LABEL_INSET,
+  HUD_DOCK_LABEL_MIN_SCALE,
+  HUD_DOCK_MARGIN,
+  HUD_DOCK_PADDING,
   HUD_ZOOM_CONTROLS,
   resolveHudTopBarDensity,
+  type HudDockItemId,
 } from './hudModel';
 import {
   AppText,
@@ -46,6 +53,7 @@ import {
   TopBarSegment,
   type IconComponent,
 } from './kit';
+import { PlacingBar, type PlacingBarModel } from './PlacingBar';
 import { balanceTone } from './statusTone';
 
 export type SheetId =
@@ -55,26 +63,28 @@ export type SheetId =
   | 'health'
   | 'insights'
   | 'settings'
-  | 'events';
+  | 'events'
+  | 'journal'
+  | 'milestones'
+  | 'field-guide'
+  | 'places';
 
 type Props = {
   insights: InsightsSnapshot | null;
   eventLog: EventLog;
   onControlCamera: (action: CameraAction, biome?: BiomeFocusId) => void;
   onOpen: (sheet: SheetId) => void;
+  /** Set while the player is choosing a spot for an item. The bar takes the dock's place. */
+  placing?: (PlacingBarModel & { onCancel: () => void; onConfirm: () => void }) | null;
 };
 
-const DOCK_ITEMS: {
-  id: SheetId;
-  label: string;
-  icon: IconComponent;
-  tone: ToneName;
-}[] = [
-  { id: 'meals', label: 'Meals', icon: LeafPairIcon, tone: 'good' },
-  { id: 'food', label: 'Food Scan', icon: FoodScanIcon, tone: 'warn' },
-  { id: 'health', label: 'Health Sync', icon: HeartLeafIcon, tone: 'info' },
-  { id: 'insights', label: 'Insights', icon: ChartBarsIcon, tone: 'neutral' },
-];
+const DOCK_ART: Record<HudDockItemId, { icon: IconComponent; tone: ToneName }> = {
+  meals: { icon: LeafPairIcon, tone: 'good' },
+  food: { icon: FoodScanIcon, tone: 'warn' },
+  health: { icon: HeartLeafIcon, tone: 'info' },
+  insights: { icon: ChartBarsIcon, tone: 'neutral' },
+  journal: { icon: JournalIcon, tone: 'warn' },
+};
 
 /**
  * Minimal in-world HUD overlay.
@@ -87,7 +97,10 @@ export function HudChrome({
   eventLog,
   onControlCamera,
   onOpen,
+  placing,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const density = resolveHudTopBarDensity(useWindowDimensions().width);
   const [clockTick, setClockTick] = useState<Date>(() => new Date());
@@ -223,7 +236,7 @@ export function HudChrome({
         </View>
       </View>
 
-      {/* Bottom dock: the four places a player can go */}
+      {/* Bottom dock: the five places a player can go. While placing, the placing bar. */}
       <View
         pointerEvents="box-none"
         style={[
@@ -231,24 +244,31 @@ export function HudChrome({
           { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.xs },
         ]}
       >
+        {placing ? (
+          <PlacingBar {...placing} />
+        ) : (
         <View style={styles.dock}>
-          {DOCK_ITEMS.map((item) => {
-            const Icon = item.icon;
+          {HUD_DOCK_ITEMS.map((item) => {
+            const { icon: Icon, tone } = DOCK_ART[item.id];
             return (
               <Pressable
                 key={item.id}
                 onPress={() => onOpen(item.id)}
                 style={({ pressed }) => [styles.dockItem, pressed && styles.pressed]}
                 accessibilityRole="button"
-                accessibilityLabel={item.label}
+                accessibilityLabel={item.accessibilityLabel}
               >
-                <Gem tone={item.tone} size={touch.min}>
+                <Gem tone={tone} size={touch.min}>
                   {(color) => <Icon size={21} color={color} />}
                 </Gem>
+                {/* A label is never cut off: at a large system font it shrinks to fit its slot. */}
                 <AppText
                   variant="captionStrong"
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={HUD_DOCK_LABEL_MIN_SCALE}
                   maxFontSizeMultiplier={fontScaleLimit.hud}
+                  style={styles.dockLabel}
                 >
                   {item.label}
                 </AppText>
@@ -256,84 +276,92 @@ export function HudChrome({
             );
           })}
         </View>
+        )}
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  topArea: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: spacing.md,
-  },
-  topBarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm - 2,
-  },
-  healthDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: borderWidth.hairline,
-    borderColor: colors.border.strong,
-  },
-  clock: {
-    flexShrink: 1,
-  },
-  cameraClusterWrap: {
-    position: 'absolute',
-    right: spacing.md,
-    alignItems: 'flex-end',
-  },
-  cameraCluster: {
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface.hud,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.hud,
-    ...elevation.floating,
-  },
-  camBtn: {
-    width: touch.min,
-    height: touch.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  camDivider: {
-    height: borderWidth.hairline,
-    backgroundColor: colors.border.strong,
-  },
-  bottomArea: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    bottom: 0,
-  },
-  dock: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.xl,
-    backgroundColor: colors.surface.hud,
-    borderWidth: borderWidth.regular,
-    borderColor: colors.border.hud,
-    ...elevation.floating,
-  },
-  dockItem: {
-    flex: 1,
-    minHeight: touch.min + 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  pressed: {
-    opacity: motion.press.opacity,
-    transform: [{ scale: motion.press.scale }],
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    topArea: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      paddingHorizontal: spacing.md,
+    },
+    topBarRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm - 2,
+    },
+    healthDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      borderWidth: borderWidth.hairline,
+      borderColor: colors.border.strong,
+    },
+    clock: {
+      flexShrink: 1,
+    },
+    cameraClusterWrap: {
+      position: 'absolute',
+      right: spacing.md,
+      alignItems: 'flex-end',
+    },
+    cameraCluster: {
+      borderRadius: radii.pill,
+      backgroundColor: colors.surface.hud,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.hud,
+      ...elevation.floating,
+    },
+    camBtn: {
+      width: touch.min,
+      height: touch.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    camDivider: {
+      height: borderWidth.hairline,
+      backgroundColor: colors.border.strong,
+    },
+    bottomArea: {
+      position: 'absolute',
+      left: HUD_DOCK_MARGIN,
+      right: HUD_DOCK_MARGIN,
+      bottom: 0,
+    },
+    dock: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: HUD_DOCK_PADDING,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.xl,
+      backgroundColor: colors.surface.hud,
+      borderWidth: borderWidth.regular,
+      borderColor: colors.border.hud,
+      ...elevation.floating,
+    },
+    dockItem: {
+      flex: 1,
+      minHeight: touch.min + 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+    },
+    dockLabel: {
+      alignSelf: 'stretch',
+      textAlign: 'center',
+      paddingHorizontal: HUD_DOCK_LABEL_INSET,
+    },
+    pressed: {
+      opacity: motion.press.opacity,
+      transform: [{ scale: motion.press.scale }],
+    },
+  }),
+);

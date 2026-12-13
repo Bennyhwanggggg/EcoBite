@@ -7,6 +7,44 @@ import {
   type AttributeVector,
 } from '../attributes/types';
 import {
+  behaviourTelemetry,
+  breedingIntervalSec,
+  CALM_PREDATOR_ALERT_FRACTION,
+  CARCASS_LINGER_SEC,
+  CHARGE_MARGIN_SIM,
+  conditionSpeedFactor,
+  digestSec,
+  EATING_ALERT_FRACTION,
+  FORAGE_REACH_SIM,
+  FORAGE_RETRY_SEC,
+  FORAGE_TIMEOUT_SEC,
+  KILL_MEAL_SATIETY,
+  LOSE_PREY_RANGE_FACTOR,
+  MAX_CARCASSES,
+  mealDurationSec,
+  metersToSimUnits,
+  MIN_FLEE_SEC,
+  PERCEPTION_STRIDE,
+  perceptionSlot,
+  POUNCE_LEAD_SIM,
+  SATED_HUNGER,
+  SPECIES_BEHAVIOUR,
+  SPRINT_HUNGER_EFFORT,
+  STALKING_PREDATOR_ALERT_FRACTION,
+  WOUNDING_BITE_SATIETY,
+  type AnimalActivity,
+} from './behaviour';
+import {
+  bestStandForage,
+  canFeedOnTile,
+  eatFromStand,
+  findForageTarget,
+  grazeSward,
+  isBrowseLayer,
+  swardForage,
+  type ForageBite,
+} from './forage';
+import {
   buildFloraTileIndex,
   computeFishHypoxiaStress,
   computeFloraStocksFromStands,
@@ -59,6 +97,7 @@ import {
   ANIMAL_SPECIES,
   PREDATORS_BY_PREY,
   SPECIES_DEFS,
+  speciesMayArrive,
   type AnimalSpeciesId,
   type LocomotionDomain,
   type SpeciesId,
@@ -86,6 +125,7 @@ import type {
   AnimalEntity,
   AttributeApplyOptions,
   BiomeType,
+  Carcass,
   EcologicalImpulse,
   EcosystemState,
   FloraStand,
@@ -121,8 +161,9 @@ export const SUBSISTENCE_HUNGER = 0.6;
 export const PREY_REFUGE_FRACTION = 0.8;
 
 /**
- * Head-count of a species its habitat can feed. The offline catch-up settles each species
- * on this number, and live play starves only the animals beyond it, so the two agree.
+ * Head-count of a species its habitat can feed. Live play starves only the animals beyond
+ * it, and the offline catch-up loses only those, so the two agree. Adding an animal asks
+ * for a little more capacity: see `growthHeadCount`.
  */
 export function sustainableHeadCount(capacity: number): number {
   if (!Number.isFinite(capacity) || capacity < 0.45) return 0;
@@ -135,6 +176,33 @@ export function sustainableHeadCount(capacity: number): number {
  */
 export function preyRefugeCount(capacity: number): number {
   return Math.max(2, Math.round(sustainableHeadCount(capacity) * PREY_REFUGE_FRACTION));
+}
+
+/**
+ * Spare capacity a species needs before an animal is added to it, in animals. A capacity
+ * that sits on a rounding edge moves across it and back as plants and water change. Without
+ * the margin an animal is added when it ticks up and starved when it ticks back down.
+ */
+export const GROWTH_CAPACITY_MARGIN = 0.1;
+
+/**
+ * Head-count a species can be added to, by a birth, by a migrant or by the offline catch-up:
+ * what the habitat feeds once the capacity is `GROWTH_CAPACITY_MARGIN` past the rounding
+ * edge. It is `sustainableHeadCount` or one fewer. Losing an animal does not read it: the
+ * starving of excess animals and the prey refuge read `sustainableHeadCount`.
+ */
+export function growthHeadCount(capacity: number): number {
+  return sustainableHeadCount(capacity - GROWTH_CAPACITY_MARGIN);
+}
+
+/**
+ * Head-count the offline catch-up settles a species on. Animals beyond what the habitat
+ * feeds are lost, as they starve in play. Animals are added, as births and migrants add them
+ * in play, up to `growthHeadCount`. Between the two a species keeps the animals it has.
+ */
+export function catchUpHeadCount(count: number, capacity: number): number {
+  const fed = sustainableHeadCount(capacity);
+  return count > fed ? fed : Math.max(count, growthHeadCount(capacity));
 }
 
 const MAX_SAMPLES = 120;
@@ -157,6 +225,16 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function clamp01(v: number): number {
   return clamp(v, 0, 1);
+}
+
+/** Id lookup for the animals of the step being run. Reused so a step allocates no map. */
+const ENTITY_LOOKUP = new Map<string, AnimalEntity>();
+
+function simDistance(x: number, z: number, other: AnimalEntity, patchSize: number): number {
+  return Math.hypot(
+    wrapSimDelta(other.position.x - x, patchSize),
+    wrapSimDelta(other.position.z - z, patchSize),
+  );
 }
 
 export function createZeroImpulse(): EcologicalImpulse {
@@ -229,6 +307,8 @@ export function deriveAnimState(
   state: AnimalBehaviorState,
   speedMag: number,
   inWater: boolean,
+  /** For a hunter: false while it walks in on its prey, true once it charges. */
+  sprinting?: boolean,
 ): AnimalAnimState {
   if (state === 'dying') return 'dying';
   if (state === 'eat') return 'eat';
@@ -236,6 +316,7 @@ export function deriveAnimState(
   if (domain === 'aquatic' || (domain === 'amphibious' && inWater)) {
     return speedMag > 0.003 || state === 'swim' ? 'swim' : 'idle';
   }
+  if (state === 'hunt' && sprinting === false) return speedMag > 0.004 ? 'walk' : 'idle';
   if ((state === 'flee' || state === 'hunt') && speedMag > 0.01) return 'run';
   if (speedMag > 0.004) return 'walk';
   return 'idle';
@@ -491,6 +572,7 @@ function preferredSpawnBiomes(speciesId: AnimalSpeciesId): readonly BiomeType[] 
     return MARINE_SPECIES_PROFILES[speciesId as MarineSpeciesId].preferredBiomes;
   }
   const def = SPECIES_DEFS[speciesId];
+  if (def.homeBiomes) return def.homeBiomes;
   if (speciesId === 'fish') {
     return ['water_shallow', 'water_deep'];
   }
@@ -615,6 +697,8 @@ export function spawnInitialEntities(
   let seq = 1;
 
   for (const speciesId of ANIMAL_SPECIES) {
+    // A species that has to be earned starts in no world. It arrives as a migrant once allowed.
+    if (!speciesMayArrive(speciesId, undefined)) continue;
     const def = SPECIES_DEFS[speciesId];
     const spawned = spawnSpeciesCohortOnTerrain(
       terrain,
@@ -925,6 +1009,17 @@ export function applyHealth(
   };
 }
 
+/** A bird is out of reach from the ground whenever it is on the wing, not only when cruising. */
+function isAirborne(entity: AnimalEntity): boolean {
+  return (
+    entity.domain === 'aerial' &&
+    (entity.state === 'fly' ||
+      entity.state === 'flee' ||
+      entity.state === 'hunt' ||
+      entity.state === 'mate')
+  );
+}
+
 function isPreyReachable(
   predator: AnimalEntity,
   prey: AnimalEntity,
@@ -940,15 +1035,13 @@ function isPreyReachable(
         return preyTile.biome === 'water_shallow';
       }
       if (isWaterBiome(preyTile.biome)) return false;
-      if (prey.domain === 'aerial' && prey.state === 'fly') {
-        return false;
-      }
+      if (isAirborne(prey)) return false;
       return true;
     }
     case 'aquatic':
       return isSafeForSpecies(predator.speciesId, predator.domain, preyTile, terrain);
     case 'amphibious':
-      if (prey.domain === 'aerial' && prey.state === 'fly') return false;
+      if (isAirborne(prey)) return false;
       if (isMarineAnimal(predator.speciesId)) {
         return isSafeForSpecies(predator.speciesId, predator.domain, preyTile, terrain);
       }
@@ -1083,30 +1176,130 @@ function findBestForageTile(
   return best;
 }
 
+/**
+ * What the layout of the land says about each tile, worked out once and kept until a tile
+ * changes cover: which tiles near it an animal of a species has to steer away from, and
+ * which shore tiles are fresh water to drink at. Animals read these instead of scanning
+ * the tiles around them on every step.
+ */
+type TerrainLookups = {
+  biomes: BiomeType[];
+  width: number;
+  /** Per species, per tile: the tiles within three of it that are lava or not its ground. */
+  hazardsBySpecies: Map<AnimalSpeciesId, (Int16Array | undefined)[]>;
+  /** Per species, per tile: 1 if it can get there to eat, 2 if not, 0 if not yet worked out. */
+  feedableBySpecies: Map<AnimalSpeciesId, Uint8Array>;
+  drinkingShores: TerrainTile[] | null;
+};
+
+let terrainLookups: TerrainLookups | null = null;
+const NO_HAZARDS = new Int16Array(0);
+
+function lookupsFor(terrain: TerrainGrid): TerrainLookups {
+  const tiles = terrain.tiles;
+  const held = terrainLookups;
+  if (held && held.width === terrain.width && held.biomes.length === tiles.length) {
+    let same = true;
+    for (let i = 0; i < tiles.length; i += 1) {
+      if (held.biomes[i] !== tiles[i]!.biome) {
+        same = false;
+        break;
+      }
+    }
+    if (same) {
+      // Tile objects are rebuilt each step, so the shore list is re-read from the grid.
+      held.drinkingShores = null;
+      return held;
+    }
+  }
+  terrainLookups = {
+    biomes: tiles.map((t) => t.biome),
+    width: terrain.width,
+    hazardsBySpecies: new Map(),
+    feedableBySpecies: new Map(),
+    drinkingShores: null,
+  };
+  return terrainLookups;
+}
+
+function canFeedOnTileCached(
+  lookups: TerrainLookups,
+  terrain: TerrainGrid,
+  speciesId: AnimalSpeciesId,
+  domain: LocomotionDomain,
+  tile: TerrainTile,
+): boolean {
+  let perTile = lookups.feedableBySpecies.get(speciesId);
+  if (!perTile) {
+    perTile = new Uint8Array(terrain.tiles.length);
+    lookups.feedableBySpecies.set(speciesId, perTile);
+  }
+  const idx = tile.gy * terrain.width + tile.gx;
+  if (perTile[idx] === 0) perTile[idx] = canFeedOnTile(speciesId, domain, tile, terrain) ? 1 : 2;
+  return perTile[idx] === 1;
+}
+
+function hazardTilesNear(
+  lookups: TerrainLookups,
+  terrain: TerrainGrid,
+  speciesId: AnimalSpeciesId,
+  domain: LocomotionDomain,
+  tile: TerrainTile,
+): Int16Array {
+  let perTile = lookups.hazardsBySpecies.get(speciesId);
+  if (!perTile) {
+    perTile = new Array<Int16Array | undefined>(terrain.tiles.length);
+    lookups.hazardsBySpecies.set(speciesId, perTile);
+  }
+  const idx = tile.gy * terrain.width + tile.gx;
+  const known = perTile[idx];
+  if (known) return known;
+
+  const found: number[] = [];
+  for (let dy = -3; dy <= 3; dy += 1) {
+    for (let dx = -3; dx <= 3; dx += 1) {
+      const other = getTileByGrid(terrain, tile.gx + dx, tile.gy + dy);
+      if (!other) continue;
+      if (other.biome === 'lava' || !isSafeForSpecies(speciesId, domain, other, terrain)) {
+        found.push(other.gy * terrain.width + other.gx);
+      }
+    }
+  }
+  const list = found.length > 0 ? Int16Array.from(found) : NO_HAZARDS;
+  perTile[idx] = list;
+  return list;
+}
+
+function drinkingShoreTiles(lookups: TerrainLookups, terrain: TerrainGrid): TerrainTile[] {
+  if (lookups.drinkingShores) return lookups.drinkingShores;
+  const shores: TerrainTile[] = [];
+  for (const tile of terrain.tiles) {
+    if (tile.biome !== 'shore') continue;
+    if (isCoastalShoreTile(terrain, tile) && !isFreshwaterShoreTile(terrain, tile)) continue;
+    shores.push(tile);
+  }
+  lookups.drinkingShores = shores;
+  return shores;
+}
+
 function findNearestShoreTile(
   entity: AnimalEntity,
   terrain: TerrainGrid,
+  lookups: TerrainLookups,
 ): TerrainTile | null {
-  const { gx, gy } = worldToGrid(entity.position.x, entity.position.z, terrain);
   const tileRadius = Math.max(3, Math.ceil((entity.sensoryRadius * 1.3) / terrain.tileSize));
+  const reach = (tileRadius + 0.5) * terrain.tileSize;
   let best: TerrainTile | null = null;
   let bestDist = Infinity;
 
-  for (let dy = -tileRadius; dy <= tileRadius; dy += 1) {
-    for (let dx = -tileRadius; dx <= tileRadius; dx += 1) {
-      const tile = getTileByGrid(terrain, gx + dx, gy + dy);
-      if (!tile || tile.biome !== 'shore') continue;
-      if (isCoastalShoreTile(terrain, tile) && !isFreshwaterShoreTile(terrain, tile)) {
-        continue;
-      }
-      const dist = Math.hypot(
-        wrapSimDelta(tile.x - entity.position.x, terrain.patchSize),
-        wrapSimDelta(tile.z - entity.position.z, terrain.patchSize),
-      );
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = tile;
-      }
+  for (const tile of drinkingShoreTiles(lookups, terrain)) {
+    const dx = wrapSimDelta(tile.x - entity.position.x, terrain.patchSize);
+    const dz = wrapSimDelta(tile.z - entity.position.z, terrain.patchSize);
+    if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
+    const dist = Math.hypot(dx, dz);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = tile;
     }
   }
   return best;
@@ -1144,48 +1337,48 @@ function findNearestSafeTileForSpecies(
   return null;
 }
 
+const hazardScratch = { ax: 0, az: 0, nearLava: false };
+
+/**
+ * Push away from lava and from ground the animal cannot be on. Reads the tiles to avoid
+ * from the lookup for its tile, so an animal in open country does no work here. The
+ * result object is reused: read it before the next call.
+ */
 function computeHazardAvoidance(
   entity: AnimalEntity,
   terrain: TerrainGrid,
   seekingShore: boolean,
+  hazards: Int16Array,
 ): { ax: number; az: number; nearLava: boolean } {
-  const { gx, gy } = worldToGrid(entity.position.x, entity.position.z, terrain);
   let ax = 0;
   let az = 0;
   let nearLava = false;
 
-  for (let dy = -3; dy <= 3; dy += 1) {
-    for (let dx = -3; dx <= 3; dx += 1) {
-      const tile = getTileByGrid(terrain, gx + dx, gy + dy);
-      if (!tile) continue;
+  for (let k = 0; k < hazards.length; k += 1) {
+    const tile = terrain.tiles[hazards[k]!]!;
+    const ox = wrapSimDelta(entity.position.x - tile.x, terrain.patchSize);
+    const oz = wrapSimDelta(entity.position.z - tile.z, terrain.patchSize);
+    const dist = Math.max(0.35, Math.hypot(ox, oz));
+    const ux = ox / dist;
+    const uz = oz / dist;
 
-      const ox = wrapSimDelta(entity.position.x - tile.x, terrain.patchSize);
-      const oz = wrapSimDelta(entity.position.z - tile.z, terrain.patchSize);
-      const dist = Math.max(0.35, Math.hypot(ox, oz));
-      const ux = ox / dist;
-      const uz = oz / dist;
-
-      // High-priority lava avoidance for ALL 4 domains!
-      if (tile.biome === 'lava') {
-        if (dist <= terrain.tileSize * 3.2) {
-          nearLava = true;
-          const weight = 9.5 / (dist * dist + 0.25);
-          ax += ux * weight;
-          az += uz * weight;
-        }
-        continue;
+    // High-priority lava avoidance for ALL 4 domains!
+    if (tile.biome === 'lava') {
+      if (dist <= terrain.tileSize * 3.2) {
+        nearLava = true;
+        const weight = 9.5 / (dist * dist + 0.25);
+        ax += ux * weight;
+        az += uz * weight;
       }
+      continue;
+    }
 
-      if (!isSafeForSpecies(entity.speciesId, entity.domain, tile, terrain)) {
-        const reach = entity.domain === 'terrestrial' ? 2.3 : 2.4;
-        if (dist <= terrain.tileSize * reach) {
-          const scale =
-            entity.domain === 'terrestrial' && seekingShore ? 1.4 : 4.8;
-          const weight = scale / (dist + 0.2);
-          ax += ux * weight;
-          az += uz * weight;
-        }
-      }
+    const reach = entity.domain === 'terrestrial' ? 2.3 : 2.4;
+    if (dist <= terrain.tileSize * reach) {
+      const scale = entity.domain === 'terrestrial' && seekingShore ? 1.4 : 4.8;
+      const weight = scale / (dist + 0.2);
+      ax += ux * weight;
+      az += uz * weight;
     }
   }
 
@@ -1197,7 +1390,10 @@ function computeHazardAvoidance(
     }
   }
 
-  return { ax, az, nearLava };
+  hazardScratch.ax = ax;
+  hazardScratch.az = az;
+  hazardScratch.nearLava = nearLava;
+  return hazardScratch;
 }
 
 /**
@@ -1271,6 +1467,17 @@ export function step(session: GameSession): GameSession {
   }
 
   const spatialIndex = new SpatialEntityIndex(session.state.entities);
+  const lookups = lookupsFor(terrain);
+  const newbornsBySpecies = new Map<AnimalSpeciesId, number>();
+  // A birth fills a place only once the place has stood open for the species' breeding
+  // interval, so a kill is not made good seconds later and a thinned herd regrows gradually.
+  const prevRecruitTimers = session.state.recruitTimers ?? {};
+  const entityById = ENTITY_LOOKUP;
+  entityById.clear();
+  for (const e of session.state.entities) entityById.set(e.id, e);
+  const stepIndex = Math.round(simTime / dt);
+  const newCarcasses: Carcass[] = [];
+  behaviourTelemetry.steps += 1;
   const killedIds = new Set<string>();
   const pendingDamageById = new Map<string, number>();
   const matedThisStep = new Set<string>();
@@ -1319,21 +1526,28 @@ export function step(session: GameSession): GameSession {
       2.5,
       speciesCap > 0.25 ? Math.max(0, speciesCount / speciesCap - 1) : 2.5,
     );
+    // Sprinting burns food fastest, a walking stalk a little, and resting or eating least.
     const effortMult =
-      prev.state === 'flee' || prev.state === 'hunt'
-        ? 1.45
-        : prev.state === 'idle' || prev.state === 'eat'
-          ? 0.72
-          : 1.0;
+      prev.state === 'flee' || prev.activity === 'chasing' || prev.activity === 'pouncing'
+        ? SPRINT_HUNGER_EFFORT
+        : prev.state === 'hunt'
+          ? 1.2
+          : prev.state === 'idle' || prev.state === 'eat'
+            ? 0.72
+            : 1.0;
 
     const hungerRise =
       (lifeHistory.basalHungerRatePerSec * effortMult +
         crowding * 0.015 +
         (prev.speciesId === 'fish' ? fishHypoxia.hungerPenaltyPerSec : 0)) *
       dt;
+    let digestTimer = Math.max(0, (prev.digestTimer ?? 0) - dt);
     let hunger: number;
     if (outcompeted.has(prev.id)) {
       hunger = clamp01(prev.hunger + hungerRise);
+    } else if (digestTimer > 0) {
+      // Digesting a kill: it is fed, and stays fed until the meal is used up.
+      hunger = prev.hunger;
     } else if (prev.hunger > SUBSISTENCE_HUNGER) {
       // Back within what the habitat feeds: forage outside the tracked food web returns.
       hunger = Math.max(
@@ -1394,7 +1608,22 @@ export function step(session: GameSession): GameSession {
       continue;
     }
 
+    const behaviour = SPECIES_BEHAVIOUR[prev.speciesId];
+    const phaseSeed =
+      typeof prev.phaseSeed === 'number' && Number.isFinite(prev.phaseSeed)
+        ? prev.phaseSeed
+        : hashEntityPhaseSeed(prev.id);
+    // Looking around is spread over the stride, so no step asks every animal to scan. An
+    // animal that has just arrived, or just been loaded, looks at once.
+    const perceive =
+      prev.activity === undefined ||
+      (stepIndex + perceptionSlot(phaseSeed)) % PERCEPTION_STRIDE === 0;
+    const senseScale = clamp(prev.sensoryRadius / Math.max(0.01, def.sensoryRadius), 0.85, 1.2);
+    const px = prev.position.x;
+    const pz = prev.position.z;
+
     let state: AnimalBehaviorState = prev.state;
+    let eatActivity: AnimalActivity = 'eating';
     let goalX = Math.sin(prev.heading);
     let goalZ = Math.cos(prev.heading);
     let desiredSpeedScale = 0.65;
@@ -1402,11 +1631,64 @@ export function step(session: GameSession): GameSession {
     let seekingShore = false;
     let huntTargetVertical: { y: number; horizDist: number } | null = null;
     let huntingCloseBurst = false;
+    let pouncing = false;
+    let threatId = prev.threatId ?? null;
+    let fleeTimer = Math.max(0, (prev.fleeTimer ?? 0) - dt);
+    let chaseTimer = 0;
+    let chaseLastDist: number | undefined;
+    let huntRestTimer = Math.max(0, (prev.huntRestTimer ?? 0) - dt);
+    let mealRemaining = Math.max(0, prev.mealRemaining ?? 0);
+    let forageStandId: string | null = null;
+    let forageTileIdx = -1;
+    let forageTimer = prev.forageTimer ?? 0;
+    if (forageTimer < 0) forageTimer = Math.min(0, forageTimer + dt);
 
+    // A predator that is hunting is noticed at the alert range, sooner once it charges and
+    // later while the animal has its head down eating. One that is not hunting has to come
+    // much closer. An animal that was just bitten watches for a wider circle.
     const predators = PREDATORS_BY_PREY[prev.speciesId];
-    const fleeDetectRadius =
-      prev.sensoryRadius *
-      (lastAttackedTimer > 0 ? 0.92 : lifeHistory.fleeDetectionFraction);
+    let threat: AnimalEntity | null = null;
+    if (predators.length > 0) {
+      const alertRange =
+        metersToSimUnits(behaviour.flee.alertRangeM) *
+        senseScale *
+        (lastAttackedTimer > 0 ? 1.6 : 1) *
+        (prev.state === 'eat' ? EATING_ALERT_FRACTION : 1);
+      const safeRange = metersToSimUnits(behaviour.flee.safeRangeM) * senseScale;
+      if (perceive || priorCollisionDamage > 0) {
+        behaviourTelemetry.perceptionScans += 1;
+        const seen = spatialIndex.closestInRadius(px, pz, alertRange, (other) => {
+          if (
+            other.id === prev.id ||
+            killedIds.has(other.id) ||
+            !predators.includes(other.speciesId) ||
+            !isPreyReachable(other, prev, terrain)
+          ) {
+            return false;
+          }
+          const charging = other.activity === 'chasing' || other.activity === 'pouncing';
+          const noticedAt =
+            other.state !== 'hunt'
+              ? CALM_PREDATOR_ALERT_FRACTION
+              : charging
+                ? 1
+                : STALKING_PREDATOR_ALERT_FRACTION;
+          return simDistance(px, pz, other, terrain.patchSize) <= alertRange * noticedAt;
+        });
+        if (seen) {
+          threatId = seen.id;
+          fleeTimer = Math.max(fleeTimer, MIN_FLEE_SEC);
+        }
+      }
+      if (threatId) {
+        const known = entityById.get(threatId);
+        if (known && !killedIds.has(known.id) && isPreyReachable(known, prev, terrain)) {
+          const d = simDistance(px, pz, known, terrain.patchSize);
+          if (d <= safeRange && (known.state === 'hunt' || d <= alertRange)) threat = known;
+        }
+        if (!threat && fleeTimer <= 0) threatId = null;
+      }
+    }
 
     // 1) If already on lava or invalid domain/salinity tile, emergency escape toward nearest safe tile!
     if (!isSafeForSpecies(prev.speciesId, def.domain, currentTile, terrain)) {
@@ -1423,42 +1705,45 @@ export function step(session: GameSession): GameSession {
       }
       state = currentTile.biome === 'lava' && health <= 0.4 ? 'dying' : 'flee';
       desiredSpeedScale = 1.25;
+      mealRemaining = 0;
     } else if (health <= 0.24 && (hunger >= STARVATION_HUNGER_THRESHOLD || currentTile.biome === 'lava')) {
       state = 'dying';
       desiredSpeedScale = 0.25;
+      mealRemaining = 0;
+    } else if (threat || (threatId !== null && fleeTimer > 0)) {
+      // 2) Run from the predator it has noticed, and a little longer once it is out of sight.
+      state = 'flee';
+      if (threat) {
+        goalX = wrapSimDelta(px - threat.position.x, terrain.patchSize);
+        goalZ = wrapSimDelta(pz - threat.position.z, terrain.patchSize);
+      }
+      desiredSpeedScale = energy > 0.15 ? 1.28 : 0.95;
+      mealRemaining = 0;
+    } else if (prev.state === 'eat' && mealRemaining > 0) {
+      // Feeding on a kill: the meal is taken over the time it takes to eat it.
+      const gain =
+        actionTimer > 0 ? Math.min(mealRemaining, (mealRemaining * dt) / (actionTimer + dt)) : mealRemaining;
+      hunger = Math.max(0, hunger - gain);
+      mealRemaining = Math.max(0, mealRemaining - gain);
+      state = 'eat';
+      eatActivity = 'feeding';
+      desiredSpeedScale = 0.05;
     } else if (actionTimer > 0 && state === 'eat') {
+      eatActivity = prev.activity === 'feeding' ? 'feeding' : 'eating';
       desiredSpeedScale = 0.05;
     } else {
-      // 2) Scan for nearby predators within flight-initiation radius to flee from.
-      const nearestThreat =
-        predators.length > 0
-          ? spatialIndex.closestInRadius(
-              prev.position.x,
-              prev.position.z,
-              fleeDetectRadius,
-              (other) =>
-                other.id !== prev.id &&
-                !killedIds.has(other.id) &&
-                predators.includes(other.speciesId) &&
-                isPreyReachable(other, prev, terrain),
-            )
-          : null;
-
-      if (nearestThreat) {
-        state = 'flee';
-        goalX = wrapSimDelta(prev.position.x - nearestThreat.position.x, terrain.patchSize);
-        goalZ = wrapSimDelta(prev.position.z - nearestThreat.position.z, terrain.patchSize);
-        desiredSpeedScale = energy > 0.15 ? 1.28 : 0.95;
-      } else if (def.domain === 'terrestrial' && thirst > 0.65 && thirst > hunger) {
+      mealRemaining = 0;
+      if (def.domain === 'terrestrial' && thirst > 0.65 && thirst > hunger) {
         // 3) Thirsty terrestrial animal seeks shore edge to drink without entering water.
         seekingShore = true;
-        const shoreTile = findNearestShoreTile(prev, terrain);
+        const shoreTile = findNearestShoreTile(prev, terrain, lookups);
         if (shoreTile) {
           const sx = wrapSimDelta(shoreTile.x - prev.position.x, terrain.patchSize);
           const sz = wrapSimDelta(shoreTile.z - prev.position.z, terrain.patchSize);
           const d = Math.hypot(sx, sz);
           if (d <= terrain.tileSize * 0.9) {
             state = 'eat';
+            eatActivity = 'drinking';
             thirst = Math.max(0, thirst - 0.45 * dt);
             desiredSpeedScale = 0.05;
           } else {
@@ -1469,23 +1754,83 @@ export function step(session: GameSession): GameSession {
           }
         }
       } else {
-        // 4) Hungry: hunt prey (strictly via physical 3D collision!) and/or graze compatible flora.
+        // 4) Hungry enough: hunt prey, and strike only on physical contact.
         let actedOnFood = false;
-        const wantsHunt = def.preySpecies.length > 0 && hunger >= 0.26;
-        if (wantsHunt) {
-          const prey = spatialIndex.closestInRadius(
-            prev.position.x,
-            prev.position.z,
-            prev.sensoryRadius,
-            (other) =>
-              other.id !== prev.id &&
-              !killedIds.has(other.id) &&
-              (other.health - (pendingDamageById.get(other.id) ?? 0)) > 0 &&
-              def.preySpecies.includes(other.speciesId) &&
-              (liveCounts.get(other.speciesId) ?? 0) >
-                preyRefugeCount(capBySpecies.get(other.speciesId) ?? 0) &&
-              isPreyReachable(prev, other, terrain),
-          );
+        const hunt = behaviour.hunt;
+        if (hunt && def.preySpecies.length > 0) {
+          const senseRange = metersToSimUnits(hunt.sensingRangeM) * senseScale;
+          const aboveRefuge = (other: AnimalEntity): boolean =>
+            (liveCounts.get(other.speciesId) ?? 0) >
+            preyRefugeCount(capBySpecies.get(other.speciesId) ?? 0);
+          const alive = (other: AnimalEntity): boolean =>
+            !killedIds.has(other.id) &&
+            other.health - (pendingDamageById.get(other.id) ?? 0) > 0;
+
+          let prey: AnimalEntity | null = null;
+          let chaseEnded = false;
+          if (prev.state === 'hunt' && prev.targetEntityId) {
+            // Keep after the prey it chose, until it is caught, lost, or not worth the effort.
+            chaseTimer = (prev.chaseTimer ?? 0) + dt;
+            const locked = entityById.get(prev.targetEntityId);
+            if (locked && alive(locked)) {
+              const d = simDistance(px, pz, locked, terrain.patchSize);
+              if (!aboveRefuge(locked)) {
+                behaviourTelemetry.preyReachedRefuge += 1;
+                chaseEnded = true;
+              } else if (
+                !isPreyReachable(prev, locked, terrain) ||
+                d > senseRange * LOSE_PREY_RANGE_FACTOR
+              ) {
+                behaviourTelemetry.lostPrey += 1;
+                chaseEnded = true;
+              } else if (chaseTimer >= hunt.maxChaseSec) {
+                behaviourTelemetry.timedOut += 1;
+                chaseEnded = true;
+              } else if (
+                prev.sprintExhausted &&
+                perceive &&
+                d >= (prev.chaseLastDist ?? Infinity) - 0.02
+              ) {
+                // Out of breath and no longer gaining.
+                behaviourTelemetry.gaveUpTired += 1;
+                chaseEnded = true;
+              } else {
+                prey = locked;
+                chaseLastDist = perceive ? d : (prev.chaseLastDist ?? d);
+              }
+            }
+            if (chaseEnded) {
+              huntRestTimer = hunt.restAfterChaseSec;
+              chaseTimer = 0;
+            }
+          }
+
+          if (
+            !prey &&
+            !chaseEnded &&
+            perceive &&
+            huntRestTimer <= 0 &&
+            hunger >= 1 - hunt.satietyThreshold
+          ) {
+            behaviourTelemetry.perceptionScans += 1;
+            prey = spatialIndex.closestInRadius(
+              px,
+              pz,
+              senseRange,
+              (other) =>
+                other.id !== prev.id &&
+                alive(other) &&
+                def.preySpecies.includes(other.speciesId) &&
+                aboveRefuge(other) &&
+                isPreyReachable(prev, other, terrain),
+            );
+            if (prey) {
+              chaseTimer = 0;
+              chaseLastDist = undefined;
+              behaviourTelemetry.chasesStarted += 1;
+            }
+          }
+
           if (prey) {
             actedOnFood = true;
             targetEntityId = prey.id;
@@ -1515,77 +1860,237 @@ export function step(session: GameSession): GameSession {
                   prey.speciesId,
                   Math.max(0, (liveCounts.get(prey.speciesId) ?? 1) - 1),
                 );
-                hunger = Math.max(0, hunger - 0.74);
-                energy = Math.min(1, energy + 0.35);
+                // The kill is eaten where it fell, over a time that fits its size.
+                const mealSec = mealDurationSec(prev.speciesId, prey.speciesId);
+                mealRemaining = KILL_MEAL_SATIETY;
                 state = 'eat';
-                actionTimer = 0.8;
+                eatActivity = 'feeding';
+                actionTimer = mealSec;
+                digestTimer = mealSec + digestSec(prev.speciesId);
                 attackCooldownTimer = 1.0;
                 desiredSpeedScale = 0.05;
+                targetEntityId = null;
+                chaseTimer = 0;
+                newCarcasses.push({
+                  id: `carcass-${prey.id}`,
+                  speciesId: prey.speciesId,
+                  x: prey.position.x,
+                  y: prey.position.y,
+                  z: prey.position.z,
+                  heading: prey.heading,
+                  scale: prey.scale,
+                  ttl: mealSec + CARCASS_LINGER_SEC,
+                  duration: mealSec + CARCASS_LINGER_SEC,
+                });
+                behaviourTelemetry.kills += 1;
               } else {
                 // Non-lethal collision strike on large prey: deal bite damage and keep pursuing!
-                hunger = Math.max(0, hunger - 0.18);
+                hunger = Math.max(0, hunger - WOUNDING_BITE_SATIETY);
                 attackCooldownTimer = 0.55;
                 state = 'hunt';
                 goalX = dx;
                 goalZ = dz;
                 huntingCloseBurst = true;
                 desiredSpeedScale = energy > 0.15 ? 1.24 : 0.95;
+                behaviourTelemetry.woundingStrikes += 1;
               }
             } else {
               state = 'hunt';
               goalX = dx;
               goalZ = dz;
-              const preyFleeZone =
-                prey.sensoryRadius *
-                  getSpeciesLifeHistory(prey.speciesId).fleeDetectionFraction +
-                1.35;
-              huntingCloseBurst = collision.horizontalDistance <= preyFleeZone;
+              // It walks in until it is about to be noticed, then charges. Once the prey
+              // runs from it the chase is on at any distance.
+              const preyBehaviour = SPECIES_BEHAVIOUR[prey.speciesId];
+              const chargeRange =
+                metersToSimUnits(preyBehaviour.flee.alertRangeM) *
+                  STALKING_PREDATOR_ALERT_FRACTION +
+                CHARGE_MARGIN_SIM;
+              huntingCloseBurst =
+                collision.horizontalDistance <= chargeRange ||
+                (prey.state === 'flee' && prey.threatId === prev.id);
+              pouncing =
+                attackCooldownTimer <= 0 &&
+                collision.distance3D <= collision.contactRadius + POUNCE_LEAD_SIM;
               desiredSpeedScale = energy > 0.15 ? 1.24 : 0.95;
             }
           }
         }
 
-        const wantsFlora =
-          !actedOnFood &&
-          def.eatFlora &&
-          hunger >= (def.preySpecies.length > 0 ? 0.42 : 0.18);
-        if (wantsFlora) {
-          const currentStands = floraTileIndex.get(
-            currentTile.gy * terrain.width + currentTile.gx,
-          );
-          const currentEval = evaluateTileForageValue(
-            prev.speciesId,
-            currentStands,
-            currentTile,
-          );
-          if (
-            canGrazeTile(prev.speciesId, currentTile, currentStands, terrain) &&
-            (currentTile.grassBiomass >= 0.08 || currentEval.edibleScore >= 0.12)
-          ) {
-            actedOnFood = true;
-            state = 'eat';
-            const demand = def.eatRate * 0.45 * dt;
-            const bite = consumeTileFloraForAnimal(
+        // Plant food, for the animals that eat it.
+        const forage = behaviour.forage;
+        if (!actedOnFood && forage && def.eatFlora && forage.mode === 'tile') {
+          // Pond and sea animals go to the richest tile in range and graze what it carries.
+          if (hunger >= 1 - forage.satietyThreshold) {
+            const currentStands = floraTileIndex.get(
+              currentTile.gy * terrain.width + currentTile.gx,
+            );
+            const currentEval = evaluateTileForageValue(
               prev.speciesId,
               currentStands,
               currentTile,
-              demand,
             );
-            hunger = Math.max(0, hunger - bite.nutritionGain);
-            if (def.domain === 'terrestrial') {
-              // Succulent foliage & dew partially hydrate browsers.
-              thirst = Math.max(0, thirst - bite.nutritionGain * 0.35);
-            }
-            energy = Math.min(1, energy + 0.15 * dt);
-            desiredSpeedScale = 0.08;
-          } else {
-            const forageTile = findBestForageTile(prev, terrain, floraTileIndex);
-            if (forageTile) {
+            if (
+              canGrazeTile(prev.speciesId, currentTile, currentStands, terrain) &&
+              (currentTile.grassBiomass >= 0.08 || currentEval.edibleScore >= 0.12)
+            ) {
               actedOnFood = true;
-              state = def.domain === 'aerial' ? 'fly' : 'forage';
-              goalX = wrapSimDelta(forageTile.x - prev.position.x, terrain.patchSize);
-              goalZ = wrapSimDelta(forageTile.z - prev.position.z, terrain.patchSize);
-              desiredSpeedScale = 0.95;
+              state = 'eat';
+              eatActivity = 'grazing';
+              const demand = def.eatRate * 0.45 * dt;
+              const bite = consumeTileFloraForAnimal(
+                prev.speciesId,
+                currentStands,
+                currentTile,
+                demand,
+              );
+              hunger = Math.max(0, hunger - bite.nutritionGain);
+              energy = Math.min(1, energy + 0.15 * dt);
+              desiredSpeedScale = 0.08;
+            } else {
+              let forageTile: TerrainTile | null = null;
+              const lockedIdx = prev.forageTileIdx ?? -1;
+              const lockedTile = lockedIdx >= 0 ? terrain.tiles[lockedIdx] : undefined;
+              if (
+                lockedTile &&
+                canGrazeTile(prev.speciesId, lockedTile, floraTileIndex.get(lockedIdx), terrain)
+              ) {
+                forageTile = lockedTile;
+              } else if (perceive) {
+                behaviourTelemetry.perceptionScans += 1;
+                forageTile = findBestForageTile(prev, terrain, floraTileIndex);
+              }
+              if (forageTile) {
+                actedOnFood = true;
+                forageTileIdx = forageTile.gy * terrain.width + forageTile.gx;
+                state = def.domain === 'aerial' ? 'fly' : 'forage';
+                goalX = wrapSimDelta(forageTile.x - prev.position.x, terrain.patchSize);
+                goalZ = wrapSimDelta(forageTile.z - prev.position.z, terrain.patchSize);
+                desiredSpeedScale = 0.95;
+              }
+            }
+          }
+        } else if (
+          !actedOnFood &&
+          forage &&
+          def.eatFlora &&
+          forageTimer >= 0 &&
+          // An animal its habitat cannot feed is the one crowded off the food.
+          !outcompeted.has(prev.id)
+        ) {
+          // Walk to a particular plant, or patch of turf, and eat the parts this diet uses.
+          const lockedIdx = prev.forageTileIdx ?? -1;
+          const hadTarget = lockedIdx >= 0;
+          const wantsFood = hadTarget
+            ? hunger > SATED_HUNGER
+            : hunger >= 1 - forage.satietyThreshold;
+          if (wantsFood) {
+            let foodTile: TerrainTile | null = null;
+            let foodStand: FloraStand | null = null;
+            let bite: ForageBite | null = null;
+
+            const lockedTile = hadTarget ? terrain.tiles[lockedIdx] : undefined;
+            if (lockedTile) {
+              if (prev.forageStandId) {
+                const stand = floraTileIndex
+                  .get(lockedIdx)
+                  ?.find((s) => s.id === prev.forageStandId);
+                bite = stand ? bestStandForage(forage, stand) : null;
+                if (stand && bite) {
+                  foodStand = stand;
+                  foodTile = lockedTile;
+                }
+              } else {
+                bite = swardForage(forage, lockedTile);
+                if (bite) foodTile = lockedTile;
+              }
+            }
+            if (!foodTile && perceive) {
+              behaviourTelemetry.perceptionScans += 1;
+              const found = findForageTarget({
+                x: px,
+                z: pz,
+                speciesId: prev.speciesId,
+                domain: def.domain,
+                profile: forage,
+                rangeSim: metersToSimUnits(forage.sensingRangeM) * senseScale,
+                terrain,
+                floraTileIndex,
+                canFeedOn: (tile) =>
+                  canFeedOnTileCached(lookups, terrain, prev.speciesId, def.domain, tile),
+              });
+              if (found) {
+                foodTile = terrain.tiles[found.tileIdx] ?? null;
+                foodStand = found.standId
+                  ? (floraTileIndex.get(found.tileIdx)?.find((s) => s.id === found.standId) ?? null)
+                  : null;
+                bite = found;
+                forageTimer = 0;
+              }
+            }
+
+            if (foodTile && bite) {
+              actedOnFood = true;
+              forageTileIdx = foodTile.gy * terrain.width + foodTile.gx;
+              forageStandId = foodStand ? foodStand.id : null;
+              const fx = wrapSimDelta((foodStand ? foodStand.x : foodTile.x) - px, terrain.patchSize);
+              const fz = wrapSimDelta((foodStand ? foodStand.z : foodTile.z) - pz, terrain.patchSize);
+              const canStandHere =
+                def.domain !== 'aerial' ||
+                canAerialPerchOn(currentTile.biome, prev.speciesId, currentTile, terrain);
+              const atFood =
+                canStandHere &&
+                (foodStand
+                  ? Math.hypot(fx, fz) <=
+                    FORAGE_REACH_SIM + getSpeciesLifeHistory(prev.speciesId).bodyRadiusSim
+                  : currentTile === foodTile);
+
+              if (atFood) {
+                const gain = foodStand
+                  ? eatFromStand(prev.speciesId, foodStand, bite, dt)
+                  : grazeSward(foodTile, bite, dt);
+                state = 'eat';
+                eatActivity =
+                  bite.part === 'grass'
+                    ? 'grazing'
+                    : bite.part === 'foliage'
+                      ? foodStand && isBrowseLayer(foodStand)
+                        ? 'browsing'
+                        : 'grazing'
+                      : 'eating';
+                hunger = Math.max(0, hunger - gain);
+                if (def.domain === 'terrestrial') {
+                  // Succulent foliage & dew partially hydrate browsers.
+                  thirst = Math.max(0, thirst - gain * 0.35);
+                }
+                energy = Math.min(1, energy + 0.15 * dt);
+                desiredSpeedScale = 0.08;
+                forageTimer = 0;
+                if (foodStand) {
+                  goalX = fx;
+                  goalZ = fz;
+                }
+                if (hunger <= SATED_HUNGER) {
+                  behaviourTelemetry.plantMeals += 1;
+                  forageTileIdx = -1;
+                  forageStandId = null;
+                } else if (gain <= 0) {
+                  // Nothing left here for it: look for another.
+                  forageTileIdx = -1;
+                  forageStandId = null;
+                }
+              } else {
+                state = def.domain === 'aerial' ? 'fly' : 'forage';
+                goalX = fx;
+                goalZ = fz;
+                desiredSpeedScale = 0.95;
+                forageTimer += dt;
+                if (forageTimer > FORAGE_TIMEOUT_SEC) {
+                  // It cannot get there. Give this one up and wait before choosing again.
+                  forageTileIdx = -1;
+                  forageStandId = null;
+                  forageTimer = -FORAGE_RETRY_SEC;
+                }
+              }
             }
           }
         }
@@ -1595,7 +2100,7 @@ export function step(session: GameSession): GameSession {
           session.state.entities.length - killedIds.size + newborns.length;
         const currentSpeciesTotal =
           (liveCounts.get(prev.speciesId) ?? 0) +
-          newborns.filter((n) => n.speciesId === prev.speciesId).length;
+          (newbornsBySpecies.get(prev.speciesId) ?? 0);
         const canSeekMate =
           !actedOnFood &&
           !juvenile &&
@@ -1603,25 +2108,33 @@ export function step(session: GameSession): GameSession {
           mateCooldownTimer <= 0 &&
           hunger < 0.48 &&
           reproductiveUrge >= 0.62 &&
-          currentSpeciesTotal < Math.max(2, Math.round(speciesCap)) &&
+          currentSpeciesTotal < Math.max(2, growthHeadCount(speciesCap)) &&
+          !newbornsBySpecies.has(prev.speciesId) &&
+          (prevRecruitTimers[prev.speciesId] ?? 0) >= breedingIntervalSec(prev.speciesId) &&
           totalPotential < MAX_TOTAL_ENTITIES;
 
         if (canSeekMate) {
-          const mate = spatialIndex.closestInRadius(
-            prev.position.x,
-            prev.position.z,
-            prev.sensoryRadius * 1.8,
-            (other) =>
-              other.id !== prev.id &&
-              !killedIds.has(other.id) &&
-              !matedThisStep.has(other.id) &&
-              other.speciesId === prev.speciesId &&
-              !other.juvenile &&
-              other.mateCooldownTimer <= 0 &&
-              other.hunger < 0.58 &&
-              other.reproductiveUrge >= 0.45 &&
-              (other.sex !== prev.sex || currentSpeciesTotal <= 2),
-          );
+          const willing = (other: AnimalEntity): boolean =>
+            other.id !== prev.id &&
+            !killedIds.has(other.id) &&
+            !matedThisStep.has(other.id) &&
+            other.speciesId === prev.speciesId &&
+            !other.juvenile &&
+            other.mateCooldownTimer <= 0 &&
+            other.hunger < 0.58 &&
+            other.reproductiveUrge >= 0.45 &&
+            (other.sex !== prev.sex || currentSpeciesTotal <= 2);
+          const mateRange = prev.sensoryRadius * 1.8;
+
+          let mate: AnimalEntity | null = null;
+          if (prev.state === 'mate' && prev.targetEntityId) {
+            const chosen = entityById.get(prev.targetEntityId);
+            if (chosen && willing(chosen) && simDistance(px, pz, chosen, terrain.patchSize) <= mateRange * 1.2) mate = chosen;
+          }
+          if (!mate && perceive) {
+            behaviourTelemetry.perceptionScans += 1;
+            mate = spatialIndex.closestInRadius(px, pz, mateRange, willing);
+          }
 
           if (mate) {
             targetEntityId = mate.id;
@@ -1684,6 +2197,10 @@ export function step(session: GameSession): GameSession {
                 }),
               );
               nextSeq += 1;
+              newbornsBySpecies.set(
+                prev.speciesId,
+                (newbornsBySpecies.get(prev.speciesId) ?? 0) + 1,
+              );
               state = 'idle';
               desiredSpeedScale = 0.2;
             } else {
@@ -1739,7 +2256,12 @@ export function step(session: GameSession): GameSession {
     const normGoalX = goalMag > 1e-5 ? goalX / goalMag : Math.sin(prev.heading);
     const normGoalZ = goalMag > 1e-5 ? goalZ / goalMag : Math.cos(prev.heading);
 
-    const hazard = computeHazardAvoidance(prev, terrain, seekingShore);
+    const hazard = computeHazardAvoidance(
+      prev,
+      terrain,
+      seekingShore,
+      hazardTilesNear(lookups, terrain, prev.speciesId, def.domain, currentTile),
+    );
     let steerX = normGoalX * desiredSpeedScale + hazard.ax;
     let steerZ = normGoalZ * desiredSpeedScale + hazard.az;
     if (hazard.nearLava && desiredSpeedScale < 0.9) {
@@ -1758,10 +2280,6 @@ export function step(session: GameSession): GameSession {
     const isFlying =
       def.domain === 'aerial' &&
       (state === 'fly' || state === 'hunt' || state === 'flee' || state === 'mate');
-    const phaseSeed =
-      typeof prev.phaseSeed === 'number' && Number.isFinite(prev.phaseSeed)
-        ? prev.phaseSeed
-        : hashEntityPhaseSeed(prev.id);
     const dielMult = computeSpeciesDielActivityMultiplier(prev.speciesId, dayCycle);
 
     // Stamina-bounded anaerobic bursts (`flee` / close-in `hunt` strike / emergency hazard escape).
@@ -1796,6 +2314,14 @@ export function step(session: GameSession): GameSession {
       0.82,
       1.2,
     );
+    // The species' walk and sprint figures, as this animal's age, health and satiety allow.
+    const conditionFactor = conditionSpeedFactor(prev.speciesId, {
+      growth: def.maturityAge > 0 ? age / def.maturityAge : 1,
+      ageDays,
+      lifeExpectancyDays,
+      health,
+      hunger,
+    });
     const targetSpeed = computeTargetSpeedMps(prev.speciesId, {
       behaviorState: speedBehaviorState,
       biome: currentTile.biome,
@@ -1808,7 +2334,7 @@ export function step(session: GameSession): GameSession {
       locoPhase: wrapPhaseTwoPi(simTime * 4.2 + phaseSeed),
       nearHazard: hazard.nearLava || !currentlySafe,
       individualSpeedScale: indivSpeedScale,
-      juvenileScale: entityScale,
+      conditionFactor,
       dielActivityMultiplier: dielMult,
     });
 
@@ -1902,6 +2428,30 @@ export function step(session: GameSession): GameSession {
       huntTargetVertical,
     );
 
+    const sprinting = staminaStep.burstActive;
+    const activity: AnimalActivity =
+      state === 'dying'
+        ? 'dying'
+        : state === 'flee'
+          ? 'fleeing'
+          : state === 'hunt'
+            ? pouncing
+              ? 'pouncing'
+              : sprinting
+                ? 'chasing'
+                : 'stalking'
+            : state === 'eat'
+              ? eatActivity
+              : state === 'mate'
+                ? 'courting'
+                : state === 'idle'
+                  ? 'resting'
+                  : state === 'forage' && !seekingShore
+                    ? 'foraging'
+                    : forageTileIdx >= 0
+                      ? 'foraging'
+                      : 'roaming';
+
     survivors.push({
       id: prev.id,
       species: prev.speciesId,
@@ -1916,6 +2466,7 @@ export function step(session: GameSession): GameSession {
         state,
         actualSpeed,
         isWaterBiome(destTile.biome),
+        state === 'hunt' ? sprinting || pouncing : undefined,
       ),
       hunger,
       satiety: clamp01(1 - hunger),
@@ -1940,6 +2491,17 @@ export function step(session: GameSession): GameSession {
       bankRad: turnKinematics.bankRad,
       sprintExhausted: staminaStep.exhausted,
       phaseSeed,
+      activity,
+      threatId: state === 'flee' ? threatId : null,
+      fleeTimer,
+      chaseTimer: state === 'hunt' ? chaseTimer : 0,
+      chaseLastDist: state === 'hunt' ? chaseLastDist : undefined,
+      huntRestTimer,
+      digestTimer,
+      mealRemaining: state === 'eat' ? mealRemaining : 0,
+      forageStandId: forageTileIdx >= 0 ? forageStandId : null,
+      forageTileIdx,
+      forageTimer,
     });
   }
 
@@ -1967,8 +2529,9 @@ export function step(session: GameSession): GameSession {
   // Recolonisation from beyond the patch, only where the habitat feeds more of a species
   // than it holds and the animals present cannot breed back on their own: fewer than two,
   // or all one sex. One migrant per step across all species, then a cooldown for that species.
-  // The offline catch-up restocks to the same head-count, so the two never disagree about
-  // whether a species belongs here.
+  // A migrant, like a birth, is added only up to `growthHeadCount`, and the offline catch-up
+  // adds animals up to the same number (`catchUpHeadCount`), so the two never disagree about
+  // whether a species belongs here or whether a lone animal gets a mate.
   const migrationTimers: Partial<Record<AnimalSpeciesId, number>> = {
     ...session.state.migrationTimers,
   };
@@ -1991,7 +2554,11 @@ export function step(session: GameSession): GameSession {
       const cap = capBySpecies.get(speciesId) ?? 0;
       const cannotBreed = count <= 1 || females === 0 || females === count;
 
-      if (cannotBreed && count < sustainableHeadCount(cap)) {
+      // A species that has to be earned gets its first animal only once it is allowed.
+      // One that is already here is sent a mate like any other.
+      const mayCome = count > 0 || speciesMayArrive(speciesId, session.state.allowedSpecies);
+
+      if (cannotBreed && mayCome && count < growthHeadCount(cap)) {
         if (prevTimer <= 0 && !migratedThisStep) {
           const edgeTiles = collectCandidateTiles(terrain, speciesId, true);
           const pool =
@@ -2029,6 +2596,24 @@ export function step(session: GameSession): GameSession {
     }
   }
 
+  // How long each species has had room for one more since a birth last added to it.
+  const recruitTimers: Partial<Record<AnimalSpeciesId, number>> = {};
+  {
+    const after = new Map<AnimalSpeciesId, number>();
+    for (const e of entities) after.set(e.speciesId, (after.get(e.speciesId) ?? 0) + 1);
+    const huntedThisStep = new Set<AnimalSpeciesId>();
+    for (const c of newCarcasses) huntedThisStep.add(c.speciesId);
+    for (const speciesId of ANIMAL_SPECIES) {
+      const room =
+        (after.get(speciesId) ?? 0) < growthHeadCount(capBySpecies.get(speciesId) ?? 0);
+      // The wait starts again at a birth, and at a kill, so no birth follows a kill closely.
+      recruitTimers[speciesId] =
+        room && !newbornsBySpecies.has(speciesId) && !huntedThisStep.has(speciesId)
+          ? Math.min(breedingIntervalSec(speciesId), (prevRecruitTimers[speciesId] ?? 0) + dt)
+          : 0;
+    }
+  }
+
   const fishCountAfter = entities.filter((e) => e.speciesId === 'fish').length;
   const seaOtterCountAfter = entities.filter((e) => e.speciesId === 'sea_otter').length;
   const steppedFlora = stepFloraState({
@@ -2043,7 +2628,17 @@ export function step(session: GameSession): GameSession {
     seaOtterCount: seaOtterCountAfter,
     nextFloraSeq: session.state.nextFloraSeq ?? workingFloraStands.length + 1,
     rng,
+    foodPlantTopUp: session.state.foodPlantTopUp,
   });
+
+  // What is left of a kill stays where it fell until it has been eaten.
+  const carcasses: Carcass[] = [];
+  for (const c of session.state.carcasses ?? []) {
+    const ttl = c.ttl - dt;
+    if (ttl > 0) carcasses.push({ ...c, ttl });
+  }
+  for (const c of newCarcasses) carcasses.push(c);
+  if (carcasses.length > MAX_CARCASSES) carcasses.splice(0, carcasses.length - MAX_CARCASSES);
 
   const finalLandCover = computeLandCoverFromTerrain(terrain);
   const populations = buildPopulationStocks(
@@ -2061,6 +2656,7 @@ export function step(session: GameSession): GameSession {
       entities,
       terrain,
       floraStands: steppedFlora.floraStands,
+      carcasses,
       pondState: steppedFlora.pondState,
       marineState: steppedFlora.marineState,
       tileMicroclimates: steppedFlora.tileMicroclimates,
@@ -2070,11 +2666,24 @@ export function step(session: GameSession): GameSession {
       pendingImpulse: reservoir.pendingImpulse,
       nextEntitySeq: nextSeq,
       nextFloraSeq: steppedFlora.nextFloraSeq,
+      foodPlantTopUp: steppedFlora.foodPlantTopUp,
       rngState: rng.value,
       migrationTimers,
+      recruitTimers,
+      ...(session.state.allowedSpecies ? { allowedSpecies: session.state.allowedSpecies } : {}),
     },
     samples,
   };
+}
+
+/**
+ * Tell a world which of the species that have to be earned the player has. Unknown ids are
+ * dropped. An animal already living in the world is never removed by this.
+ */
+export function allowSpecies(session: GameSession, species: readonly unknown[]): GameSession {
+  const wanted = new Set(species.filter((id): id is string => typeof id === 'string'));
+  const allowedSpecies = ANIMAL_SPECIES.filter((id) => wanted.has(id));
+  return { ...session, state: { ...session.state, allowedSpecies } };
 }
 
 function maybeSample(

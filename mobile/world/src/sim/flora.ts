@@ -44,6 +44,7 @@ import {
   type FloraFoodResources,
   type FloraGroupId,
   type FloraLayer,
+  type FoodPlantTopUp,
   type FloraSpeciesId,
   type FloraSpeciesSpec,
   type FloraStand,
@@ -89,6 +90,7 @@ export {
   type FloraFoodResources,
   type FloraGroupId,
   type FloraLayer,
+  type FoodPlantTopUp,
   type FloraSpeciesId,
   type FloraSpeciesSpec,
   type FloraStand,
@@ -103,6 +105,35 @@ export {
 };
 
 export const SEASON_CYCLE_SEC = 120;
+
+/** Seconds over which a plant regrows most of a fruit or seed crop that has been eaten. */
+export const FRUIT_REGROW_TAU_SEC = 45;
+
+/** Seconds over which a crop falls once its season is over. */
+export const FRUIT_DROP_TAU_SEC = 25;
+
+/** The fruiting tree and bush added for the animals that eat fruit. */
+export const FOOD_PLANT_SPECIES: readonly FloraSpeciesId[] = ['crab_apple', 'bramble'];
+
+/** A patch with fewer of them than this is topped up to it, one sprout at a time. */
+export const FOOD_PLANT_FLOOR = 12;
+
+/**
+ * Seconds of play between two sprouts of the top-up. A sprout is close to full size in about
+ * a minute, so each is nearly grown before the next appears, and twelve take nine minutes.
+ */
+export const FOOD_PLANT_PULSE_SEC = 45;
+
+/** A kind of plant this numerous on the patch can give up a place to a fruiting one. */
+export const COMMON_PLANT_COUNT = 40;
+
+/** Steps a year is cut into when a sprout's first two years on a tile are projected: ten seconds each. */
+const SPROUT_PROJECTION_STEPS_PER_YEAR = 12;
+
+/** Size and health a top-up sprout starts at, and the lowest its health may fall to in that projection. */
+export const TOP_UP_SPROUT_GROWTH = 0.16;
+export const TOP_UP_SPROUT_HEALTH = 0.9;
+const SPROUT_PROJECTION_MIN_HEALTH = 0.2;
 export const MAX_FLORA_STANDS = 760;
 
 export const DEFAULT_POND_WATER_STATE: PondWaterState = {
@@ -1084,10 +1115,12 @@ function pickNicheSpecies(
       'common_ivy',
       'foxglove',
       'bilberry',
+      'bramble',
+      'crab_apple',
     ];
   }
   if (tile.biome === 'flower_meadow') {
-    return ['red_clover', 'oxeye_daisy', 'red_fescue', 'hawthorn', 'foxglove'];
+    return ['red_clover', 'oxeye_daisy', 'red_fescue', 'hawthorn', 'foxglove', 'bramble'];
   }
   if (tile.biome === 'dirt') {
     if (climate.soilReaction === 'alkaline') {
@@ -1095,7 +1128,7 @@ function pickNicheSpecies(
     }
     return ['heather', 'red_fescue', 'silver_birch'];
   }
-  return ['red_fescue', 'red_clover', 'oxeye_daisy', 'hawthorn'];
+  return ['red_fescue', 'red_clover', 'oxeye_daisy', 'hawthorn', 'crab_apple', 'bramble'];
 }
 
 export function computePondMetricsFromStands(
@@ -1426,12 +1459,20 @@ export function stepFloraState(opts: {
   nextFloraSeq: number;
   rng: { value: number };
   seasonPhaseOverride?: number;
+  /** Absent for a world saved before the top-up kept count: it starts from nothing given way. */
+  foodPlantTopUp?: FoodPlantTopUp;
+  /**
+   * False while time away is being caught up: the top-up plants only in play, so a sprout
+   * arrives where it can be seen arriving and the catch-up does not pay for the search.
+   */
+  topUpFoodPlants?: boolean;
 }): {
   floraStands: FloraStand[];
   pondState: PondWaterState;
   marineState: MarineWaterState;
   tileMicroclimates: TileMicroclimate[];
   nextFloraSeq: number;
+  foodPlantTopUp: FoodPlantTopUp;
 } {
   const { terrain, attrs, simTime, dt, fishCount, rng } = opts;
   const prevMarine = opts.marineState ?? DEFAULT_MARINE_WATER_STATE;
@@ -1562,6 +1603,8 @@ export function stepFloraState(opts: {
   const surfaceEased = 1 - Math.exp(-dt / FLOATING_COVER_TAU_SEC);
 
   const phenologyBlend = 1 - Math.exp(-0.45 * dt);
+  const fruitRegrowBlend = 1 - Math.exp(-dt / FRUIT_REGROW_TAU_SEC);
+  const fruitDropBlend = 1 - Math.exp(-dt / FRUIT_DROP_TAU_SEC);
   const bleachBlend = 1 - Math.exp(-0.18 * dt);
 
   for (const prev of opts.floraStands) {
@@ -1714,8 +1757,12 @@ export function stepFloraState(opts: {
       flowering: clamp01(
         prev.flowering + (floweringTarget - prev.flowering) * phenologyBlend,
       ),
+      // A crop that has been eaten comes back slowly, and one the season ends drops off
+      // over a while, not at a stroke.
       fruiting: clamp01(
-        prev.fruiting + (fruitingTarget - prev.fruiting) * phenologyBlend,
+        prev.fruiting +
+          (fruitingTarget - prev.fruiting) *
+            (fruitingTarget > prev.fruiting ? fruitRegrowBlend : fruitDropBlend),
       ),
       ...(isCoralSpecies(prev.speciesId)
         ? {
@@ -1818,6 +1865,164 @@ export function stepFloraState(opts: {
     }
   }
 
+  // A patch short of fruiting plants, such as a world saved before they existed and already
+  // full, is topped up to `FOOD_PLANT_FLOOR` gradually: one sprout every
+  // `FOOD_PLANT_PULSE_SEC`, on open ground where there is any, and otherwise in the place of
+  // a plant of a kind the patch has plenty of. No more than `FOOD_PLANT_FLOOR` plants ever
+  // give way, and once the patch has held that many fruiting plants the top-up is over.
+  const foodPlantTopUp: FoodPlantTopUp = {
+    gaveWay: Math.max(0, opts.foodPlantTopUp?.gaveWay ?? 0),
+    complete: Boolean(opts.foodPlantTopUp?.complete),
+  };
+  if (
+    opts.topUpFoodPlants !== false &&
+    !foodPlantTopUp.complete &&
+    Math.floor(simTime / FOOD_PLANT_PULSE_SEC) !== Math.floor((simTime - dt) / FOOD_PLANT_PULSE_SEC)
+  ) {
+    const speciesCounts = new Map<FloraSpeciesId, number>();
+    for (const s of nextStands) speciesCounts.set(s.speciesId, (speciesCounts.get(s.speciesId) ?? 0) + 1);
+    let foodPlants = 0;
+    for (const id of FOOD_PLANT_SPECIES) foodPlants += speciesCounts.get(id) ?? 0;
+    if (foodPlants >= FOOD_PLANT_FLOOR) {
+      foodPlantTopUp.complete = true;
+    } else {
+      // What stands on each tile: how many plants, which layers, and one of a common kind.
+      const plantsOnTile = new Uint8Array(tiles.length);
+      const layersOnTile = new Map<number, Set<FloraLayer>>();
+      const commonOnTile = new Int32Array(tiles.length).fill(-1);
+      for (let i = 0; i < nextStands.length; i += 1) {
+        const stand = nextStands[i]!;
+        const idx = stand.gridY * width + stand.gridX;
+        plantsOnTile[idx] = Math.min(255, plantsOnTile[idx]! + 1);
+        let layers = layersOnTile.get(idx);
+        if (!layers) layersOnTile.set(idx, (layers = new Set()));
+        layers.add(FLORA_SPECIES_SPECS[stand.speciesId].layer);
+        if (
+          !FOOD_PLANT_SPECIES.includes(stand.speciesId) &&
+          (speciesCounts.get(stand.speciesId) ?? 0) >= COMMON_PLANT_COUNT
+        ) {
+          commonOnTile[idx] = i;
+        }
+      }
+      const roomForAnother = nextStands.length < MAX_FLORA_STANDS - 2;
+      const mayGiveWay = foodPlantTopUp.gaveWay < FOOD_PLANT_FLOOR;
+      // The patch's climate at each step of the year, worked out only if a tile needs it.
+      const stepSec = SEASON_CYCLE_SEC / SPROUT_PROJECTION_STEPS_PER_YEAR;
+      const yearClimates: (TileMicroclimate[] | undefined)[] = new Array(SPROUT_PROJECTION_STEPS_PER_YEAR);
+      const climateAtStep = (k: number): TileMicroclimate[] => {
+        const slot = k % SPROUT_PROJECTION_STEPS_PER_YEAR;
+        let climates = yearClimates[slot];
+        if (!climates) {
+          const at = simTime + slot * stepSec;
+          climates = computeTileMicroclimates(
+            terrain,
+            attrs,
+            at,
+            opts.floraStands,
+            opts.seasonPhaseOverride ?? seasonPhaseFromSimTime(at),
+          );
+          yearClimates[slot] = climates;
+        }
+        return climates;
+      };
+      // Whether a sprout of this kind, planted on this tile now, keeps its health through
+      // two years of the patch's seasons as they are, beside the grass already on the tile.
+      // A plant that only just survives its first summer or winter does not last a second.
+      const staysHealthy = (spec: FloraSpeciesSpec, tileIdx: number): boolean => {
+        let health = TOP_UP_SPROUT_HEALTH;
+        let growth = TOP_UP_SPROUT_GROWTH;
+        let afterFirstYear = 0;
+        for (let k = 0; k < SPROUT_PROJECTION_STEPS_PER_YEAR * 2; k += 1) {
+          const at = simTime + k * stepSec;
+          const perf = evaluateFloraPerformance(spec, climateAtStep(k)[tileIdx]!, growth, {
+            pondState: opts.pondState,
+            grassCompetition: grassVigourGrid[tileIdx]!,
+            seasonPhase: opts.seasonPhaseOverride ?? seasonPhaseFromSimTime(at),
+            pollution: attrs.pollution,
+          });
+          if (k === 0 && perf.growthDeltaPerSec <= 0) return false;
+          health = clamp01(health + perf.healthDeltaPerSec * stepSec);
+          if (health < SPROUT_PROJECTION_MIN_HEALTH) return false;
+          const shrink =
+            perf.healthDeltaPerSec < 0 && health < 0.38 ? (0.38 - health) * 0.09 * stepSec : 0;
+          growth = clamp(growth + perf.growthDeltaPerSec * stepSec - shrink, 0.03, 1);
+          if (k === SPROUT_PROJECTION_STEPS_PER_YEAR - 1) afterFirstYear = health;
+        }
+        // A second year that ends lower than the first is a plant on its way out.
+        return health >= afterFirstYear - 0.02;
+      };
+      const sproutFor = (tileIdx: number, pick: number): FloraSpeciesId | null => {
+        const tile = tiles[tileIdx]!;
+        const candidates = pickTileCandidateSpecies(
+          tile,
+          tileMicroclimates[tileIdx]!,
+          GROUND_TYPES[tileGround[tileIdx]!]!,
+        ).filter((id) => FOOD_PLANT_SPECIES.includes(id));
+        const layers = layersOnTile.get(tileIdx);
+        for (let k = 0; k < candidates.length; k += 1) {
+          const id = candidates[(k + pick) % candidates.length]!;
+          const spec = FLORA_SPECIES_SPECS[id];
+          if (layers?.has(spec.layer)) continue;
+          if (staysHealthy(spec, tileIdx)) return id;
+        }
+        return null;
+      };
+      // Every tile is looked at, from a random start, so an open spot is found if there is
+      // one. Failing that, the sprout takes the place of a plant of the most numerous kind
+      // that has one on a tile where the sprout would do well.
+      const startIdx = Math.floor(nextFloraRng(rng) * tiles.length);
+      const pick = Math.floor(nextFloraRng(rng) * FOOD_PLANT_SPECIES.length);
+      let openTile = -1;
+      let openSpecies: FloraSpeciesId | null = null;
+      let giveWayTile = -1;
+      let giveWaySpecies: FloraSpeciesId | null = null;
+      let giveWayKindCount = 0;
+      for (let n = 0; n < tiles.length && openTile < 0; n += 1) {
+        const tileIdx = (startIdx + n) % tiles.length;
+        const open = plantsOnTile[tileIdx] === 0 && roomForAnother;
+        const commonIdx = commonOnTile[tileIdx]!;
+        const kindCount =
+          mayGiveWay && commonIdx >= 0 ? (speciesCounts.get(nextStands[commonIdx]!.speciesId) ?? 0) : 0;
+        if (!open && kindCount <= giveWayKindCount) continue;
+        const species = sproutFor(tileIdx, pick);
+        if (!species) continue;
+        if (open) {
+          openTile = tileIdx;
+          openSpecies = species;
+        } else {
+          giveWayTile = tileIdx;
+          giveWaySpecies = species;
+          giveWayKindCount = kindCount;
+        }
+      }
+      const sproutTile = openTile >= 0 ? openTile : giveWayTile;
+      const sproutSpecies = openTile >= 0 ? openSpecies : giveWaySpecies;
+      if (sproutTile >= 0 && sproutSpecies) {
+        if (openTile < 0) {
+          nextStands.splice(commonOnTile[sproutTile]!, 1);
+          foodPlantTopUp.gaveWay += 1;
+        }
+        nextStands.push(
+          createFloraStand({
+            id: `flora-${nextSeq}`,
+            speciesId: sproutSpecies,
+            tile: tiles[sproutTile]!,
+            sphereRadius: terrain.sphereRadius,
+            growth: TOP_UP_SPROUT_GROWTH,
+            health: TOP_UP_SPROUT_HEALTH,
+            flowering: 0,
+            fruiting: 0,
+            age: 0,
+            offsetX: (nextFloraRng(rng) - 0.5) * terrain.tileSize * 0.45,
+            offsetZ: (nextFloraRng(rng) - 0.5) * terrain.tileSize * 0.45,
+          }),
+        );
+        nextSeq += 1;
+        if (foodPlants + 1 >= FOOD_PLANT_FLOOR) foodPlantTopUp.complete = true;
+      }
+    }
+  }
+
   // Sync canopy stands into tile.treeDensity and healthy flora into tile.grassBiomass capacity.
   const canopyByTile = new Float32Array(width * height);
   const groundVigorByTile = new Float32Array(width * height);
@@ -1875,6 +2080,7 @@ export function stepFloraState(opts: {
     marineState,
     tileMicroclimates,
     nextFloraSeq: nextSeq,
+    foodPlantTopUp,
   };
 }
 

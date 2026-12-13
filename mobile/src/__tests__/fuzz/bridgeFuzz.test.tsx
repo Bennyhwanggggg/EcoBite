@@ -198,8 +198,14 @@ describe('Fuzz Suite 3A: WorldWebView <-> World Bridge Fuzzing (500+ message bur
     }
 
     webViewCtrl.triggerError();
-    webViewCtrl.triggerProcessTerminate();
-    expect(webViewCtrl.reloadCalls).toBe(1);
+    const documents = webViewCtrl.documentLoads;
+    await act(async () => {
+      webViewCtrl.triggerProcessTerminate();
+    });
+    // A dead content process mounts the inlined page again. Reloading the
+    // about:blank document would leave it empty.
+    expect(webViewCtrl.reloadCalls).toBe(0);
+    expect(webViewCtrl.documentLoads).toBe(documents + 1);
 
     const dispatched = webViewCtrl.injectedScripts.flatMap(
       extractShellMessagesFromInjectedScript,

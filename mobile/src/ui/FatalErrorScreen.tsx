@@ -2,7 +2,8 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { describeFatalError, type FatalError } from '../state/fatalError';
-import { colors, spacing } from '../theme';
+import { spacing } from '../theme';
+import { themedStyles } from '../theme/ThemeContext';
 import { AlertIcon } from './Icons';
 import { AppText, Button, Card, Gem } from './kit';
 
@@ -18,6 +19,7 @@ type Props = {
  * takes the offered action.
  */
 export function FatalErrorScreen({ error, onRetry, onStartNew }: Props) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const view = describeFatalError(error);
 
@@ -61,24 +63,26 @@ export function FatalErrorScreen({ error, onRetry, onStartNew }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    ...StyleSheet.absoluteFill,
-    // Above the title screen (20) and the tour (15), and above Android's elevated
-    // dock and cards, which would otherwise draw and take touches over this screen.
-    zIndex: 100,
-    elevation: 24,
-    paddingHorizontal: spacing.xl,
-    alignItems: 'stretch',
-    justifyContent: 'center',
-    backgroundColor: colors.surface.blocking,
-  },
-  card: {
-    padding: spacing.xl,
-    gap: spacing.md,
-  },
-  actions: {
-    marginTop: spacing.xs,
-    gap: spacing.md,
-  },
-});
+const useStyles = themedStyles((colors) =>
+  StyleSheet.create({
+    root: {
+      ...StyleSheet.absoluteFill,
+      // Above the title screen (20) and the tour (15), and above Android's elevated
+      // dock and cards, which would otherwise draw and take touches over this screen.
+      zIndex: 100,
+      elevation: 24,
+      paddingHorizontal: spacing.xl,
+      alignItems: 'stretch',
+      justifyContent: 'center',
+      backgroundColor: colors.surface.blocking,
+    },
+    card: {
+      padding: spacing.xl,
+      gap: spacing.md,
+    },
+    actions: {
+      marginTop: spacing.xs,
+      gap: spacing.md,
+    },
+  }),
+);
