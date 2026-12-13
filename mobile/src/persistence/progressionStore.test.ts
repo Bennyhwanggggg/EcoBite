@@ -121,6 +121,29 @@ describe('a journal read back from storage', () => {
     expect(sanitizeProgression(JSON.parse(JSON.stringify(state)), WORLD, NOW)).toEqual(state);
   });
 
+  it('opens a journal saved before placement existed, with nothing placed', () => {
+    const raw = JSON.parse(JSON.stringify(state));
+    delete raw.lifetime.placed;
+    delete raw.lifetime.fullGrown;
+    delete raw.lifetime.visitorsSeen;
+    const opened = sanitizeProgression(raw, WORLD, NOW)!;
+    expect(opened.lifetime).toMatchObject({ placed: 0, fullGrown: false, visitorsSeen: false });
+    expect(opened.milestones).toEqual(state.milestones);
+    expect(totalRings(opened)).toBe(totalRings(state));
+  });
+
+  it('keeps what was placed and seen, and trusts only what it can read', () => {
+    const raw = JSON.parse(JSON.stringify(state));
+    raw.lifetime.placed = 4;
+    raw.lifetime.fullGrown = true;
+    raw.lifetime.visitorsSeen = 'yes';
+    expect(sanitizeProgression(raw, WORLD, NOW)!.lifetime).toMatchObject({
+      placed: 4,
+      fullGrown: true,
+      visitorsSeen: false,
+    });
+  });
+
   it('keeps what was earned and starts the world record again when the world is another one', () => {
     const other = { seed: 77, createdAt: NOW };
     const moved = sanitizeProgression(JSON.parse(JSON.stringify(state)), other, NOW)!;

@@ -2,13 +2,13 @@ import { deriveEnvironment } from '../meals/mealModel';
 import type { MealRecord } from '../meals/types';
 import { dayKey, daysBetween, weekIndex, weekKey, type DayKey } from './calendar';
 import {
-  availableMilestones,
   findMilestone,
   GOAL_RINGS,
   GOALS,
   GOALS_PER_WEEK,
   GREEN_FOREST_PCT,
   LIVELY_ANIMALS,
+  MILESTONES,
   plateGoalFor,
   rankIndexFor,
   TEEMING_ANIMALS,
@@ -326,7 +326,7 @@ function settle(
     draft.changed = true;
   }
 
-  for (const def of availableMilestones()) {
+  for (const def of MILESTONES) {
     if (state.milestones[def.id]) continue;
     const progress = def.progress(state);
     if (progress.value < progress.target) continue;

@@ -6,20 +6,17 @@ import {
 import type { MealRecord } from '../meals/types';
 import { dayKey, weekDays, type DayKey } from './calendar';
 import {
-  availableMilestones,
   ESTABLISHED_DAYS,
   GOALS,
-  MAX_PLACES,
   MILESTONE_GROUP_LABELS,
   MILESTONE_GROUPS,
+  MILESTONES,
   placesFor,
   RANKS,
   SETTLED_DAYS,
   UNLOCKS,
   unlocksAtRank,
-  WORLD_LAYER_AVAILABLE,
   type MilestoneGroup,
-  type Unlock,
 } from './catalog';
 import {
   goalProgress,
@@ -192,7 +189,7 @@ export function buildJournalModel(
     };
   });
 
-  const milestoneDefs = availableMilestones();
+  const milestoneDefs = MILESTONES;
   const species = Object.values(state.worldRecord.species);
   const rankIdx = rank.index;
 
@@ -251,7 +248,7 @@ export function buildMilestoneSections(
   const sections: MilestoneSection[] = [];
   for (const group of MILESTONE_GROUPS) {
     const rows: MilestoneRow[] = [];
-    for (const def of availableMilestones()) {
+    for (const def of MILESTONES) {
       if (def.group !== group) continue;
       const earned = state.milestones[def.id];
       const progress = def.progress(state);

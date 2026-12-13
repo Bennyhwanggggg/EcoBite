@@ -1,7 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 
 import type { HabitatDomainId } from '../../insights/insightsModel';
-import { ESTABLISHED_DAYS, SETTLED_DAYS, WORLD_LAYER_AVAILABLE } from '../../progression/catalog';
+import { ESTABLISHED_DAYS, SETTLED_DAYS } from '../../progression/catalog';
 import {
   buildFieldGuideModel,
   type FieldGuideEntry,
@@ -87,7 +87,7 @@ export function FieldGuideSheet({ visible, progression, onClose }: Props) {
       subtitle="The animals of your world, and how long each has been with you."
       tone="good"
       onClose={onClose}
-      disclaimer={`Recorded: the species is living in your world. Settled: it was there on ${SETTLED_DAYS} days you visited. Established: on ${ESTABLISHED_DAYS} days. A species your world can no longer feed stops counting days until it returns.`}
+      disclaimer={`Recorded: the species is living in your world. Settled: it was there on ${SETTLED_DAYS} days you visited. Established: on ${ESTABLISHED_DAYS} days. Spotted: you found one in your world and tapped it. A species your world can no longer feed stops counting days until it returns.`}
     >
       {model.recorded === 0 ? (
         <EmptyState
@@ -108,9 +108,7 @@ export function FieldGuideSheet({ visible, progression, onClose }: Props) {
               compact
               style={styles.tile}
             />
-            {WORLD_LAYER_AVAILABLE ? (
-              <StatTile value={model.spotted} label="spotted" align="center" style={styles.tile} />
-            ) : null}
+            <StatTile value={model.spotted} label="spotted" align="center" style={styles.tile} />
           </View>
           {model.sections.map((section) => (
             <View key={section.id} style={styles.section}>
@@ -129,12 +127,15 @@ export function FieldGuideSheet({ visible, progression, onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
+  // Four tiles: two rows of two, so each label keeps its room at a large system font.
   summary: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   tile: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '40%',
   },
   section: {
     gap: spacing.sm,
