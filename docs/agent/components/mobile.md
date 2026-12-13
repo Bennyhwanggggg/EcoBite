@@ -34,6 +34,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-13** — Run the ecosystem step on a worker that keeps the session (14 files) (PR #71). Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Pan the frame gate once around an aged globe (1 files) (PR #66). Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Draw a herd with one instanced mesh per shared part (3 files) (PR #68). Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Keep the creature inspector card whole on screen at every edge (5 files) (PR #64). Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
@@ -45,5 +46,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-13** — Invalidate the Android release bundle when the perf flag changes (9 files) (PR #62). Touched components: mobile. Top path buckets: mobile (8), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Stop the event history from being added to itself, and repair saves where it was (10 files) (PR #63). Touched components: mobile. Top path buckets: mobile (9), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Spread flora updates across three frames (3 files) (PR #58). Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Add a dark theme and a Light, Dark or system choice in Settings (71 files) (PR #57). Touched components: mobile. Top path buckets: mobile (60), docs (8), cursor (1), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->

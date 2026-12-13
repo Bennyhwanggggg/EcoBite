@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-13 — Run the ecosystem step on a worker that keeps the session (14 files) (PR #71)
+
+- **What:** Run the ecosystem step on a worker that keeps the session (14 files)
+- **Why:** Copying the whole session onto a worker and back on every step costs about as much as the step. The worker keeps the session. The page is inlined HTML inside a WebView, where a blob worker is not guaranteed to start, so the step has to keep
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (14). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-13 — Pan the frame gate once around an aged globe (1 files) (PR #66)
 
 - **What:** Pan the frame gate once around an aged globe (1 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Calibrate realistic species locomotion kinematics and real-world simulation time (22 files)
 - **Why:** Replaces EcoBite's uniform greybox animal velocities, continuous sliding motion, and fixed `1/60` frame counter with **biologically calibrated multi-tier species locomotion kinematics** across all EcoBite fauna (`11` inland terrestrial/fres
 - **Keep in mind:** Touched components: mobile. Top path buckets: mobile (22). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-11-29 — Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files) (PR #16)
-
-- **What:** Implement gradual ecological inertia, frontier biome succession & smooth 3D transitions (21 files)
-- **Why:** Updates EcoBite's spatial ecosystem simulation and Three.js spherical world renderer so player actions (**Diet**, **Food / Meal scans**, and **Health / Exercise events**) unfold **gradually over ~20–60s of live play** rather than snapping o
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (21). Re-read AGENTS.md index + component notes before follow-up work.
 
