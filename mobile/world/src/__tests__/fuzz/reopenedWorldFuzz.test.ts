@@ -12,6 +12,8 @@ import {
 import {
   advanceSessionToWallClock,
   ANIMAL_SPECIES,
+  OPENING_LOOK_MIN_SEC,
+  PAUSE_MAX_SEC,
   breedingIntervalSec,
   catchUpHeadCount,
   createSession,
@@ -21,8 +23,12 @@ import {
   isWaterBiome,
   LAND_FAUNA_SPECIES,
   preyRefugeCount,
+  serializeSession,
   setAttributes,
+  shelteredCount,
   SPECIES_BEHAVIOUR,
+  SPECIES_DEFS,
+  stageHunt,
   speciesCarryingCapacity,
   STARVATION_HUNGER_THRESHOLD,
   step,
@@ -356,9 +362,27 @@ describe('Fuzz Suite 6: a reopened world keeps its species', () => {
     for (let m = 1; m < heavy.totals.length; m += 1) {
       expect(heavy.totals[m]!, `minute ${m}`).toBeGreaterThanOrEqual(heavy.totals[m - 1]! * 0.6);
     }
-    // What is left is at least what the poorer habitat feeds; the rest are still starving.
-    const fed = ANIMAL_SPECIES.reduce((sum, id) => sum + sustainable(heavy.session, id), 0);
-    expect(after).toBeGreaterThanOrEqual(fed);
+    // No species is thinned below what starvation and hunting may leave of it: what the
+    // poorer habitat feeds, or its refuge, which hunters leave alone, or what it started
+    // with, whichever is fewest. The total
+    // is not compared with what the habitat feeds, because the moon jellyfish are fed
+    // more under this diet (17 where 6 live) and reach it one birth at a time.
+    const started = countBySpecies(start);
+    const left = countBySpecies(heavy.session);
+    for (const id of ANIMAL_SPECIES) {
+      const floor = Math.min(
+        started.get(id) ?? 0,
+        preyRefugeCount(capacity(heavy.session, id)),
+        sustainable(heavy.session, id),
+      );
+      expect(left.get(id) ?? 0, id).toBeGreaterThanOrEqual(floor);
+    }
+    // Leaving the jellyfish out, what is left is at least what the poorer habitat feeds;
+    // the rest are still starving.
+    const thinning = ANIMAL_SPECIES.filter((id) => id !== 'moon_jellyfish');
+    const fed = thinning.reduce((sum, id) => sum + sustainable(heavy.session, id), 0);
+    const kept = thinning.reduce((sum, id) => sum + (left.get(id) ?? 0), 0);
+    expect(kept).toBeGreaterThanOrEqual(fed);
     expect(heavy.unexplainedHealthLoss).toEqual([]);
 
     const recovery = await play(setAttributes(heavy.session, PLANT_FORWARD), 3);
@@ -456,7 +480,16 @@ describe('Fuzz Suite 6B: predation and regrowth are gradual in the simulator sav
         for (const e of session.state.entities) {
           const prior = was.get(e.id);
           if (!prior) {
-            if (e.age >= 1) continue;
+            if (e.age >= 1) {
+              // A migrant. It does not fill a place a hunter opened sooner than a birth would,
+              // unless the species was gone.
+              const sinceKill = t - (lastKillAt.get(e.speciesId) ?? -Infinity);
+              const wasGone = !before.state.entities.some((o) => o.speciesId === e.speciesId);
+              if (!wasGone && sinceKill < breedingIntervalSec(e.speciesId) - 0.1) {
+                problems.push(`${e.speciesId} migrant ${sinceKill.toFixed(1)}s after one was killed`);
+              }
+              continue;
+            }
             births += 1;
             const wait = breedingIntervalSec(e.speciesId);
             const sinceKill = t - (lastKillAt.get(e.speciesId) ?? -Infinity);
@@ -506,6 +539,237 @@ describe('Fuzz Suite 6B: predation and regrowth are gradual in the simulator sav
     for (const id of ANIMAL_SPECIES) {
       if ((started.get(id) ?? 0) >= 2) expect(lowest.get(id), id).toBeGreaterThanOrEqual(2);
     }
+  }, 240_000);
+
+  it('starts hunting gradually whenever the save is opened or resumed, and shelters what time away added', async () => {
+    const saved = deserializeSession(reopenedWorldSave());
+    const anchor = saved.lastSimulatedAtMs!;
+    const cap = (s: GameSession, id: AnimalSpeciesId) => capacity(s, id);
+    /** Kills in each half minute of play, and migrants that came too soon after a kill. */
+    const watch = async (start: GameSession, halfMinutes: number) => {
+      let session = start;
+      const per30: number[] = [];
+      const tooSoon: string[] = [];
+      const lastKillAt = new Map<AnimalSpeciesId, number>();
+      const t0 = session.simTime;
+      for (let w = 0; w < halfMinutes; w += 1) {
+        let kills = 0;
+        for (let i = 0; i < STEPS_PER_MINUTE / 2; i += 1) {
+          const before = session;
+          session = step(session);
+          const t = session.simTime - t0;
+          const hadCarcass = new Set((before.state.carcasses ?? []).map((c) => c.id));
+          for (const c of session.state.carcasses ?? []) {
+            if (hadCarcass.has(c.id)) continue;
+            kills += 1;
+            lastKillAt.set(c.speciesId, t);
+          }
+          if (session.state.entities.length > before.state.entities.length - kills) {
+            const was = new Set(before.state.entities.map((e) => e.id));
+            for (const e of session.state.entities) {
+              if (was.has(e.id) || e.age < 1) continue;
+              const sinceKill = t - (lastKillAt.get(e.speciesId) ?? -Infinity);
+              const wasGone = !before.state.entities.some((o) => o.speciesId === e.speciesId);
+              if (!wasGone && sinceKill < breedingIntervalSec(e.speciesId) - 0.1) {
+                tooSoon.push(`${e.speciesId} migrant ${sinceKill.toFixed(1)}s after one was killed`);
+              }
+            }
+          }
+        }
+        per30.push(kills);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      return { session, per30, tooSoon };
+    };
+    const shelteredIn = (s: GameSession) =>
+      ANIMAL_SPECIES.reduce((sum, id) => sum + shelteredCount(s.state.sheltered, id), 0);
+    const checkShelter = (s: GameSession, label: string) => {
+      const counts = countBySpecies(s);
+      for (const id of ANIMAL_SPECIES) {
+        const aboveRefuge = Math.max(0, (counts.get(id) ?? 0) - preyRefugeCount(cap(s, id)));
+        expect(shelteredCount(s.state.sheltered, id), `${id}, ${label}`).toBeLessThanOrEqual(aboveRefuge);
+      }
+    };
+
+    // Opened after 2.26 days: every herd is back at what its habitat feeds, as it always
+    // was, and the animals that brought it back are sheltered.
+    const opened: GameSession = {
+      ...reopenedAfter(saved, REOPENED_WORLD_AWAY_SECONDS),
+      lastSimulatedAtMs: anchor + REOPENED_WORLD_AWAY_SECONDS * 1000,
+      localHour: 12,
+    };
+    const held = countBySpecies(saved);
+    for (const id of ANIMAL_SPECIES) {
+      expect(countBySpecies(opened).get(id) ?? 0, id).toBe(settledAfterAway(opened, held.get(id) ?? 0, id));
+    }
+    checkShelter(opened, 'opened after 2.26 days');
+    expect(shelteredIn(opened)).toBeGreaterThanOrEqual(10);
+
+    const first = await watch(opened, 8);
+    // The first half minute is like any other: 6 of 14 kills used to come in the first 24 s.
+    expect(first.per30[0], `after 2.26 days: ${first.per30.join(',')}`).toBeLessThanOrEqual(3);
+    expect(first.per30[0]! + first.per30[1]!, `after 2.26 days: ${first.per30.join(',')}`).toBeLessThanOrEqual(5);
+    expect(Math.max(...first.per30), `after 2.26 days: ${first.per30.join(',')}`).toBeLessThanOrEqual(5);
+    // Hunting does start, and the sheltered animals are let go one by one, not kept.
+    expect(first.per30.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(4);
+    expect(shelteredIn(first.session)).toBeLessThan(shelteredIn(opened));
+    expect(first.tooSoon).toEqual([]);
+
+    // The yardstick: six more minutes of play, with nothing sheltered by the end.
+    const steady = await watch(first.session, 12);
+    const steadyMost = Math.max(...steady.per30);
+    expect(steadyMost).toBeLessThanOrEqual(5);
+    expect(shelteredIn(steady.session)).toBe(0);
+    expect(steady.tooSoon).toEqual([]);
+
+    // That played world saved, and opened again after gaps from a glance away to a day.
+    const blob = JSON.parse(JSON.stringify(serializeSession(steady.session)));
+    let killsAfterOpening = 0;
+    for (const gapSec of [5, 60, 300, 600, 86_400]) {
+      const loaded = deserializeSession(blob);
+      const before = countBySpecies(loaded);
+      const again: GameSession = { ...reopenedAfter({ ...loaded, lastSimulatedAtMs: anchor }, gapSec), localHour: 12 };
+      const label = `opened after ${gapSec}s`;
+      checkShelter(again, label);
+      // What the gap added to a herd is sheltered, up to what the herd has above its refuge.
+      const after = countBySpecies(again);
+      for (const id of ANIMAL_SPECIES) {
+        const added = Math.max(0, (after.get(id) ?? 0) - (before.get(id) ?? 0));
+        const aboveRefuge = Math.max(0, (after.get(id) ?? 0) - preyRefugeCount(cap(again, id)));
+        expect(shelteredCount(again.state.sheltered, id), `${id}, ${label}`).toBe(Math.min(added, aboveRefuge));
+      }
+      if (gapSec < PAUSE_MAX_SEC) {
+        // A pause: every animal stands where it stood, doing what it was doing.
+        const stood = new Map(loaded.state.entities.map((e) => [e.id, e]));
+        for (const e of again.state.entities) {
+          const was = stood.get(e.id);
+          // One that was eating a kill has had the meal finished for it.
+          if (!was || (was.mealRemaining ?? 0) > 0) continue;
+          expect([e.position.x, e.position.z, e.state, e.hunger], `${e.id}, ${label}`).toEqual([
+            was.position.x,
+            was.position.z,
+            was.state,
+            was.hunger,
+          ]);
+        }
+      } else {
+        // Time away: nothing is mid-hunt, mid-flight, mid-meal or courting, no hunter has
+        // prey in its sights, and none hunts in its first six seconds.
+        for (const e of again.state.entities) {
+          expect(['hunt', 'flee', 'eat', 'mate'], `${e.id}, ${label}`).not.toContain(e.state);
+          expect(e.targetEntityId ?? null, `${e.id}, ${label}`).toBeNull();
+          if (SPECIES_BEHAVIOUR[e.speciesId].hunt) {
+            expect(e.huntRestTimer, `${e.id}, ${label}`).toBeGreaterThanOrEqual(OPENING_LOOK_MIN_SEC);
+          }
+        }
+      }
+      const w = await watch(again, 4);
+      const kills = `${label}: ${w.per30.join(',')}`;
+      // The first half minute after opening is like any other half minute of play.
+      expect(w.per30[0], kills).toBeLessThanOrEqual(Math.max(4, steadyMost));
+      expect(w.per30[0]! + w.per30[1]!, kills).toBeLessThanOrEqual(6);
+      expect(Math.max(...w.per30), kills).toBeLessThanOrEqual(5);
+      expect(w.tooSoon, label).toEqual([]);
+      killsAfterOpening += w.per30.reduce((a, b) => a + b, 0);
+
+      if (gapSec === 600) {
+        // Closed and opened again five seconds later: the sheltered animals stay sheltered.
+        const twice = reopenedAfter(
+          { ...deserializeSession(JSON.parse(JSON.stringify(serializeSession(again)))), lastSimulatedAtMs: anchor },
+          5,
+        );
+        expect(shelteredIn(again)).toBeGreaterThanOrEqual(5);
+        expect(twice.state.sheltered).toEqual(again.state.sheltered);
+      }
+    }
+    // Across the five openings hunting went on at its usual pace: neither a burst nor a lull.
+    expect(killsAfterOpening).toBeGreaterThanOrEqual(10);
+    expect(killsAfterOpening).toBeLessThanOrEqual(50);
+  }, 300_000);
+
+  it('leaves a place a hunter opened in a herd of the save open for the breeding interval, and refills a herd that is gone at once', async () => {
+    const saved = deserializeSession(reopenedWorldSave());
+    const opened: GameSession = {
+      ...reopenedAfter(saved, REOPENED_WORLD_AWAY_SECONDS),
+      lastSimulatedAtMs: saved.lastSimulatedAtMs! + REOPENED_WORLD_AWAY_SECONDS * 1000,
+      localHour: 12,
+    };
+    // The case seen in the save: a herd of three deer loses one and the two left are one
+    // sex, so they cannot breed and a migrant is owed. It used to come 10.8 seconds after
+    // the kill. Here the herd is made one sex and released from shelter, and a hunter is
+    // put beside it.
+    const prey: AnimalSpeciesId = 'deer';
+    const hunter = ANIMAL_SPECIES.find(
+      (id) =>
+        SPECIES_DEFS[id].preySpecies.includes(prey) &&
+        opened.state.entities.some((e) => e.speciesId === id && !e.juvenile),
+    );
+    expect(hunter).toBeDefined();
+    const herd = opened.state.entities.filter((e) => e.speciesId === prey);
+    expect(herd.length).toBeGreaterThan(preyRefugeCount(capacity(opened, prey)));
+    const oneSex: GameSession = {
+      ...opened,
+      state: {
+        ...opened.state,
+        sheltered: {},
+        entities: opened.state.entities.map((e) =>
+          e.speciesId === prey ? { ...e, sex: 'male' as const, juvenile: false } : e,
+        ),
+      },
+    };
+    const staged = stageHunt(oneSex, { predator: hunter!, prey });
+    expect(staged).not.toBeNull();
+
+    const interval = breedingIntervalSec(prey);
+    const STAGE_FOR_SEC = 180;
+    // A species that cannot breed is sent a migrant this often (`MIGRATION_COOLDOWN_SEC`).
+    const MIGRANT_EVERY_SEC = 18;
+    let session = staged!.session;
+    let killedAt: number | null = null;
+    const arrivals: number[] = [];
+    const t0 = session.simTime;
+    for (let i = 0; i < (STAGE_FOR_SEC + interval + 60) / FIXED_DT; i += 1) {
+      // A deer often gets away, so the hunter is put beside one again until it takes one.
+      if (killedAt === null && i > 0 && i % Math.round(12 / FIXED_DT) === 0) {
+        session = stageHunt(session, { predator: hunter!, prey, gapSim: 2 })?.session ?? session;
+      }
+      const before = session;
+      session = step(session);
+      const t = session.simTime - t0;
+      const hadCarcass = new Set((before.state.carcasses ?? []).map((c) => c.id));
+      if ((session.state.carcasses ?? []).some((c) => !hadCarcass.has(c.id) && c.speciesId === prey)) killedAt = t;
+      const was = new Set(before.state.entities.map((e) => e.id));
+      for (const e of session.state.entities) {
+        if (e.speciesId === prey && !was.has(e.id) && e.age >= 1) arrivals.push(t);
+      }
+      if (killedAt !== null && arrivals.length > 0) break;
+      if (killedAt === null && t > STAGE_FOR_SEC) break;
+      if (i % 200 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(killedAt, 'the hunter took a deer').not.toBeNull();
+    // The migrant comes, and not before a birth could have filled the place.
+    expect(arrivals).toHaveLength(1);
+    expect(arrivals[0]! - killedAt!).toBeGreaterThanOrEqual(interval - 0.1);
+    expect(arrivals[0]! - killedAt!).toBeLessThan(interval + MIGRANT_EVERY_SEC + 1);
+
+    // A herd that is gone is another matter: its first animal comes at the usual pace,
+    // whatever was killed and when.
+    const emptied: GameSession = {
+      ...staged!.session,
+      state: {
+        ...staged!.session.state,
+        sinceKill: { [prey]: 0 },
+        entities: staged!.session.state.entities.filter((e) => e.speciesId !== prey),
+      },
+    };
+    session = emptied;
+    let backAt: number | null = null;
+    for (let i = 0; i < 60 / FIXED_DT && backAt === null; i += 1) {
+      session = step(session);
+      if (session.state.entities.some((e) => e.speciesId === prey)) backAt = session.simTime - emptied.simTime;
+    }
+    expect(backAt).not.toBeNull();
+    expect(backAt!).toBeLessThan(MIGRANT_EVERY_SEC * 2 + 1);
   }, 240_000);
 
   it.each([

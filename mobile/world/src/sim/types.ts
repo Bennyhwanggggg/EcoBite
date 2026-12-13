@@ -599,6 +599,18 @@ export type EcosystemState = {
    * (`RANK_REWARD_LAND_FAUNA`). Absent on a world that has been told of none.
    */
   allowedSpecies?: AnimalSpeciesId[];
+  /**
+   * Animals of each species that time away added, still sheltered above the species' refuge.
+   * A herd refilled while the player was away is released to hunters as it would have been
+   * bred: the figure falls by one per `breedingIntervalSec`, and the whole part of it,
+   * rounded up, cannot be hunted. Absent means none.
+   */
+  sheltered?: Partial<Record<AnimalSpeciesId, number>>;
+  /**
+   * Seconds since a hunter last took one of each species, kept only while shorter than
+   * the species' `breedingIntervalSec`. No migrant joins the species in that time.
+   */
+  sinceKill?: Partial<Record<AnimalSpeciesId, number>>;
 };
 
 /** Chart / insights sample emitted on a cadence (pure data for UI workers). */
@@ -649,6 +661,8 @@ export type SerializedEcosystemState = {
   recruitTimers?: Partial<Record<AnimalSpeciesId, number>>;
   foodPlantTopUp?: FoodPlantTopUp;
   allowedSpecies?: string[];
+  sheltered?: Partial<Record<AnimalSpeciesId, number>>;
+  sinceKill?: Partial<Record<AnimalSpeciesId, number>>;
 };
 
 /** Wire / autosave blob — full serializable session without runtime-only fields. */

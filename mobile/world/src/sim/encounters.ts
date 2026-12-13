@@ -4,7 +4,12 @@
  * Nothing is created: two animals are moved, and their hunger is set.
  */
 
-import { preyRefugeCount, speciesCarryingCapacity, sustainableHeadCount } from './engine';
+import {
+  preyRefugeCount,
+  shelteredCount,
+  speciesCarryingCapacity,
+  sustainableHeadCount,
+} from './engine';
 import { FLORA_SPECIES_SPECS } from './floraProfiles';
 import { PREDATORS_BY_PREY, SPECIES_DEFS, type AnimalSpeciesId } from './species';
 import {
@@ -165,7 +170,8 @@ export function stageHunt(
       terrain,
     ),
   );
-  if (preyCount <= refuge) return null;
+  // Nor are animals time away added, until they are released.
+  if (preyCount <= refuge + shelteredCount(session.state.sheltered, preySpecies)) return null;
   // Away from its other prey, so it goes for the one it is put beside.
   const otherPrey = entities.filter(
     (e) => e.id !== prey.id && SPECIES_DEFS[predatorSpecies].preySpecies.includes(e.speciesId),

@@ -1,17 +1,21 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { herdAboveRefuge } from '../__tests__/helpers/preyHerd';
 import {
+  advanceSessionToWallClock,
   ANIMAL_SPECIES,
   breedingIntervalSec,
   catchUpHeadCount,
   classifySatietyBand,
   createAnimalEntity,
   createSession,
+  deserializeSession,
   FIXED_DT,
   GROWTH_CAPACITY_MARGIN,
   growthHeadCount,
   preyRefugeCount,
+  serializeSession,
+  shelteredCount,
   speciesCarryingCapacity,
   STARVATION_HUNGER_THRESHOLD,
   step,
@@ -368,6 +372,135 @@ describe('the wait before a birth', () => {
   });
 });
 
+/** The world after `seconds` away, caught up as a fast device does it. */
+function afterAway(session: GameSession, seconds: number): GameSession {
+  const anchor = 1_796_000_000_000;
+  const spy = vi.spyOn(performance, 'now').mockImplementation(() => 0);
+  try {
+    return advanceSessionToWallClock(
+      { ...session, lastSimulatedAtMs: anchor },
+      { lastSimulatedAtMs: anchor, nowMs: anchor + seconds * 1000 },
+    ).session;
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe('a herd refilled by time away', () => {
+  it('counts sheltered animals whole, and none where there are none', () => {
+    expect(shelteredCount(undefined, 'rabbit')).toBe(0);
+    expect(shelteredCount({}, 'rabbit')).toBe(0);
+    expect(shelteredCount({ rabbit: 2 }, 'rabbit')).toBe(2);
+    // Part way to its next release, an animal is still sheltered.
+    expect(shelteredCount({ rabbit: 1.2 }, 'rabbit')).toBe(2);
+    expect(shelteredCount({ rabbit: 0.01 }, 'rabbit')).toBe(1);
+    expect(shelteredCount({ rabbit: 1e-12 }, 'rabbit')).toBe(0);
+    expect(shelteredCount({ rabbit: 2 }, 'deer')).toBe(0);
+  });
+
+  it('keeps hunters off the animals time away added, and releases one per breeding interval', async () => {
+    const base = createSession(31);
+    const tile = landTile(base);
+    const interval = breedingIntervalSec('rabbit');
+    const wolf = createAnimalEntity({ id: 'wolf', speciesId: 'wolf', x: tile.x, z: tile.z, terrain: base.state.terrain, hunger: 0.8 });
+    const rabbit = createAnimalEntity({ id: 'rabbit', speciesId: 'rabbit', x: tile.x + 0.3, z: tile.z, terrain: base.state.terrain, hunger: 0.2 });
+    const herd = herdAboveRefuge(base, 'rabbit', tile);
+    // One rabbit above the refuge, and the wolf is touching it. Unsheltered, it is taken at once.
+    const open = withAnimals(base, [wolf, rabbit, ...herd]);
+    expect(step(open).state.entities.find((e) => e.id === 'rabbit')).toBeUndefined();
+
+    // Sheltered, it is left alone, and the wolf looks as it does beside any prey it may not
+    // take: it does not stalk, chase or feed.
+    let session: GameSession = { ...open, state: { ...open.state, sheltered: { rabbit: 1 } } };
+    for (let i = 0; i < 10 / FIXED_DT; i += 1) {
+      session = step(session);
+      const w = session.state.entities.find((e) => e.id === 'wolf')!;
+      const r = session.state.entities.find((e) => e.id === 'rabbit')!;
+      expect(w.state).not.toBe('hunt');
+      expect(['stalking', 'chasing', 'pouncing', 'feeding']).not.toContain(w.activity);
+      expect(r.health).toBe(1);
+    }
+    // The shelter runs down at one animal per breeding interval.
+    expect(session.state.sheltered?.rabbit).toBeCloseTo(1 - 10 / interval, 6);
+    expect(shelteredCount(session.state.sheltered, 'rabbit')).toBe(1);
+    await breathe();
+
+    // Its turn comes: the rabbit is released, and the same hungry wolf can take it.
+    const nearly: GameSession = {
+      ...open,
+      state: { ...open.state, sheltered: { rabbit: 1.5 / interval } },
+    };
+    const stillHeld = step(nearly);
+    expect(stillHeld.state.entities.find((e) => e.id === 'rabbit')?.health).toBe(1);
+    expect(stillHeld.state.entities.find((e) => e.id === 'wolf')!.state).not.toBe('hunt');
+    let released = stillHeld;
+    let huntedAfter = -1;
+    for (let i = 0; i < 8 / FIXED_DT && huntedAfter < 0; i += 1) {
+      released = step(released);
+      const w = released.state.entities.find((e) => e.id === 'wolf')!;
+      if (w.state === 'hunt' || w.activity === 'feeding') huntedAfter = i * FIXED_DT;
+    }
+    expect(released.state.sheltered?.rabbit).toBeUndefined();
+    // It was held for the second and a half the shelter had left, and hunted soon after.
+    expect(huntedAfter).toBeGreaterThanOrEqual(1.4);
+
+    // No more is counted as sheltered than the herd has above its refuge.
+    const lost = step({
+      ...open,
+      state: { ...open.state, entities: [wolf, ...herd], sheltered: { rabbit: 3 } },
+    });
+    expect(lost.state.sheltered?.rabbit).toBeUndefined();
+  });
+
+  it('shelters what time away added, keeps the count it opens with, and holds through a save and a quick reopen', () => {
+    const base = createSession(31);
+    const refuge = preyRefugeCount(capacity(base, 'rabbit'));
+    // Three rabbits where the habitat feeds eight: an hour away brings the herd back.
+    const rabbits = base.state.entities.filter((e) => e.speciesId === 'rabbit').slice(0, 3);
+    expect(rabbits).toHaveLength(3);
+    const thinned = withAnimals(base, [
+      ...base.state.entities.filter((e) => e.speciesId !== 'rabbit'),
+      ...rabbits,
+    ]);
+    const deerBefore = count(thinned, 'deer');
+    const back = afterAway(thinned, 3600);
+    // The count on opening is what the catch-up has always given.
+    expect(count(back, 'rabbit')).toBe(catchUpHeadCount(3, capacity(back, 'rabbit')));
+    expect(count(back, 'rabbit')).toBeGreaterThan(refuge);
+    // Every rabbit above the refuge was added while away, so every one is sheltered. The
+    // first is released part way through an interval, by the species' own share.
+    const aboveRefuge = count(back, 'rabbit') - preyRefugeCount(capacity(back, 'rabbit'));
+    expect(shelteredCount(back.state.sheltered, 'rabbit')).toBe(aboveRefuge);
+    expect(back.state.sheltered!.rabbit!).toBeLessThanOrEqual(aboveRefuge);
+    expect(back.state.sheltered!.rabbit!).toBeGreaterThan(aboveRefuge - 1);
+    // A herd that was not added to has nothing sheltered.
+    if (count(back, 'deer') <= deerBefore) expect(back.state.sheltered?.deer).toBeUndefined();
+
+    // Saved and loaded, it is the same.
+    const loaded = deserializeSession(JSON.parse(JSON.stringify(serializeSession(back))));
+    expect(loaded.state.sheltered).toEqual(back.state.sheltered);
+
+    // Closed and opened again five seconds later, or five minutes: a pause waits, so the
+    // herd is as sheltered as it was. A second opening does not let them all go.
+    for (const pauseSec of [5, 300]) {
+      const again = afterAway(loaded, pauseSec);
+      expect(count(again, 'rabbit'), `${pauseSec}s`).toBe(count(back, 'rabbit'));
+      expect(again.state.sheltered?.rabbit, `${pauseSec}s`).toBe(back.state.sheltered!.rabbit);
+    }
+    // Away again for longer than it takes to release them, they have all been released.
+    const muchLater = afterAway(loaded, 3600);
+    expect(muchLater.state.sheltered?.rabbit).toBeUndefined();
+
+    // A damaged save cannot shelter a herd for ever or by a negative amount.
+    const hostile = JSON.parse(JSON.stringify(serializeSession(back)));
+    hostile.state.sheltered = { rabbit: 1e9, deer: -3, dragon: 2, fox: 'many' };
+    hostile.state.sinceKill = { rabbit: -1, deer: 'now' };
+    const bounded = deserializeSession(hostile);
+    expect(bounded.state.sheltered).toEqual({ rabbit: 40, deer: 0 });
+    expect(bounded.state.sinceKill).toEqual({ rabbit: 0 });
+  });
+});
+
 describe('recolonisation from beyond the patch', () => {
   it('brings each species the habitat feeds back to a breeding pair, one migrant at a time', () => {
     const base = createSession(20261128);
@@ -434,6 +567,60 @@ describe('recolonisation from beyond the patch', () => {
     const back = playAtCapacity(pastTheMargin, 'wolf', 1.55, 60);
     expect(count(back, 'wolf')).toBe(2);
     for (const e of wolves(back)) expect(e.health, e.id).toBe(1);
+  });
+
+  it('holds a migrant back for the breeding interval after a hunter took one of the species, unless the species is gone', async () => {
+    const base = createSession(31);
+    const interval = breedingIntervalSec('manta_ray');
+    const reef = base.state.entities.find((e) => e.speciesId === 'manta_ray')!;
+    // Four male manta rays where the habitat feeds four and keeps three as a refuge, and a
+    // hungry shark touching one of them. A migrant is due as soon as the species is owed one.
+    const mantas = [0, 1, 2, 3].map((i) =>
+      createAnimalEntity({
+        id: `manta-${i}`,
+        speciesId: 'manta_ray',
+        x: reef.position.x + (i === 0 ? 0 : 6 + i * 3),
+        z: reef.position.z + (i === 0 ? 0 : 5),
+        terrain: base.state.terrain,
+        hunger: 0.2,
+        sex: 'male',
+      }),
+    );
+    const shark = createAnimalEntity({ id: 'shark', speciesId: 'shark', x: reef.position.x + 0.3, z: reef.position.z, terrain: base.state.terrain, hunger: 0.9 });
+    const timers = Object.fromEntries(ANIMAL_SPECIES.map((id) => [id, id === 'manta_ray' ? 10.8 : 999]));
+    const held = withCapacity(withAnimals(base, [shark, ...mantas], timers), 'manta_ray', 4.3);
+    expect(fed(held, 'manta_ray')).toBe(4);
+    expect(preyRefugeCount(capacity(held, 'manta_ray'))).toBe(3);
+
+    let killed = held;
+    for (let i = 0; i < 20 / FIXED_DT && count(killed, 'manta_ray') === 4; i += 1) {
+      killed = step(withCapacity(killed, 'manta_ray', 4.3));
+    }
+    expect(count(killed, 'manta_ray')).toBe(3);
+    expect(killed.state.sinceKill?.manta_ray).toBe(0);
+
+    // The three left are all male, so the species is owed a migrant. She used to come 10.8
+    // seconds after the kill. Now the place stands open as long as a birth would wait.
+    const soon = playAtCapacity(killed, 'manta_ray', 4.3, 60);
+    expect(count(soon, 'manta_ray')).toBe(3);
+    await breathe();
+    const nearly = playAtCapacity(soon, 'manta_ray', 4.3, interval - 62);
+    expect(count(nearly, 'manta_ray')).toBe(3);
+    await breathe();
+    // The wait over, she comes at once: the countdown ran on meanwhile.
+    const after = playAtCapacity(nearly, 'manta_ray', 4.3, 4);
+    const rays = after.state.entities.filter((e) => e.speciesId === 'manta_ray');
+    expect(rays).toHaveLength(4);
+    expect(rays.filter((e) => e.sex === 'female')).toHaveLength(1);
+    expect(after.state.sinceKill?.manta_ray).toBeUndefined();
+
+    // A species that is gone is recolonised at the usual pace, kill or no kill.
+    const gone: GameSession = {
+      ...withAnimals(base, [shark], timers),
+      state: { ...withAnimals(base, [shark], timers).state, sinceKill: { manta_ray: 5 } },
+    };
+    const back = playAtCapacity(withCapacity(gone, 'manta_ray', 4.3), 'manta_ray', 4.3, 12);
+    expect(count(back, 'manta_ray')).toBe(1);
   });
 
   it('sends the missing sex to a species that cannot breed, and no one to a species that can', () => {
