@@ -1,4 +1,5 @@
 import type { AttributeVector } from '../attributes/types';
+import type { MealNutrition } from './nutrition';
 
 /** How a meal entered the history. */
 export type MealSource = 'photo' | 'manual';
@@ -28,6 +29,8 @@ export type MealRecord = {
   note?: string;
   /** Photo model confidence in [0, 1] when the meal came from a scan. */
   confidence?: number;
+  /** Optional amounts entered by the player for the whole meal. */
+  nutrition?: MealNutrition;
   /** Environment attributes of this meal on its own. */
   attrs: AttributeVector;
 };

@@ -47,6 +47,7 @@ import {
   AppText,
   BellButton,
   Gem,
+  IconButton,
   TopBarButton,
   TopBarDivider,
   TopBarPill,
@@ -60,7 +61,7 @@ export type SheetId =
   | 'meals'
   | 'meal-entry'
   | 'food'
-  | 'health'
+  | 'activity'
   | 'insights'
   | 'settings'
   | 'events'
@@ -80,8 +81,7 @@ type Props = {
 
 const DOCK_ART: Record<HudDockItemId, { icon: IconComponent; tone: ToneName }> = {
   meals: { icon: LeafPairIcon, tone: 'good' },
-  food: { icon: FoodScanIcon, tone: 'warn' },
-  health: { icon: HeartLeafIcon, tone: 'info' },
+  activity: { icon: HeartLeafIcon, tone: 'info' },
   insights: { icon: ChartBarsIcon, tone: 'neutral' },
   journal: { icon: JournalIcon, tone: 'warn' },
 };
@@ -236,7 +236,20 @@ export function HudChrome({
         </View>
       </View>
 
-      {/* Bottom dock: the five places a player can go. While placing, the placing bar. */}
+      {!placing ? (
+        <View pointerEvents="box-none" style={[styles.scanAction, { bottom: Math.max(insets.bottom, spacing.sm) + touch.min + 44 }]}>
+          <IconButton
+            icon={FoodScanIcon}
+            accessibilityLabel="Scan meal"
+            variant="primary"
+            size={52}
+            iconSize={25}
+            onPress={() => onOpen('food')}
+          />
+        </View>
+      ) : null}
+
+      {/* The dock holds destinations. The placing bar takes its place when needed. */}
       <View
         pointerEvents="box-none"
         style={[
@@ -334,6 +347,10 @@ const useStyles = themedStyles((colors) =>
       left: HUD_DOCK_MARGIN,
       right: HUD_DOCK_MARGIN,
       bottom: 0,
+    },
+    scanAction: {
+      position: 'absolute',
+      right: HUD_DOCK_MARGIN,
     },
     dock: {
       flexDirection: 'row',

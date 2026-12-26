@@ -15,7 +15,13 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.ecobite.app",
-      "icon": "./assets/icon.png"
+      "icon": "./assets/icon.png",
+      "entitlements": {
+        "com.apple.developer.healthkit": true
+      },
+      "infoPlist": {
+        "NSHealthShareUsageDescription": "EcoBite reads workouts and active calories to show your Activity log and give your world a temporary lift."
+      }
     },
     "android": {
       "icon": "./assets/icon.png",
@@ -25,7 +31,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.ecobite.app",
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "allowBackup": false
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -33,6 +40,7 @@
     },
     "plugins": [
       "./plugins/withEcobitePerfGradle",
+      "./plugins/withWorkoutSync",
       "expo-router",
       "expo-asset",
       "expo-font",

@@ -23,6 +23,7 @@ type Props = {
   variant?: ButtonVariant;
   size?: 'lg' | 'md' | 'sm';
   disabled?: boolean;
+  expanded?: boolean;
   leadingIcon?: IconComponent;
   trailingIcon?: IconComponent;
   style?: StyleProp<ViewStyle>;
@@ -41,6 +42,7 @@ export function Button({
   variant = 'primary',
   size = 'md',
   disabled,
+  expanded,
   leadingIcon: Leading,
   trailingIcon: Trailing,
   style,
@@ -60,7 +62,7 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: Boolean(disabled) }}
+      accessibilityState={{ disabled: Boolean(disabled), expanded }}
       style={({ pressed }) => [
         styles.base,
         size === 'sm' ? styles.small : size === 'lg' ? styles.large : styles.medium,

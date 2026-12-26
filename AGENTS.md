@@ -19,7 +19,7 @@ Agent context owns *how to build*. Product requirements and tech design live in 
 | 3D / world | **Three.js** — low-poly animated **glTF** on a **large sphere** | **Locked** |
 | App shell | **Expo + React Native** wrapping Three.js (WebView default; GL view optional) | Locked direction — shell details may refine |
 | Persistence | **Single autosave** (client-local) | **Locked** |
-| Food / health | **Mock attributes** in MVP | **Locked** |
+| Food / Activity | Food profiles estimate ecological impact. Activity uses actual workouts from manual entry, Apple Health, or Health Connect. | Implemented |
 | Backend | Not required for MVP; add only when product needs it | Later |
 | Auth | Mobile-safe tokens when backend exists | When backend exists |
 
@@ -63,7 +63,7 @@ Unresolved shell details stay marked **Assumption**. Never default back to Unity
 - **Diet → ecosystem** causality must stay legible on the sphere world.
 - MVP stack is **Three.js + glTF**, mobile-wrapped — **not Unity**.
 - **Offline-tolerant** client + **single autosave**; network is a later enhancement.
-- Food/health values stay **mock attributes** in MVP.
+- Food profiles estimate ecological impact. Activity uses actual workouts and read-only health permissions.
 - Accessibility and mid-tier device performance are first-class.
 - Keep agent context lean: prune or relocate rather than append forever.
 

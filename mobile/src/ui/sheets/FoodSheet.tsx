@@ -1,473 +1,171 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import Svg, { Circle, Ellipse, Path, Polygon } from 'react-native-svg';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Image, StyleSheet, View } from 'react-native';
 
-import {
-  defaultFoodScanAdapter,
-  runFoodScanSafely,
-  type FoodScanAdapter,
-  type FoodScanSource,
-} from '../../adapters/foodScanAdapter';
-import { buildCorrectedFood, type CatalogFood } from '../../meals/foodCatalog';
+import { defaultFoodScanAdapter, type FoodScanAdapter } from '../../adapters/foodScanAdapter';
+import { buildCorrectedFood, MAX_FOODS_PER_MEAL, type CatalogFood } from '../../meals/foodCatalog';
 import { previewMealImpact } from '../../meals/mealModel';
-import { mealDraftFromScan } from '../../meals/scanMeal';
+import type { MealNutrition } from '../../meals/nutrition';
 import type { LegacyBaseline, MealDraft, MealRecord } from '../../meals/types';
-import { borderWidth, spacing, type ThemeColors } from '../../theme';
+import { radii, spacing } from '../../theme';
 import { themedStyles, useTheme } from '../../theme/ThemeContext';
-import { ArrowRightIcon, CameraShutterIcon, SproutCrestIcon } from '../Icons';
-import {
-  AppText,
-  Badge,
-  Button,
-  Card,
-  IconButton,
-  ListRow,
-  Notice,
-  ProgressBar,
-  SectionLabel,
-  StatTile,
-} from '../kit';
+import { CameraShutterIcon } from '../Icons';
+import { AppText, Button, Card, Notice, SectionLabel } from '../kit';
 import { FoodPicker } from '../meals/FoodPicker';
 import { ImpactChips } from '../meals/ImpactChips';
+import { MealNutritionEditor } from '../meals/MealNutritionEditor';
+import { pickMealPhoto, useMealPhotoScan, type PickMealPhoto } from '../meals/useMealPhotoScan';
 import { BottomSheet } from './BottomSheet';
-
-type Phase = 'idle' | 'analyzing' | 'result' | 'permission_denied' | 'error';
 
 type Props = {
   visible: boolean;
   meals: readonly MealRecord[];
   legacyBaseline: LegacyBaseline | null;
   onClose: () => void;
-  /** Adds the scanned (or corrected) meal to the meal history. */
   onLogMeal: (draft: MealDraft) => void;
-  /** Switches to manual entry when a photo is not an option. */
   onEnterManually: () => void;
   adapter?: FoodScanAdapter;
+  pickPhoto?: PickMealPhoto;
 };
 
-type FoodGroupId = keyof ThemeColors['data']['foodGroup'];
-
-const CHIP_DESCRIPTIONS: Record<string, { detail: string; group: FoodGroupId }> = {
-  'Leafy greens': { detail: 'Vegetables, herbs & greens', group: 'greens' },
-  'Whole grains': { detail: 'Grains, bread, rice & pasta', group: 'grains' },
-  Legumes: { detail: 'Beans, lentils & plant protein', group: 'legumes' },
-  Dairy: { detail: 'Milk, cheese, yogurt & eggs', group: 'dairy' },
-  Poultry: { detail: 'Chicken & other poultry', group: 'poultry' },
-  'Red meat': { detail: 'Beef, pork & lamb', group: 'redMeat' },
-  Fish: { detail: 'Fish & seafood', group: 'fish' },
-  Fruit: { detail: 'Fresh fruit', group: 'fruit' },
-  'Processed snack': { detail: 'Sweets, fried & packaged food', group: 'processed' },
-  Nuts: { detail: 'Nuts & seeds', group: 'nuts' },
-  'Neutral estimate': {
-    detail: 'This photo was not confidently recognized',
-    group: 'neutral',
-  },
-};
-
-function MealViewfinderArt() {
-  const { plateArt } = useTheme().colors;
-  return (
-    <Svg width="100%" height={138} viewBox="0 0 320 138">
-      <Ellipse cx={160} cy={72} rx={94} ry={54} fill={plateArt.shadow} />
-      <Ellipse cx={160} cy={70} rx={82} ry={46} fill={plateArt.plate} />
-      <Polygon points="108,68 130,44 156,56 144,82" fill={plateArt.leafLight} />
-      <Polygon points="122,80 148,66 164,90 132,96" fill={plateArt.leafDark} />
-      <Polygon points="164,40 198,48 182,72" fill={plateArt.grainLight} />
-      <Polygon points="184,58 216,68 192,90" fill={plateArt.grainDark} />
-      <Circle cx={162} cy={78} r={14} fill={plateArt.protein} />
-      <Circle cx={175} cy={88} r={9} fill={plateArt.fruit} />
-      <Circle cx={148} cy={52} r={7} fill={plateArt.garnish} />
-      <Path
-        d="M22 32V16H38M282 16H298V32M298 106V122H282M38 122H22V106"
-        stroke={plateArt.frame}
-        strokeWidth={2.5}
-        strokeLinecap="round"
-        fill="none"
-      />
-    </Svg>
-  );
+export function FoodSheet({ visible, ...props }: Props) {
+  return visible ? <MealPhotoSheet {...props} /> : null;
 }
 
-export function FoodSheet({
-  visible,
+function MealPhotoSheet({
   meals,
   legacyBaseline,
   onClose,
   onLogMeal,
   onEnterManually,
   adapter = defaultFoodScanAdapter,
-}: Props) {
-  const { colors } = useTheme();
+  pickPhoto = pickMealPhoto,
+}: Omit<Props, 'visible'>) {
   const styles = useStyles();
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [progress, setProgress] = useState(0);
-  const [scanned, setScanned] = useState<MealDraft | null>(null);
-  const [scannedAt, setScannedAt] = useState(0);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [correcting, setCorrecting] = useState(false);
-  const [correctionQuery, setCorrectionQuery] = useState('');
-  const [correctionFoods, setCorrectionFoods] = useState<CatalogFood[]>([]);
-  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const mountedRef = useRef(true);
-  const scanSeqRef = useRef(0);
-  const loggedRef = useRef(false);
-
-  const clearTimers = useCallback(() => {
-    timersRef.current.forEach(clearTimeout);
-    timersRef.current = [];
-  }, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      scanSeqRef.current += 1;
-      clearTimers();
-    };
-  }, [clearTimers]);
-
-  useEffect(() => {
-    if (!visible) {
-      scanSeqRef.current += 1;
-      clearTimers();
-    } else {
-      loggedRef.current = false;
-    }
-  }, [clearTimers, visible]);
-
-  const startScan = useCallback(
-    (source: FoodScanSource) => {
-      clearTimers();
-      scanSeqRef.current += 1;
-      const reqId = scanSeqRef.current;
-      loggedRef.current = false;
-      setStatusNotice(null);
-      setPhase('analyzing');
-      setProgress(28);
-
-      timersRef.current.push(
-        setTimeout(() => {
-          if (mountedRef.current && scanSeqRef.current === reqId) {
-            setProgress(72);
-          }
-        }, 120),
-      );
-
-      runFoodScanSafely(adapter, source, { seed: Date.now() + reqId * 31 })
-        .then((outcome) => {
-          if (!mountedRef.current || scanSeqRef.current !== reqId) return;
-          clearTimers();
-
-          if (outcome.status === 'ok') {
-            setScanned(mealDraftFromScan(outcome));
-            setScannedAt(Date.now());
-            setCorrecting(false);
-            setCorrectionQuery('');
-            setCorrectionFoods([]);
-            setStatusNotice(outcome.message ?? null);
-            setProgress(100);
-            setPhase('result');
-            return;
-          }
-
-          if (outcome.status === 'canceled') {
-            setProgress(0);
-            setPhase(scanned ? 'result' : 'idle');
-            return;
-          }
-
-          if (outcome.status === 'permission_denied') {
-            setProgress(0);
-            setStatusNotice(outcome.message);
-            setPhase('permission_denied');
-            return;
-          }
-
-          setProgress(0);
-          setStatusNotice(outcome.message);
-          setPhase('error');
-        })
-        .catch(() => {
-          if (!mountedRef.current || scanSeqRef.current !== reqId) return;
-          clearTimers();
-          setProgress(0);
-          setStatusNotice('Meal scan encountered an error. You can enter the meal by hand instead.');
-          setPhase('error');
-        });
-    },
-    [adapter, clearTimers, scanned],
-  );
-
-  // A wrong scan is fixed by choosing the food, never by editing its attributes.
-  const corrected = buildCorrectedFood(correctionFoods.map((food) => food.id));
-  const draft: MealDraft | null =
-    scanned && corrected ? { source: 'photo', ...corrected } : scanned;
-  const isNeutral = draft?.match === 'neutral';
-  const wasCorrected = draft?.match === 'picked';
-  const impact =
-    draft && phase === 'result'
-      ? previewMealImpact(meals, { ...draft, id: 'preview', at: scannedAt }, legacyBaseline)
-      : null;
-  const attrs = draft?.attrs ?? null;
-
-  const toggleCorrection = (food: CatalogFood) => {
-    setCorrectionFoods((prev) =>
-      prev.some((f) => f.id === food.id)
-        ? prev.filter((f) => f.id !== food.id)
-        : [...prev, food].slice(0, 4),
-    );
-  };
-
-  const estCalories = attrs ? Math.round(360 + attrs.energy * 340) : 0;
-  const estProtein = attrs ? Math.round(12 + attrs.trophicPressure * 24) : 0;
-  const estFiber = attrs ? Math.round(6 + attrs.recovery * 16) : 0;
-  const estPlantPct = attrs ? Math.round(attrs.recovery * 100) : 0;
+  const { colors } = useTheme();
+  const { scan, picking, error, start } = useMealPhotoScan(adapter, pickPhoto);
+  const savedRef = useRef(false);
+  const [showSources, setShowSources] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [panel, setPanel] = useState<'food' | 'nutrition' | null>(null);
+  const [query, setQuery] = useState('');
+  const [foods, setFoods] = useState<CatalogFood[]>([]);
+  const [nutrition, setNutrition] = useState<MealNutrition>();
+  const analyzing = scan.status === 'analyzing';
+  const ids = foods.map((food) => food.id);
+  const correction = buildCorrectedFood(ids);
+  const draft = scan.status === 'review'
+    ? { ...scan.draft, ...correction, confidence: correction ? undefined : scan.draft.confidence, nutrition }
+    : null;
+  const selectPhoto = (source: 'camera' | 'library') => void start(source, () => {
+    setShowSources(false);
+    setPanel(null);
+    setQuery('');
+    setFoods([]);
+    setNutrition(undefined);
+  });
 
   return (
     <BottomSheet
-      visible={visible}
-      title="Scan a meal"
-      subtitle="Take or pick a photo of what you ate. EcoBite recognizes it and adds it to your meal history."
+      visible
+      title={scan.status === 'review' ? 'Review meal' : 'Scan a meal'}
+      closeLabel="History"
       onClose={onClose}
-      disclaimer="Meal photos are recognized on this device and are not uploaded. If the model is unsure, EcoBite logs a neutral estimate that you can correct by choosing the food. These figures are ecological estimates, not nutrition advice."
-      footer={
-        phase === 'result' && draft ? (
-          <Button
-            label="Add to Meal History"
-            trailingIcon={ArrowRightIcon}
-            onPress={() => {
-              if (loggedRef.current) return;
-              loggedRef.current = true;
-              onLogMeal(draft);
-            }}
-          />
-        ) : null
-      }
+      footer={draft ? (
+        <Button
+          label="Save to Meal History"
+          disabled={picking || panel === 'nutrition'}
+          onPress={() => {
+            if (savedRef.current) return;
+            savedRef.current = true;
+            onLogMeal(draft);
+          }}
+        />
+      ) : undefined}
     >
-      {/* Meal Viewfinder Card */}
-      <Card>
-        <MealViewfinderArt />
-        <View style={styles.viewfinderMeta}>
-          <View style={styles.viewfinderTextCol}>
-            <AppText variant="subheading">
-              {phase === 'result'
-                ? wasCorrected
-                  ? 'Food chosen by you'
-                  : isNeutral
-                    ? 'Neutral estimate'
-                    : 'Meal recognized'
-                : 'Meal viewfinder'}
-            </AppText>
-            <AppText variant="caption" tone="secondary">
-              {phase === 'result'
-                ? isNeutral
-                  ? 'The photo stayed on this device'
-                  : 'Recognized on this device'
-                : 'Camera and library photos stay on this device'}
-            </AppText>
-          </View>
-
-          <IconButton
-            icon={CameraShutterIcon}
-            variant="primary"
-            size={50}
-            iconSize={22}
-            onPress={() => startScan('camera')}
-            accessibilityLabel="Take meal photo"
-          />
-        </View>
-      </Card>
-
-      {phase === 'idle' ? (
-        <View style={styles.stack}>
-          <Button
-            label="Pick Meal Photo"
-            onPress={() => startScan('library')}
-            accessibilityHint="Opens your photo library. Recognition runs on this device and the photo is not uploaded."
-          />
-          <Button
-            label="Enter Meal by Hand"
-            variant="secondary"
-            onPress={onEnterManually}
-            accessibilityHint="Type what you ate or choose it from the food list instead of using a photo."
-          />
-        </View>
+      {scan.status !== 'idle' ? (
+        <Image
+          key={scan.photo.uri}
+          accessible
+          accessibilityLabel="Selected meal photo"
+          source={{ uri: scan.photo.uri }}
+          resizeMode="contain"
+          style={styles.photo}
+        />
       ) : null}
-
-      {phase === 'permission_denied' || phase === 'error' ? (
-        <Notice
-          alert
-          tone="warn"
-          title={
-            phase === 'permission_denied'
-              ? 'Camera or Photo Access Needed'
-              : 'Could Not Read Meal Photo'
-          }
-          body={statusNotice ?? 'You can enter the meal by hand instead.'}
-        >
-          <View style={styles.stack}>
-            <Button label="Try Photo Again" onPress={() => startScan('library')} />
-            <Button
-              label="Enter Meal by Hand"
-              variant="secondary"
-              onPress={onEnterManually}
-            />
-          </View>
-        </Notice>
-      ) : null}
-
-      {phase === 'analyzing' ? (
+      {analyzing ? (
         <Card>
-          <View style={styles.rowBetween}>
-            <AppText variant="subheading">Analyzing your meal…</AppText>
-            <AppText variant="numeric" tone="good">
-              {progress}%
-            </AppText>
+          <View style={styles.row} accessible accessibilityState={{ busy: true }}>
+            <ActivityIndicator color={colors.tone.good.fg} />
+            <AppText variant="subheading" accessibilityLiveRegion="polite">Analyzing your meal…</AppText>
           </View>
-          <ProgressBar value={progress} accessibilityLabel="Meal scan progress" />
-          <AppText variant="caption" tone="secondary">
-            Running the on-device food model
-          </AppText>
         </Card>
       ) : null}
-
-      {phase === 'result' && draft && attrs ? (
-        <View style={styles.stack}>
-          {/* Detected Foods Card */}
-          <Card>
-            <View style={styles.rowBetween}>
-              <SectionLabel>
-                {wasCorrected ? 'YOUR CHOICE' : isNeutral ? 'NEUTRAL ESTIMATE' : 'DETECTED FOODS'}
-              </SectionLabel>
-              <Badge
-                tone={isNeutral ? 'neutral' : 'good'}
-                label={wasCorrected ? 'Corrected' : isNeutral ? 'Estimate' : 'On device'}
-              />
-            </View>
-
-            <AppText variant="heading">{draft.name}</AppText>
-            {isNeutral ? (
-              <AppText variant="caption" tone="secondary">
-                {statusNotice ? `${statusNotice} ` : ''}
-                It counts as an average, balanced meal unless you choose the food.
-              </AppText>
-            ) : null}
-
-            {draft.chips.map((chip) => {
-              const meta = CHIP_DESCRIPTIONS[chip] ?? {
-                detail: 'Recognized on this device',
-                group: 'greens' as const,
-              };
-              return (
-                <ListRow
-                  key={chip}
-                  title={chip}
-                  subtitle={meta.detail}
-                  style={styles.foodRow}
-                  leading={
-                    <View style={styles.foodOrb}>
-                      <SproutCrestIcon size={16} color={colors.data.foodGroup[meta.group]} />
-                    </View>
-                  }
-                />
-              );
-            })}
-
-            <Button
-              label={correcting ? 'Hide Food List' : 'Not Right? Choose the Food'}
-              variant="secondary"
-              onPress={() => setCorrecting((prev) => !prev)}
-              accessibilityHint="Pick what this meal really was from the food list."
-            />
-            {correcting ? (
-              <FoodPicker
-                query={correctionQuery}
-                onQueryChange={setCorrectionQuery}
-                selectedIds={correctionFoods.map((food) => food.id)}
-                onToggle={toggleCorrection}
-                inputLabel="Search foods to correct this scan"
-                placeholder="Search foods, e.g. lentil soup"
-              />
-            ) : null}
-          </Card>
-
-          {/* Effect of this meal on the world, on top of the existing history */}
-          <Card>
-            <SectionLabel>ESTIMATED EFFECT ON YOUR WORLD</SectionLabel>
-            <ImpactChips
-              badges={impact?.badges ?? []}
-              emptyLabel={
-                isNeutral
-                  ? 'No noticeable change. Choose the food to count it properly.'
-                  : 'No noticeable change to your world'
-              }
-            />
-            <AppText variant="caption" tone="secondary">
-              Your world eases toward this gradually.
-            </AppText>
-          </Card>
-
-          {/* Key Meal Summary Grid */}
-          <View style={styles.summaryGrid}>
-            <StatTile style={styles.summaryCell} value={`${estCalories} kcal`} label="Est. Energy" />
-            <StatTile style={styles.summaryCell} value={`${estProtein} g`} label="Protein" />
-            <StatTile style={styles.summaryCell} value={`${estFiber} g`} label="Fiber" />
-            <StatTile style={styles.summaryCell} value={`${estPlantPct}%`} label="Recovery Index" />
+      {error ? <Notice alert tone="warn" {...error} /> : null}
+      {scan.status === 'review' && draft ? (
+        <Card>
+          <AppText variant="heading" accessibilityLiveRegion="polite">{draft.name}</AppText>
+          {draft.match === 'neutral' && scan.notice ? <AppText variant="caption" tone="secondary">{scan.notice}</AppText> : null}
+          <SectionLabel>WORLD IMPACT</SectionLabel>
+          <ImpactChips badges={previewMealImpact(meals, { ...draft, id: 'preview', at: scan.at }, legacyBaseline).badges} />
+          <View style={styles.actions}>
+            <Button label="Change food" variant="secondary" size="sm" expanded={panel === 'food'} onPress={() => setPanel(panel === 'food' ? null : 'food')} />
+            <Button label="Edit nutrition" variant="secondary" size="sm" expanded={panel === 'nutrition'} onPress={() => setPanel(panel === 'nutrition' ? null : 'nutrition')} />
           </View>
-
-          <Button
-            label="Scan Another Photo"
-            variant="secondary"
-            onPress={() => startScan('library')}
-          />
+          {panel === 'food' ? (
+            <FoodPicker
+              query={query}
+              onQueryChange={setQuery}
+              selectedIds={ids}
+              onToggle={(food) => setFoods((current) =>
+                current.some((item) => item.id === food.id)
+                  ? current.filter((item) => item.id !== food.id)
+                  : [...current, food].slice(0, MAX_FOODS_PER_MEAL)
+              )}
+              inputLabel="Search foods to correct this scan"
+              placeholder="Search foods"
+            />
+          ) : null}
+          {panel === 'nutrition' ? (
+            <MealNutritionEditor
+              nutrition={nutrition}
+              onCancel={() => setPanel(null)}
+              onSave={(next) => {
+                setNutrition(next);
+                setPanel(null);
+              }}
+            />
+          ) : null}
+        </Card>
+      ) : null}
+      {!analyzing && (scan.status === 'idle' || showSources) ? (
+        <View style={styles.row}>
+          <Button label="Take photo" leadingIcon={CameraShutterIcon} onPress={() => selectPhoto('camera')} disabled={picking} style={styles.source} />
+          <Button label="Choose photo" variant="secondary" onPress={() => selectPhoto('library')} disabled={picking} style={styles.source} />
         </View>
+      ) : null}
+      {scan.status === 'review' ? (
+        <Button label="Change photo" variant="ghost" size="sm" expanded={showSources} onPress={() => setShowSources(!showSources)} />
+      ) : scan.status === 'idle' ? (
+        <Button label="Enter manually" variant="ghost" size="sm" onPress={onEnterManually} disabled={picking} />
+      ) : null}
+      {scan.status === 'idle' ? (
+        <>
+          <Button label="Photo privacy" variant="ghost" size="sm" expanded={showPrivacy} onPress={() => setShowPrivacy(!showPrivacy)} />
+          {showPrivacy ? <AppText variant="caption" tone="secondary">Photos are processed on this device. Only meal details are saved in History.</AppText> : null}
+        </>
       ) : null}
     </BottomSheet>
   );
 }
 
-const useStyles = themedStyles((colors) =>
-  StyleSheet.create({
-    viewfinderMeta: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.md,
-    },
-    viewfinderTextCol: {
-      flex: 1,
-      gap: spacing.xxs,
-    },
-    stack: {
-      gap: spacing.md,
-    },
-    rowBetween: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.sm,
-    },
-    foodRow: {
-      paddingVertical: spacing.xs,
-    },
-    foodOrb: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.surface.inset,
-      borderWidth: borderWidth.hairline,
-      borderColor: colors.border.subtle,
-    },
-    summaryGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: spacing.sm,
-    },
-    summaryCell: {
-      width: '47%',
-      flexGrow: 1,
-    },
-  }),
-);
+const useStyles = themedStyles((colors) => StyleSheet.create({
+  photo: {
+    width: '100%',
+    aspectRatio: 16 / 10,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface.inset,
+  },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  source: { flex: 1, paddingHorizontal: spacing.sm },
+}));

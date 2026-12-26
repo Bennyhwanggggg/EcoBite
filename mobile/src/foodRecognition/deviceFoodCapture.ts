@@ -1,20 +1,17 @@
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
 import { FOOD_MODEL_INPUT } from './preprocess';
 
 export type MealPickResult =
-  | { status: 'ok'; uri: string; width?: number; height?: number }
+  | { status: 'ok'; uri: string; width?: number; height?: number; release?: () => void }
   | { status: 'canceled' }
   | { status: 'permission_denied'; message: string }
   | { status: 'error'; message: string };
 
-const CAMERA_DENIED =
-  'Camera access is turned off. EcoBite recognizes meals on this device and does not upload photos. You can still enter meals by hand.';
-const LIBRARY_DENIED =
-  'Photo library access is turned off. EcoBite recognizes meals on this device and does not upload photos. You can still enter meals by hand.';
-const PICK_FAILED = 'Could not open the camera or photo library. You can enter the meal by hand instead.';
+const CAMERA_DENIED = 'Enable camera access in Settings, or choose a photo from your library.';
+const PICK_FAILED = 'Try opening the camera or photo library again.';
 
 export async function captureMealPhoto(source: 'camera' | 'library'): Promise<MealPickResult> {
   try {
@@ -32,10 +29,6 @@ export async function captureMealPhoto(source: 'camera' | 'library'): Promise<Me
       return pickResult(result, 'camera');
     }
 
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      return { status: 'permission_denied', message: LIBRARY_DENIED };
-    }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       quality: 0.85,
@@ -55,7 +48,11 @@ export async function readMealImageBytes(uri: string): Promise<Uint8Array | null
   if (uri.startsWith('data:')) return decodeDataUri(uri);
   try {
     const prepared = await resizeToModelJpeg(uri);
-    return await readFile(prepared);
+    try {
+      return await readFile(prepared);
+    } finally {
+      deleteCachedPhoto(prepared);
+    }
   } catch {
     try {
       const original = await readFile(uri);
@@ -85,9 +82,20 @@ function pickResult(
   return {
     status: 'ok',
     uri: asset.uri,
+    release: () => deleteCachedPhoto(asset.uri),
     ...(typeof asset.width === 'number' ? { width: asset.width } : {}),
     ...(typeof asset.height === 'number' ? { height: asset.height } : {}),
   };
+}
+
+/** Only remove copies that Expo created inside our own cache. */
+function deleteCachedPhoto(uri: string): void {
+  try {
+    const cache = `${Paths.cache.uri.replace(/\/$/, '')}/`;
+    if (uri.startsWith(cache)) new File(uri).delete();
+  } catch {
+    // A missing or OS-evicted cache file needs no further cleanup.
+  }
 }
 
 async function resizeToModelJpeg(uri: string): Promise<string> {

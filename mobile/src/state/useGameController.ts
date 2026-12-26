@@ -8,13 +8,7 @@ import {
   type FoodScanOutcome,
   type FoodScanSource,
 } from '../adapters/foodScanAdapter';
-import {
-  defaultHealthSyncAdapter,
-  runHealthSyncSafely,
-  type HealthActivityCategoryId,
-  type HealthSyncAdapter,
-  type HealthSyncOutcome,
-} from '../adapters/healthSyncAdapter';
+import { activeMinutesToday, sanitizeWorkouts, type Workout, type WorkoutSource } from '../activity/workouts';
 import { mergeAttributes } from '../attributes/merge';
 import type { AttributeVector } from '../attributes/types';
 import { DEFAULT_ATTRIBUTES, PREVIEW_SHOWCASE_ATTRIBUTES } from '../attributes/types';
@@ -60,6 +54,7 @@ import {
   replaceMealFood,
 } from '../meals/mealModel';
 import { mealDraftFromScan } from '../meals/scanMeal';
+import { sanitizeMealNutrition, type MealNutrition } from '../meals/nutrition';
 import type { LegacyBaseline, MealDraft, MealRecord } from '../meals/types';
 import {
   AUTOSAVE_INTERVAL_MS,
@@ -138,7 +133,6 @@ const HEALTH_BOOST_BLEND = 0.27;
 export type GameControllerOptions = {
   bridgeRef: RefObject<WorldBridgeHandle | null>;
   foodScanAdapter?: FoodScanAdapter;
-  healthSyncAdapter?: HealthSyncAdapter;
 };
 
 /** World callout keys remembered so a snapshot that repeats them is not logged twice. */
@@ -163,7 +157,6 @@ function sanitizeSettingsInput(next: Partial<AppSettings> | null | undefined, fa
 export function useGameController({
   bridgeRef,
   foodScanAdapter = defaultFoodScanAdapter,
-  healthSyncAdapter = defaultHealthSyncAdapter,
 }: GameControllerOptions) {
   const saveRef = useRef<ShellSave>(createEmptyShellSave());
   const phaseRef = useRef<GamePhase>('loading');
@@ -199,6 +192,7 @@ export function useGameController({
   const [hasSavedWorld, setHasSavedWorld] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [meals, setMeals] = useState<MealRecord[]>([]);
+  const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [legacyBaseline, setLegacyBaseline] = useState<LegacyBaseline | null>(null);
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS });
   const [sheet, setSheetState] = useState<SheetId | null>(null);
@@ -814,6 +808,7 @@ export function useGameController({
         setHasSavedWorld(Boolean(loaded.session || loaded.onboardingComplete));
         setEventLogState(restoredLog);
         setMeals(loaded.meals);
+        setWorkouts(loaded.workouts ?? []);
         setLegacyBaseline(loaded.legacyBaseline);
         setSettings(loaded.settings);
         setTourStep(loaded.tourStep);
@@ -1186,6 +1181,19 @@ export function useGameController({
     [commitMeals],
   );
 
+  const editMealNutrition = useCallback(
+    (mealId: string, nutrition: MealNutrition | undefined) => {
+      if (!saveRef.current.meals.some((meal) => meal.id === mealId)) return;
+      const clean = sanitizeMealNutrition(nutrition);
+      const nextMeals = saveRef.current.meals.map((meal) =>
+        meal.id === mealId ? { ...meal, nutrition: clean } : meal,
+      );
+      if (mountedRef.current) setMeals(nextMeals);
+      persist({ meals: nextMeals }).catch(() => undefined);
+    },
+    [persist],
+  );
+
   /** A health event lifts the world for a while; meals still decide where it settles. */
   const applyHealthBoost = useCallback(
     (attrs: AttributeVector) => {
@@ -1195,6 +1203,32 @@ export function useGameController({
     },
     [applyEnvironment],
   );
+
+  const logWorkouts = useCallback((entries: readonly Workout[]) => {
+    const now = Date.now();
+    const previous = saveRef.current.workouts ?? [];
+    const next = sanitizeWorkouts([...previous, ...entries], now);
+    const minutesGained = Math.min(60, activeMinutesToday(next, now)) -
+      Math.min(60, activeMinutesToday(previous, now));
+    if (mountedRef.current) setWorkouts(next);
+    persist({ workouts: next }).catch(() => undefined);
+    if (minutesGained > 0.01) {
+      const target = deriveTarget(now);
+      applyHealthBoost({ ...target, energy: target.energy + (1 - target.energy) * minutesGained / 60 });
+    }
+  }, [applyHealthBoost, deriveTarget, persist]);
+
+  const removeWorkout = useCallback((source: WorkoutSource, id: string) => {
+    const next = (saveRef.current.workouts ?? []).filter((workout) => workout.source !== source || workout.id !== id);
+    if (mountedRef.current) setWorkouts(next);
+    persist({ workouts: next }).catch(() => undefined);
+  }, [persist]);
+
+  const clearImportedWorkouts = useCallback(() => {
+    const next = (saveRef.current.workouts ?? []).filter((workout) => workout.source === 'manual');
+    if (mountedRef.current) setWorkouts(next);
+    persist({ workouts: next }).catch(() => undefined);
+  }, [persist]);
 
   const scanFood = useCallback(
     async (
@@ -1208,21 +1242,6 @@ export function useGameController({
       return outcome;
     },
     [foodScanAdapter, logMeal],
-  );
-
-  const syncHealth = useCallback(
-    async (options?: {
-      seed?: number;
-      category?: HealthActivityCategoryId;
-      autoApply?: boolean;
-    }): Promise<HealthSyncOutcome> => {
-      const outcome = await runHealthSyncSafely(healthSyncAdapter, options);
-      if (outcome.status === 'ok' && options?.autoApply) {
-        applyHealthBoost(outcome.metrics.attributes);
-      }
-      return outcome;
-    },
-    [applyHealthBoost, healthSyncAdapter],
   );
 
   const updateSettings = useCallback(
@@ -1321,6 +1340,7 @@ export function useGameController({
       setAutosavedWhisper(false);
       setActiveBiome(null);
       setMeals(empty.meals);
+      setWorkouts([]);
       setLegacyBaseline(null);
       setSettings(empty.settings);
       setInsights(null);
@@ -1372,6 +1392,7 @@ export function useGameController({
     hasSavedWorld,
     tourStep,
     meals,
+    workouts,
     legacyBaseline,
     settings,
     sheet,
@@ -1412,10 +1433,13 @@ export function useGameController({
     replayTour,
     logMeal,
     correctMeal,
+    editMealNutrition,
     removeMeal,
     applyHealthBoost,
+    logWorkouts,
+    removeWorkout,
+    clearImportedWorkouts,
     scanFood,
-    syncHealth,
     updateSettings,
     resetWorld,
   };

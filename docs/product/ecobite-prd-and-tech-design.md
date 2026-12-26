@@ -69,7 +69,7 @@ Open app (resume one save) → See living sphere patch → Change diet / mock at
   → Open Insights (counts, areas, charts) → Keep playing (autosave)
 ```
 
-1. **Inputs** — **meal history** (each meal added by **Food photo** scan or **manual entry**) + **Health / exercise** entry (MVP: simulated). Players never set diet or environment values directly (product decision 2026-12-06).  
+1. **Inputs** — **meal history** (each meal added by **Food photo** scan or **manual entry**) + **Activity** (manual workouts or Apple Health and Health Connect sync). Players never set diet or environment values directly (product decision 2026-12-06).
 2. **Simulation** — attributes → habitat pressures + resource availability → agent/population dynamics.  
 3. **Presentation** — animated glTF entities on sphere surface; land cover morphs (forest, dirt, water, lava).  
 4. **Insights** — detailed counts, areas, growth charts.  
@@ -106,7 +106,7 @@ The world must feel **rich**, not a single sparse meadow. Expand reasonably for 
 | P0-1 | **Onboarding** | Title → short tour (move camera, log a meal, open insights) → free play. Skippable after first step. |
 | P0-2 | **Meal history drives the world** | No direct diet or attribute controls. Meals are logged by photo scan or manual entry (fully on device); the diet screen is a history of meal records with each meal's effect on the environment; attribute targets are derived only from that history (recency-weighted, ≥5 food groups behind the food profiles) and update ≤1s after a meal is logged, with the world easing toward them. |
 | P0-3 | **Food photo surface (mock)** | Visible entry point (button/sheet). On use: pick/capture image **or** skip to “analyze”; **does not run a real model** — generates **random attribute numbers**; applies to sim; shows fake “detected” chips so UX is real. |
-| P0-4 | **Health / exercise surface (mock)** | Visible entry point. On use: **no real Health permission required in MVP** (or soft “Connect later”); generates **random exercise-derived attributes**; applies to sim. Copy states values are simulated until Health ships. |
+| P0-4 | **Activity** | A workout log with manual entry or read-only import from Apple Health and Health Connect. Newly logged active minutes produce a temporary energy lift. |
 | P0-5 | **Sphere world + camera** | Large sphere; visible patch nearly flat; touch orbit/pan/zoom constrained to surface patch; no seeing whole planet by default. |
 | P0-6 | **Diverse living scene** | At least flora + water + dirt + lava presence + ≥6 distinct animal types from the content table, all low-poly, with idle+move (eat where applicable). |
 | P0-7 | **Full ecosystem sim** | Animals eat plants; predators eat prey; **reproduction and decline**; cascading population/land effects when diet/attributes change. Visible within a few minutes of play. |
@@ -121,7 +121,6 @@ The world must feel **rich**, not a single sparse meadow. Expand reasonably for 
 | ID | Feature | Notes |
 |---|---|---|
 | P1-1 | **On-device food model** | Replace random generator: photo → attributes (macros / food-group proxies / eco scores). Same attribute schema as MVP mock. |
-| P1-2 | **Health integration** | Apple HealthKit + Android Health Connect (or Google Fit where needed): exercise/activity → attributes → same sim drivers. |
 | P1-3 | **Perf & content pack** | More species variants, better LODs, richer lava/water VFX |
 | P1-4 | **Educator presentation mode** | Larger type, locked scenario |
 
@@ -146,7 +145,7 @@ Example attribute vector *(tune in data files)*:
 | `trophicPressure` | Hunting / livestock proxy → predator/prey balance |
 | `pollution` | Water clarity, flower density, lava/“scar” growth |
 | `recovery` | Restoration bias (plant-forward / exercise wellness framing) |
-| `energy` | Activity from Health (post-MVP); mock random in MVP |
+| `energy` | Temporary effect from newly logged workout minutes |
 
 **MVP sources**
 
@@ -263,7 +262,7 @@ flowchart LR
 | World | Full-bleed sphere patch; animated life; FABs: Meals, Food, Health, Insights |
 | Meals | Bottom sheet; meal history (what, when, photo scan or manual entry) with each meal's effect on the environment; add by photo scan or manual entry; correct a meal by choosing the food; no sliders or presets |
 | Food (mock) | Capture/upload → “analyzing” → random attributes chips → Apply |
-| Health (mock) | “Exercise influence” → random attributes → Apply; note: simulated until Health ships |
+| Activity | Log a workout or sync from Apple Health or Health Connect. Review active minutes and optional active calories. |
 | Insights | Counts, areas, growth charts, cause log |
 | Settings | Audio, reduce motion, disclaimer, credits |
 
@@ -325,7 +324,7 @@ flowchart LR
 | Piece | Approach |
 |---|---|
 | Food ML | On-device (TFLite / Core ML / MediaPipe-class) or small on-device classifier; output → `AttributeVector` |
-| Health | iOS HealthKit; Android Health Connect; map steps/workouts → `energy` / `recovery` attributes |
+| Activity | Read workouts and available active calories from iOS HealthKit and Android Health Connect. Map workout minutes to a temporary `energy` effect. |
 | Permissions | Request only when user enables real mode (P1), not for MVP mock |
 | Privacy | On-device preferred for photos; no upload in default design |
 
