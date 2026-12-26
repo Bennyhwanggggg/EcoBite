@@ -48,6 +48,7 @@ export type PopulationVisual = {
 export type VisualCarcass = {
   id: string;
   speciesId: string;
+  hunterId?: string;
   x: number;
   y: number;
   z: number;

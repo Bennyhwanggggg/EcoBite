@@ -1135,12 +1135,15 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
       const fox = await watch(hunt!.predatorId, 0.3);
       if (fox.entity?.state === 'hunt' && fox.card?.behaviorLabel === 'Hunting') {
         seen.hunting = true;
-        cardSaidHunting = cardSaidHunting || fox.cardText.includes('Hunting');
+        cardSaidHunting = cardSaidHunting || fox.cardText.includes('Hunting Wild Rabbit');
         expect(fox.entity.targetEntityId).toBe(hunt!.preyId);
       }
       const rabbit = await watch(hunt!.preyId, 0);
       if (!rabbit.entity) break;
-      if (rabbit.entity.state === 'flee' && rabbit.card?.behaviorLabel === 'Fleeing') seen.fleeing = true;
+      if (rabbit.entity.state === 'flee' && rabbit.card?.behaviorLabel === 'Fleeing') {
+        seen.fleeing = true;
+        expect(rabbit.cardText).toContain('Fleeing from Red Fox');
+      }
       // Being chased is not being hurt.
       expect(rabbit.entity.health).toBe(1);
     }
@@ -1159,7 +1162,7 @@ describe('Journey 7 & Full Embedded WorldWebView Runtime Journeys (430x932 Mobil
     }
     expect(eating, 'the fox caught the frog').not.toBeNull();
     expect(eating!.card?.behaviorLabel).toBe('Eating');
-    expect(eating!.cardText).toContain('Eating');
+    expect(eating!.cardText).toContain('Eating Pond Frog');
     expect(eating!.carcasses).toContain(`carcass-${kill!.preyId}`);
     // The kill is drawn, lying where it fell.
     expect(eating!.drawnCarcasses).toEqual([{ speciesId: 'frog', action: 'dying' }]);

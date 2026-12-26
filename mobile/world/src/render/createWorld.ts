@@ -9,6 +9,7 @@ import {
 } from './cameraControls';
 import {
   createCreatureInspector,
+  describeCreatureEncounter,
   type CreatureInspectorHandle,
 } from './creatureInspector';
 import {
@@ -307,6 +308,7 @@ export function createWorld(
     camera,
     animals,
     getMode: () => mode,
+    describeEncounter: (id) => describeCreatureEncounter(lastSnapshot, id),
     sphereRadius,
   });
   localRoot.add(inspector.ringGroup);

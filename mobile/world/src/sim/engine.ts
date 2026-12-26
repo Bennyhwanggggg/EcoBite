@@ -1890,6 +1890,7 @@ export function step(session: GameSession): GameSession {
                 newCarcasses.push({
                   id: `carcass-${prey.id}`,
                   speciesId: prey.speciesId,
+                  hunterId: prev.id,
                   x: prey.position.x,
                   y: prey.position.y,
                   z: prey.position.z,

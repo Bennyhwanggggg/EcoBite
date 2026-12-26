@@ -120,9 +120,8 @@ export type SimCarry = {
 };
 
 /**
- * What the renderer and the inspector read from an animal. Timers, target ids, thirst,
- * stamina and the rest stay in the worker. `activity` is the one behaviour field the
- * pose uses, so it rides along when a species sets it.
+ * What the renderer and the inspector read from an animal. The inspector gets the
+ * other animal's id during hunts and flight. Timers and stamina stay in the worker.
  */
 export type VisualAnimal = {
   id: string;
@@ -143,6 +142,8 @@ export type VisualAnimal = {
   bankRad?: number;
   turnRate?: number;
   activity?: string;
+  targetEntityId?: string;
+  threatId?: string;
 };
 
 export type SimCommandResult = {
@@ -231,6 +232,7 @@ function visualCarcass(raw: Record<string, unknown>): VisualCarcass {
   return {
     id: typeof raw.id === 'string' ? raw.id : '',
     speciesId: typeof raw.speciesId === 'string' ? raw.speciesId : '',
+    ...(typeof raw.hunterId === 'string' ? { hunterId: raw.hunterId } : {}),
     x: numberOrZero(raw.x),
     y: numberOrZero(raw.y),
     z: numberOrZero(raw.z),
@@ -272,6 +274,8 @@ export function visualAnimal(entity: AnimalEntity): VisualAnimal {
     ...(entity.bankRad !== undefined ? { bankRad: entity.bankRad } : {}),
     ...(entity.turnRate !== undefined ? { turnRate: entity.turnRate } : {}),
     ...(typeof activity === 'string' ? { activity } : {}),
+    ...(entity.state === 'hunt' && entity.targetEntityId ? { targetEntityId: entity.targetEntityId } : {}),
+    ...(entity.state === 'flee' && entity.threatId ? { threatId: entity.threatId } : {}),
   };
 }
 

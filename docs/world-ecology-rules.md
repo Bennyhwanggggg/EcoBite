@@ -229,6 +229,7 @@ Populations say how many. This section says what the animals do about food: who 
 - **How a hunt ends.** By a catch. By escape: the prey gets beyond 1.25 sensing ranges, or goes where the hunter cannot follow (a frog into water, a bird into the air). By tiring: the hunter has spent its sprint and is no longer gaining. By time: no hunt lasts longer than the species' limit. Or because the prey species fell to its refuge count meanwhile. After any of these but a catch, the hunter rests before it hunts again.
 - **The catch.** Damage is done only when the hunter's reach touches the prey's body, exactly as before. A kill is eaten where it fell: the hunter stays on it for 5 to 12 seconds, longer for a carcass that is large beside it, and takes the meal (0.74 of a full stomach) evenly over that time. What is left of the kill lies there until it is eaten. A bite that wounds without killing (a wolf on a deer) is worth 0.18 and the chase goes on against a slower animal.
 - **Away mid-hunt.** A chase goes on through a pause of under ten minutes, with the hunter and its prey where they were. Ten minutes or more is time away, which ends every chase and flight. A hunter that was eating keeps the rest of its meal either way.
+- **Watching a hunt.** Tap a creature to see which animal it is hunting, fleeing from, or eating, along with its live health and satiety.
 
 | Hunter | Hunts at satiety | Sensing range | Longest hunt | Rest after a miss | Strike |
 | --- | --- | --- | --- | --- | --- |
