@@ -6,6 +6,12 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 
 ---
 
+## 2026-12-26 — Improve meal scanning, add real Activity workouts, and show wildlife encounters (56 files) (PR #80)
+
+- **What:** Improve meal scanning, add real Activity workouts, and show wildlife encounters (56 files)
+- **Why:** Show the selected meal photo during on-device analysis and review. Save meals to History and let players edit nutrition without keeping a permanent photo copy.
+- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (50), docs (4), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
+
 ## 2026-12-14 — Start hunting gradually when a world is opened, and hold a migrant back after a kill (15 files) (PR #79)
 
 - **What:** Start hunting gradually when a world is opened, and hold a migrant back after a kill (15 files)
@@ -299,10 +305,4 @@ Maintained primarily by the post-merge agent-context GitHub Action. Humans may e
 - **What:** Add safe Terraform cloud scaffold (11 files)
 - **Why:** Add an empty-by-default Terraform root under `infra/terraform` with GitHub provider wiring and optional management for non-secret GitHub Actions repository variables.
 - **Keep in mind:** Touched components: shared/docs. Top path buckets: infra (10), docs (1). Re-read AGENTS.md index + component notes before follow-up work.
-
-## 2026-12-01 — Add one-command local mobile start (9 files) (PR #25)
-
-- **What:** Add one-command local mobile start (9 files)
-- **Why:** Add root `npm start` that bootstraps missing `mobile/` dependencies and delegates to the existing Expo mobile startup path.
-- **Keep in mind:** Touched components: mobile. Top path buckets: mobile (5), README.md (1), docs (1), package.json (1), scripts (1). Re-read AGENTS.md index + component notes before follow-up work.
 

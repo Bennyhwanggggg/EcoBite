@@ -35,6 +35,7 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 ## Recent landings
 
 <!-- agent-context:recent:start -->
+- **2026-12-26** — Improve meal scanning, add real Activity workouts, and show wildlife encounters (56 files) (PR #80). Touched components: mobile. Top path buckets: mobile (50), docs (4), AGENTS.md (1), principles (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-14** — Start hunting gradually when a world is opened, and hold a migrant back after a kill (15 files) (PR #79). Touched components: mobile. Top path buckets: mobile (13), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-14** — Add thirteen land animals to the world as breeding pairs (54 files) (PR #59). Touched components: mobile. Top path buckets: mobile (50), docs (4). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Show what is new in the Journal, end the tour on it, and keep Recovery for what the player ate (19 files) (PR #78). Touched components: mobile. Top path buckets: mobile (17), docs (2). Re-read AGENTS.md index + component notes before follow-up work.
@@ -46,5 +47,4 @@ Path conventions once scaffolded (preferred): shell screens separate from `scene
 - **2026-12-13** — Pan the frame gate once around an aged globe (1 files) (PR #66). Touched components: mobile. Top path buckets: mobile (1). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Draw a herd with one instanced mesh per shared part (3 files) (PR #68). Touched components: mobile. Top path buckets: mobile (3). Re-read AGENTS.md index + component notes before follow-up work.
 - **2026-12-13** — Keep the creature inspector card whole on screen at every edge (5 files) (PR #64). Touched components: mobile. Top path buckets: mobile (5). Re-read AGENTS.md index + component notes before follow-up work.
-- **2026-12-13** — Add the Journal: weekly goals, milestones, ranks and a field guide (45 files) (PR #73). Touched components: mobile. Top path buckets: mobile (41), docs (3), AGENTS.md (1). Re-read AGENTS.md index + component notes before follow-up work.
 <!-- agent-context:recent:end -->
