@@ -249,6 +249,9 @@ export function buildReactNativeMockModule(
     TextInput,
     ScrollView,
     Modal,
+    ActivityIndicator: () => React.createElement('div', { role: 'progressbar' }),
+    Image: ({ source, accessibilityLabel }: { source: { uri: string }; accessibilityLabel: string }) =>
+      React.createElement('img', { src: source.uri, alt: accessibilityLabel, 'aria-label': accessibilityLabel }),
     StyleSheet: {
       create: <T extends Record<string, unknown>>(styles: T): T => styles,
       absoluteFill: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },

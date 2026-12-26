@@ -12,6 +12,7 @@ import {
   type InsightsSnapshot,
 } from '../bridge/messages';
 import { createEmptyEventLog, sanitizeEventLog } from '../events/eventLog';
+import { sanitizeWorkouts } from '../activity/workouts';
 import {
   legacyBaselineFromAttributes,
   sanitizeLegacyBaseline,
@@ -399,6 +400,7 @@ export function coerceShellSave(raw: unknown, nowMs = Date.now()): ShellSave | n
       tourStep: rawTourStep,
       settings: sanitizeSettings(raw.settings),
       meals: mealEra ? sanitizeMealRecords(raw.meals, safeNow) : [],
+      ...(Array.isArray(raw.workouts) ? { workouts: sanitizeWorkouts(raw.workouts, safeNow) } : {}),
       legacyBaseline: mealEra
         ? sanitizeLegacyBaseline(raw.legacyBaseline, safeNow)
         : migrateLegacyBaseline(raw.diet, session, safeNow),

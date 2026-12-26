@@ -6,6 +6,7 @@ import type {
 } from '../bridge/messages';
 import type { EventLog } from '../events/eventLog';
 import type { LegacyBaseline, MealRecord } from '../meals/types';
+import type { Workout } from '../activity/workouts';
 
 export type AppSettings = {
   audioEnabled: boolean;
@@ -35,6 +36,7 @@ export type ShellSave = {
   settings: AppSettings;
   /** Logged meals, oldest first. The only input to the environment attributes. */
   meals: MealRecord[];
+  workouts?: Workout[];
   /** World carried over from a save made before meal history. Fades out. */
   legacyBaseline: LegacyBaseline | null;
   session: GameSessionSnapshot | null;

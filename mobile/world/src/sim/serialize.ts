@@ -436,6 +436,7 @@ function sanitizeCarcasses(raw: unknown, terrain: TerrainGrid): Carcass[] {
     out.push({
       id: typeof c.id === 'string' && c.id.length > 0 ? c.id : `carcass-${out.length + 1}`,
       speciesId: c.speciesId,
+      ...(typeof c.hunterId === 'string' && c.hunterId.length <= 128 ? { hunterId: c.hunterId } : {}),
       x: wrapSimCoord(c.x, terrain.patchSize),
       y: isFiniteNumber(c.y) ? c.y : 0,
       z: wrapSimCoord(c.z, terrain.patchSize),

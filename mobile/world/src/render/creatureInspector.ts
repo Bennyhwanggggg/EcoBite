@@ -7,7 +7,7 @@ import {
   getSpeciesLifeHistory,
   type SatietyBand,
 } from '../sim/lifeHistory';
-import type { AnimalSpeciesId } from '../sim/species';
+import { isAnimalSpecies, type AnimalSpeciesId } from '../sim/species';
 import type { AnimalAgent, AnimalSystem } from './animals';
 import type { CameraMode } from './cameraControls';
 import { CAMERA_TUNING } from './cameraTuning';
@@ -19,6 +19,7 @@ import {
   type ColorScheme,
 } from '../ui/worldTheme';
 import { WORLD } from './palette';
+import type { WorldVisualSnapshot } from './simAdapter';
 
 /**
  * Maximum pointer travel in CSS pixels for a quick tap. The camera uses the same slop,
@@ -165,6 +166,7 @@ export type InspectorCardViewModel = {
   displayName: string;
   trophicLabel: string;
   behaviorLabel: string;
+  encounterLabel?: string;
   healthPercent: number;
   satietyPercent: number;
   satietyBand: SatietyBand;
@@ -350,6 +352,7 @@ export function buildInspectorViewModel(options: {
   viewportWidth: number;
   viewportHeight: number;
   sphereRadius?: number;
+  encounterLabel?: string;
 }): InspectorCardViewModel {
   const {
     agent,
@@ -426,6 +429,7 @@ export function buildInspectorViewModel(options: {
       speedMag,
       agent.bio.activity,
     ),
+    encounterLabel: options.encounterLabel,
     healthPercent: Math.round(health * 100),
     satietyPercent: Math.round(satiety * 100),
     satietyBand: classifySatietyBand(hunger),
@@ -440,6 +444,25 @@ export function buildInspectorViewModel(options: {
     visibleOnScreen: inFrustum,
     occludedBehindGlobe,
   };
+}
+
+/** Explain an observed action using the other animal in the same live snapshot. */
+export function describeCreatureEncounter(snapshot: WorldVisualSnapshot, id: string): string | undefined {
+  const animal = snapshot.entities?.find((entity) => entity.id === id);
+  if (!animal) return undefined;
+
+  if (animal.state === 'eat' && animal.activity === 'feeding') {
+    const meal = snapshot.carcasses?.find((carcass) => carcass.hunterId === id);
+    return meal && isAnimalSpecies(meal.speciesId)
+      ? `Eating ${getSpeciesLifeHistory(meal.speciesId).displayName}`
+      : undefined;
+  }
+
+  const otherId = animal.state === 'hunt' ? animal.targetEntityId : animal.state === 'flee' ? animal.threatId : null;
+  const other = otherId ? snapshot.entities?.find((entity) => entity.id === otherId) : undefined;
+  if (!other) return undefined;
+  const name = getSpeciesLifeHistory(other.speciesId).displayName;
+  return animal.state === 'hunt' ? `Hunting ${name}` : `Fleeing from ${name}`;
 }
 
 /** Widest the card is drawn, border and padding included. Narrow screens get less. */
@@ -715,6 +738,7 @@ export function createCreatureInspector(options: {
   camera: THREE.PerspectiveCamera;
   animals: AnimalSystem;
   getMode: () => CameraMode;
+  describeEncounter?: (entityId: string) => string | undefined;
   sphereRadius?: number;
 }): CreatureInspectorHandle {
   const {
@@ -917,7 +941,7 @@ export function createCreatureInspector(options: {
     cardEl.setAttribute('data-hidden', 'false');
     if (nameEl) nameEl.textContent = vm.displayName;
     if (subTextEl) {
-      subTextEl.textContent = `${vm.behaviorLabel} · ${vm.trophicLabel}`;
+      subTextEl.textContent = vm.encounterLabel ?? `${vm.behaviorLabel} · ${vm.trophicLabel}`;
     }
 
     const healthFill =
@@ -1012,6 +1036,7 @@ export function createCreatureInspector(options: {
       viewportWidth: rect.width,
       viewportHeight: rect.height,
       sphereRadius,
+      encounterLabel: options.describeEncounter?.(selectedEntityId),
     });
     lastViewModel = vm;
 

@@ -2,11 +2,13 @@
 import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { FoodScanAdapter } from '../../adapters/foodScanAdapter';
-import type { HealthSyncAdapter } from '../../adapters/healthSyncAdapter';
+import type { FoodScanAdapter, FoodScanOutcome } from '../../adapters/foodScanAdapter';
+import type { Workout } from '../../activity/workouts';
+import type { WorkoutSyncResult } from '../../adapters/workoutSync';
 import { dietToAttributes } from '../../attributes/diet';
 import { DEFAULT_DIET, DIET_PRESETS } from '../../attributes/types';
 import type { ShellToWorldMessage, WorldToShellMessage } from '../../bridge/messages';
+import type { MealPickResult } from '../../foodRecognition/deviceFoodCapture';
 import { attributesForFoodClass, unrecognizedMealAttributes } from '../../foodRecognition/classMap';
 import {
   deriveEnvironmentAttributes,
@@ -71,7 +73,7 @@ const { ThemeProvider } = await import('../../theme/ThemeProvider');
 const { THEME_PREFERENCE_KEY } = await import('../../persistence/themePreference');
 const { themes } = await import('../../theme');
 const { FoodSheet } = await import('../../ui/sheets/FoodSheet');
-const { HealthSheet } = await import('../../ui/sheets/HealthSheet');
+const { ActivitySheet } = await import('../../ui/sheets/ActivitySheet');
 
 function buildMatureInsightsSnapshot(simTime = 360) {
   return {
@@ -602,9 +604,10 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
 
     // 1. The dock opens a meal history, not diet controls. Nothing here sets attributes directly.
     expect(app.findByLabel('Diet')).toBeNull();
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
+    expect(await app.pressByLabel('World summary')).toBe(true);
     const emptyText = app.getTextContent();
-    expect(emptyText).toContain('MEAL HISTORY');
+    expect(emptyText).toContain('Meal history');
     expect(emptyText).toContain('No meals yet');
     expect(emptyText).toContain('YOUR WORLD FROM RECENT MEALS');
     expect(emptyText).toContain('neutral, balanced starting point');
@@ -631,12 +634,14 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Add Meal')).toBe(true);
 
     let text = app.getTextContent();
-    expect(text).toContain('MEAL HISTORY');
+    expect(text).toContain('Meal history');
     expect(text).toContain('grilled chicken with rice and a side salad');
     expect(text).toContain('Manual entry');
     expect(text).toContain('Counted as Chicken & Poultry + Rice + Greek Salad');
     expect(text).toContain('Today, ');
-    expect(text).toContain('EFFECT ON YOUR WORLD');
+    expect(text).toContain('WORLD IMPACT');
+    expect(await app.pressByLabel('World summary')).toBe(true);
+    text = app.getTextContent();
     expect(text).toContain('From 1 meal in the last 14 days');
     expect(text).not.toContain('No meals yet');
 
@@ -657,9 +662,13 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     // 4. Unknown words fall back to a neutral estimate that barely moves the world...
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'zzz qqq 🛸')).toBe(true);
-    expect(app.getTextContent()).toContain('Nothing in the food list matches');
+    expect(app.getTextContent()).toContain('No match. Choose a food or save a neutral estimate.');
     expect(await app.pressByLabel('Add Meal')).toBe(true);
-    expect(app.getTextContent()).toContain('Counted as a neutral estimate (an average, balanced meal)');
+    expect(app.getTextContent()).toContain('Counted as a neutral estimate');
+
+    expect(await app.pressByLabel('Edit nutrition for zzz qqq 🛸')).toBe(true);
+    expect(await app.changeTextByLabel('Protein (g)', '12.5')).toBe(true);
+    expect(await app.pressByLabel('Save nutrition')).toBe(true);
 
     // 5. ...and is corrected by choosing the food, never by editing attributes.
     expect(await app.pressByLabel('Change food for zzz qqq 🛸')).toBe(true);
@@ -678,6 +687,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.getTextContent()).toContain('Tap again to remove');
     expect(await app.pressByLabel('Confirm remove steak')).toBe(true);
     expect(app.findByLabel('Remove steak')).toBeNull();
+    expect(await app.pressByLabel('World summary')).toBe(true);
     expect(app.getTextContent()).toContain('From 2 meals in the last 14 days');
 
     // Every change eased the world toward the re-derived target: 3 logs + 1 correction + 1 removal.
@@ -698,6 +708,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       'zzz qqq 🛸',
     ]);
     expect(saved?.meals.map((meal) => meal.match)).toEqual(['text', 'picked']);
+    expect(saved?.meals[1]?.nutrition).toEqual({ proteinG: 12.5 });
     expect(saved?.meals.every((meal) => meal.source === 'manual')).toBe(true);
     const lastMsg = msgs[msgs.length - 1]!;
     const expected = deriveEnvironmentAttributes(saved!.meals, Date.now(), saved!.legacyBaseline);
@@ -711,13 +722,30 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     // 7. A health event is a short lift: the world gets the impulse, then the meal-derived target again.
     expect(await app.pressByLabel('Close')).toBe(true);
     webViewCtrl.injectedScripts.length = 0;
-    expect(await app.pressByLabel('Health Sync')).toBe(true);
-    expect(await app.pressByLabel('Apply to Today')).toBe(true);
+    expect(await app.pressByLabel('Activity')).toBe(true);
+    expect(await app.pressByLabel('Log workout')).toBe(true);
+    expect(await app.pressByLabel('Choose activity')).toBe(true);
+    expect(await app.pressByLabel('Brisk walk')).toBe(true);
+    expect(await app.changeTextByLabel('Duration (minutes)', '30')).toBe(true);
+    expect(await app.pressByLabel('Estimate calories')).toBe(true);
+    expect(await app.changeTextByLabel('Body weight (kg)', '70')).toBe(true);
+    expect(app.getTextContent()).toContain('133 active kcal');
+    expect(await app.pressByLabel('Save workout')).toBe(true);
+    expect(app.getTextContent()).toContain('30 min');
     const healthMsgs = attributeMessages();
     expect(healthMsgs.map((m) => (m.type === 'shell:setAttributes' ? m.source : null))).toEqual([
       'health',
       'diet',
     ]);
+    const lift = healthMsgs[0]!;
+    if (lift.type === 'shell:setAttributes' && lastMsg.type === 'shell:setAttributes') {
+      expect(lift.attributes.energy).toBeGreaterThan(lastMsg.attributes.energy);
+      expect(lift.attributes.recovery).toBeCloseTo(lastMsg.attributes.recovery, 3);
+    }
+    await flushAutosaveQueue();
+    expect((await loadShellSave())?.workouts).toMatchObject([{
+      activity: 'walk', activeCalories: 133, minutes: 30, source: 'manual',
+    }]);
     const settle = healthMsgs[1]!;
     if (settle.type === 'shell:setAttributes' && lastMsg.type === 'shell:setAttributes') {
       for (const [key, value] of Object.entries(lastMsg.attributes)) {
@@ -729,221 +757,145 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await app.unmount();
   });
 
-  it('Journey 4: Photo Scan Journey (Permission Denied -> Canceled Picker -> Corrupt/Error -> Recognized -> Wrong Scan Corrected by Choosing the Food -> Logged)', async () => {
-    let mode: 'denied' | 'canceled' | 'error' | 'ok' | 'unsure' = 'denied';
+  it('Journey 4: waits for a chosen photo, previews the scan, and saves the reviewed meal once', async () => {
+    let mode: 'denied' | 'canceled' | 'error' | 'unsure' | 'ok' = 'denied';
     const steak = attributesForFoodClass('steak')!;
-    const controlledFoodAdapter: FoodScanAdapter = {
-      captureCamera: async () => ({
-        status: 'permission_denied',
-        source: 'camera',
-        message: 'Camera access was denied in iOS Settings.',
-      }),
-      pickFromLibrary: async () => {
-        if (mode === 'canceled') {
-          return { status: 'canceled', source: 'library' };
-        }
-        if (mode === 'error') {
-          throw new Error('Corrupt HEIC container header');
-        }
-        if (mode === 'unsure') {
-          return {
-            status: 'ok',
-            source: 'library',
-            chips: ['Unrecognized meal'],
-            attrs: unrecognizedMealAttributes(),
-            recognition: { mode: 'fallback', fallbackReason: 'low_confidence', label: 'pizza', confidence: 0.12 },
-            message: 'This photo was not confidently recognized. Showing a neutral meal estimate instead.',
-          };
-        }
+    const uri = 'file:///cache/ImagePicker/meal.jpg';
+    const release = vi.fn();
+    const pick = Promise.withResolvers<MealPickResult>();
+    const inference = Promise.withResolvers<FoodScanOutcome>();
+    const analyzeUri = vi.fn<FoodScanAdapter['analyzeUri']>(async () => {
+      if (mode === 'unsure') {
         return {
           status: 'ok',
           source: 'library',
-          chips: steak.chips,
-          attrs: steak.attrs,
-          recognition: { mode: 'model', label: 'steak', confidence: 0.83 },
-          uri: 'file:///var/mobile/Media/DCIM/meal.jpg',
+          chips: ['Unrecognized meal'],
+          attrs: unrecognizedMealAttributes(),
+          recognition: { mode: 'fallback', fallbackReason: 'low_confidence' },
         };
-      },
-      analyzeUri: async () => ({ status: 'error', source: 'library', message: 'unused' }),
-    };
+      }
+      return inference.promise;
+    });
 
     const logged: MealDraft[] = [];
-    let manualRequests = 0;
     const sheet = await mountMobileElement(
       React.createElement(FoodSheet, {
         visible: true,
         meals: [],
         legacyBaseline: null,
-        adapter: controlledFoodAdapter,
+        adapter: {
+          analyzeUri,
+          captureCamera: async () => { throw new Error('Use the picker first'); },
+          pickFromLibrary: async () => { throw new Error('Use the picker first'); },
+        },
+        pickPhoto: async (): Promise<MealPickResult> => {
+          if (mode === 'denied') return { status: 'permission_denied', message: 'Enable camera access.' };
+          if (mode === 'canceled') return { status: 'canceled' };
+          if (mode === 'error') throw new Error('Corrupt HEIC container header');
+          if (mode === 'unsure') return { status: 'ok', uri, release };
+          return pick.promise;
+        },
         onClose: () => undefined,
-        onLogMeal: (draft) => {
-          logged.push(draft);
-        },
-        onEnterManually: () => {
-          manualRequests += 1;
-        },
+        onLogMeal: (draft) => { logged.push(draft); },
+        onEnterManually: () => undefined,
       }),
     );
 
-    // There is no sample or simulated meal anywhere in the scan sheet.
-    expect(sheet.getTextContent()).not.toMatch(/sample/i);
-    expect(sheet.findAllByLabel(/sample/i)).toEqual([]);
-
-    // 1. Permission denied -> calm inline notice that points to manual entry
-    expect(await sheet.pressByLabel('Take meal photo')).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sheet.getTextContent()).toContain('Camera or Photo Access Needed');
-    expect(sheet.findByLabel('Enter Meal by Hand')).not.toBeNull();
-
-    // 2. Canceled photo picker -> returns cleanly to idle without error
+    expect(await sheet.pressByLabel('Take photo')).toBe(true);
+    expect(sheet.getTextContent()).toContain('Camera access needed');
+    expect(sheet.findByLabel('Enter manually')).not.toBeNull();
     mode = 'canceled';
-    expect(await sheet.pressByLabel('Try Photo Again')).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sheet.findByLabel('Pick Meal Photo')).not.toBeNull();
+    expect(await sheet.pressByLabel('Choose photo')).toBe(true);
+    expect(sheet.getTextContent()).not.toContain('Analyzing');
+    expect(analyzeUri).not.toHaveBeenCalled();
 
-    // 3. Thrown picker / corrupt image error -> inline notice, manual entry is one tap away
     mode = 'error';
-    expect(await sheet.pressByLabel('Pick Meal Photo')).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sheet.getTextContent()).toContain('Could Not Read Meal Photo');
-    expect(await sheet.pressByLabel('Enter Meal by Hand')).toBe(true);
-    expect(manualRequests).toBe(1);
-
-    // 4. An unsure photo is offered as a neutral estimate, not a guess
+    expect(await sheet.pressByLabel('Choose photo')).toBe(true);
+    expect(sheet.getTextContent()).toContain('Couldn’t open photo');
     mode = 'unsure';
-    expect(await sheet.pressByLabel('Try Photo Again')).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sheet.getTextContent()).toContain('NEUTRAL ESTIMATE');
-    expect(sheet.getTextContent()).toContain('counts as an average, balanced meal unless you choose the food');
+    expect(await sheet.pressByLabel('Choose photo')).toBe(true);
+    expect(sheet.getTextContent()).toContain('Unrecognized meal');
+    expect(sheet.getTextContent()).toContain('Choose what you ate');
+    expect(logged).toHaveLength(0);
 
-    // 5. Recognized photo -> what it was + its estimated effect on the world
     mode = 'ok';
-    expect(await sheet.pressByLabel('Scan Another Photo')).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sheet.getTextContent()).toContain('DETECTED FOODS');
+    expect(await sheet.pressByLabel('Change photo')).toBe(true);
+    expect(await sheet.pressByLabel('Choose photo')).toBe(true);
+    expect(sheet.getTextContent()).not.toContain('Analyzing');
+    expect(analyzeUri).toHaveBeenCalledTimes(1);
+    await act(async () => pick.resolve({ status: 'ok', uri, release }));
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(sheet.findByLabel('Selected meal photo')?.getAttribute('src')).toBe(uri);
+    expect(sheet.getTextContent()).toContain('Analyzing your meal…');
+    expect(sheet.findByLabel('Save to Meal History')).toBeNull();
+    await act(async () => inference.resolve({
+      status: 'ok',
+      source: 'library',
+      chips: steak.chips,
+      attrs: steak.attrs,
+      recognition: { mode: 'model', label: 'steak', confidence: 0.83 },
+    }));
     expect(sheet.getTextContent()).toContain('Steak');
-    expect(sheet.getTextContent()).toContain('ESTIMATED EFFECT ON YOUR WORLD');
-    expect(sheet.findAllByLabel(/^Land Use up \d+ points, worse for your world$/).length).toBe(1);
+    expect(sheet.findByLabel('Selected meal photo')).not.toBeNull();
+    expect(sheet.getTextContent()).not.toContain('Analyzing');
+    expect(sheet.findAllByLabel(/^Land Use up \d+ points, worse for your world$/)).toHaveLength(1);
 
-    // 6. The scan is wrong: the player chooses the real food. No attribute values can be edited.
-    expect(await sheet.pressByLabel('Not Right? Choose the Food')).toBe(true);
-    expect(
-      await sheet.changeTextByLabel('Search foods to correct this scan', 'salmon'),
-    ).toBe(true);
+    expect(await sheet.pressByLabel('Change food')).toBe(true);
+    expect(await sheet.changeTextByLabel('Search foods to correct this scan', 'salmon')).toBe(true);
     expect(await sheet.pressByLabel('Choose Grilled Salmon')).toBe(true);
-    expect(sheet.getTextContent()).toContain('YOUR CHOICE');
-    expect(sheet.getTextContent()).toContain('Grilled Salmon');
-    expect(sheet.container.querySelectorAll('[role="adjustable"]').length).toBe(0);
-    expect(sheet.findAllByLabel(/Increase|Decrease|slider/i)).toEqual([]);
-
-    expect(await sheet.pressByLabel('Add to Meal History')).toBe(true);
-    expect(await sheet.pressByLabel('Add to Meal History')).toBe(true); // double-tap logs once
+    expect(await sheet.pressByLabel('Edit nutrition')).toBe(true);
+    expect(await sheet.changeTextByLabel('Protein (g)', '24.5')).toBe(true);
+    expect(await sheet.pressByLabel('Save nutrition')).toBe(true);
+    expect(await sheet.pressByLabel('Save to Meal History')).toBe(true);
+    expect(await sheet.pressByLabel('Save to Meal History')).toBe(true);
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatchObject({
       source: 'photo',
       match: 'picked',
       name: 'Grilled Salmon',
       foods: ['grilled_salmon'],
+      nutrition: { proteinG: 24.5 },
+      attrs: attributesForFoodClass('grilled_salmon')!.attrs,
     });
-    expect(logged[0]!.attrs).toEqual(attributesForFoodClass('grilled_salmon')!.attrs);
+    expect(JSON.stringify(logged)).not.toContain(uri);
 
     await sheet.unmount();
+    expect(release).toHaveBeenCalledTimes(2);
   });
 
-  it('Journey 5: Health Sync Journey (Permission Denied -> Error Fallback -> Synced Steps, Sleep & Workouts -> Gradual Vitality Update)', async () => {
-    let healthMode: 'denied' | 'error' | 'ok' = 'denied';
-    const controlledHealthAdapter: HealthSyncAdapter = {
-      syncHealth: async () => {
-        if (healthMode === 'denied') {
-          return {
-            status: 'permission_denied',
-            message: 'Apple Health read access is disabled.',
-          };
-        }
-        if (healthMode === 'error') {
-          throw new Error('HealthStore query timed out');
-        }
-        return {
-          status: 'ok',
-          metrics: {
-            steps: 9_840,
-            sleepHours: 7.9,
-            workoutMinutes: 44,
-            category: 'heart',
-            vitalityScore: 89,
-            attributes: {
-              energy: 0.86,
-              recovery: 0.84,
-              waterDemand: 0.34,
-              landIntensity: 0.16,
-              trophicPressure: 0.18,
-              pollution: 0.08,
-            },
-          },
-        };
-      },
+  it('Journey 5: Activity imports provider workouts and keeps manual logging available on denial', async () => {
+    const now = Date.now();
+    const imported: Workout = {
+      id: 'healthkit-run', source: 'apple-health', activity: 'run',
+      startAt: now - 26 * 60_000, endAt: now - 60_000, minutes: 25, activeCalories: 210,
     };
-
-    const appliedHealth: unknown[] = [];
-    const sheet = await mountMobileElement(
-      React.createElement(HealthSheet, {
-        visible: true,
-        adapter: controlledHealthAdapter,
+    let result: WorkoutSyncResult = { status: 'permission_denied', workouts: [] };
+    const sync = vi.fn(async () => result);
+    function ActivityProbe() {
+      const [workouts, setWorkouts] = React.useState<readonly Workout[]>([]);
+      return React.createElement(ActivitySheet, {
+        workouts,
+        sync,
         onClose: () => undefined,
-        onApply: (attrs) => {
-          appliedHealth.push(attrs);
-        },
-      }),
-    );
-
-    // 1. Permission denied fallback
-    expect(
-      await sheet.pressByLabel('Sync Steps, Sleep & Workouts (Simulated)'),
-    ).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sheet.getTextContent()).toContain('Apple Health read access is disabled.');
-
-    // 2. Thrown error fallback
-    healthMode = 'error';
-    expect(
-      await sheet.pressByLabel('Sync Steps, Sleep & Workouts (Simulated)'),
-    ).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(sheet.getTextContent()).toContain('Health sync encountered a device error');
-
-    // 3. Successful steps, sleep & workout sync
-    healthMode = 'ok';
-    expect(
-      await sheet.pressByLabel('Sync Steps, Sleep & Workouts (Simulated)'),
-    ).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    const text = sheet.getTextContent();
-    expect(text).toContain('SYNCED ACTIVITY SNAPSHOT');
-    expect(text).toContain('9,840');
-    expect(text).toContain('7.9 hr');
-    expect(text).toContain('44 min');
-    expect(text).toContain('93%');
-
-    expect(await sheet.pressByLabel('Apply to Today')).toBe(true);
-    expect(appliedHealth).toHaveLength(1);
-
-    await sheet.unmount();
+        onLog: setWorkouts,
+        onRemove: () => undefined,
+        onClearImported: () => undefined,
+      });
+    }
+    const screen = await mountMobileElement(React.createElement(ActivityProbe));
+    expect(screen.getTextContent()).toContain('No workouts yet');
+    expect(await screen.pressByLabel('Sync Apple Health')).toBe(true);
+    expect(screen.getTextContent()).toContain('Allow workout access in Apple Health');
+    expect(screen.findByLabel('Log workout')).not.toBeNull();
+    result = { status: 'ok', workouts: [imported] };
+    expect(await screen.pressByLabel('Sync Apple Health')).toBe(true);
+    expect(sync).toHaveBeenCalledWith('apple-health');
+    expect(screen.getTextContent()).toContain('Imported 1 workout.');
+    expect(screen.getTextContent()).toContain('Run or jog');
+    expect(screen.getTextContent()).toContain('210 active kcal');
+    expect(await screen.pressByLabel('Sync Apple Health')).toBe(true);
+    expect(screen.getTextContent()).toContain('No new workouts');
+    await screen.unmount();
   });
 
   it('Journey 6: Insights Journey across both Fresh World and Mature Multi-Sample Biosphere', async () => {
@@ -1067,7 +1019,8 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     }
 
     // The history starts empty and says where the current world came from.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
+    expect(await app.pressByLabel('World summary')).toBe(true);
     let text = app.getTextContent();
     expect(text).toContain('No meals yet');
     expect(text).toContain('Your earlier diet settings still shape about 100% of your world');
@@ -1089,6 +1042,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       // One meal against a baseline worth two: a third of the way, not a jump to the meal.
       expect(mealMsg.attributes.landIntensity).toBeGreaterThan(worldTarget.landIntensity - 0.2);
     }
+    expect(await app.pressByLabel('World summary')).toBe(true);
     text = app.getTextContent();
     expect(text).toContain('Your earlier diet settings still shape about 67% of your world');
 
@@ -1121,11 +1075,11 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
         expect(laterMsg.attributes[key as keyof typeof laterMsg.attributes]).toBeCloseTo(value, 6);
       }
     }
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
+    expect(await app.pressByLabel('World summary')).toBe(true);
     text = app.getTextContent();
     expect(text).not.toContain('Your earlier diet settings');
     expect(text).toContain('eased back to its neutral starting point');
-    expect(text).toContain('no longer counts');
 
     await app.unmount();
   });
@@ -1290,7 +1244,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
 
     // 1. A meal picked from the list: one unread Meal effect row, and nothing over the
     // world. It is this player's first meal, so the Journal files one row beside it.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'steak')).toBe(true);
     expect(await app.pressByLabel('Choose Steak')).toBe(true);
@@ -1307,7 +1261,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Close')).toBe(true);
 
     // 2. Words the food list does not know still get a row.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'zzz qqq')).toBe(true);
     expect(await app.pressByLabel('Add Meal')).toBe(true);
@@ -1322,7 +1276,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Close')).toBe(true);
 
     // 3. Correcting that meal rewrites its row where it is, without a new notification.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Change food for zzz qqq')).toBe(true);
     expect(await app.changeTextByLabel('Search foods', 'lentil')).toBe(true);
     expect(await app.pressByLabel('Choose Lentils')).toBe(true);
@@ -1345,7 +1299,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Close')).toBe(true);
 
     // 4. Removing a meal removes its row, so the history never shows a meal that is gone.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Remove steak')).toBe(true);
     expect(await app.pressByLabel('Confirm remove steak')).toBe(true);
     expect(await app.pressByLabel('Close')).toBe(true);
@@ -1477,7 +1431,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await app.pressByLabel('Skip tour');
 
     // Log a meal first so the reset has a meal history to clear.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'cheeseburger')).toBe(true);
     expect(await app.pressByLabel('Add Meal')).toBe(true);
@@ -1533,7 +1487,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     // A reset is a new game instance: the meal history goes with the old world.
     expect(postResetSave?.meals).toEqual([]);
     expect(postResetSave?.legacyBaseline).toBeNull();
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(app.getTextContent()).toContain('No meals yet');
     expect(app.getTextContent()).not.toContain('cheeseburger');
     expect(await app.pressByLabel('Close')).toBe(true);
@@ -1577,7 +1531,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     await app.pressByLabel('Skip tour');
 
     // A meal on disk, to prove the theme never rewrites the save.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'lentil soup')).toBe(true);
     expect(await app.pressByLabel('Add Meal')).toBe(true);
@@ -1803,14 +1757,14 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(app.findByLabel('Notifications, no unread events')).not.toBeNull();
 
     // 2. The first meal. What it earned is said in the Meals sheet the player lands on.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'greek salad')).toBe(true);
     expect(await app.pressByLabel('Add Meal')).toBe(true);
     text = app.getTextContent();
     expect(text).toContain('You are now a Seed Sower');
     expect(text).toContain('Milestone: First meal. +2 rings. New in your Journal: Wildflower patch and Stone cairn.');
-    expect(text.indexOf('You are now a Seed Sower')).toBeLessThan(text.indexOf('MEAL HISTORY'));
+    expect(text.indexOf('You are now a Seed Sower')).toBeLessThan(text.indexOf('World summary'));
     expect(await app.pressByLabel('Close')).toBe(true);
     // Nothing is left over the world: the note went with the sheet.
     expect(app.getTextContent()).not.toContain('Seed Sower');
@@ -1967,7 +1921,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
       });
     const SEED_SOWER = { places: 1, kinds: ['wildflower-patch', 'stone-cairn'] };
     const cairn = { id: 'pl-1', kind: 'stone-cairn', gridX: 12, gridY: 9, growth: 1, vitality: 1, flowering: 0, fruiting: 0, visitors: 0 };
-    const dock = ['Meals', 'Food Scan', 'Health Sync', 'Insights', 'Journal'];
+    const dock = ['Meal history', 'Scan meal', 'Activity', 'Insights', 'Journal'];
 
     const app = await launch();
     await startWorld();
@@ -1985,7 +1939,7 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(await app.pressByLabel('Close')).toBe(true);
 
     // 2. The first meal earns a rank, one place, and two things to put in it.
-    expect(await app.pressByLabel('Meals')).toBe(true);
+    expect(await app.pressByLabel('Meal history')).toBe(true);
     expect(await app.pressByLabel('Enter Meal')).toBe(true);
     expect(await app.changeTextByLabel('What did you eat', 'greek salad')).toBe(true);
     expect(await app.pressByLabel('Add Meal')).toBe(true);

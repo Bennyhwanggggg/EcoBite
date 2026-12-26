@@ -1,6 +1,6 @@
 # Backend principles
 
-Durable decision rules for EcoBite services that support the mobile client. **MVP default:** client-local Three.js app with **single autosave** and **mock food/health attributes** — introduce backend only when product needs sync, multi-device, accounts, or authoritative simulation.
+Durable decision rules for EcoBite services that support the mobile client. **MVP default:** client-local Three.js app with **single autosave** and **local meal and workout records** — introduce backend only when product needs sync, multi-device, accounts, or authoritative simulation.
 
 ## When to add backend
 

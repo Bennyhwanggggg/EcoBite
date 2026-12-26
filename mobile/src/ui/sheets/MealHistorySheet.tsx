@@ -5,6 +5,7 @@ import {
   buildEnvironmentSummary,
   buildMealHistoryRows,
 } from '../../meals/mealHistoryModel';
+import type { MealNutrition } from '../../meals/nutrition';
 import type { LegacyBaseline, MealRecord } from '../../meals/types';
 import { spacing } from '../../theme';
 import { useTheme } from '../../theme/ThemeContext';
@@ -17,6 +18,7 @@ import {
 } from '../Icons';
 import { AppText, Badge, Button, Card, EmptyState, Notice, SectionLabel } from '../kit';
 import { ImpactChips } from '../meals/ImpactChips';
+import { MealNutritionEditor } from '../meals/MealNutritionEditor';
 import { BottomSheet } from './BottomSheet';
 
 type Props = {
@@ -32,6 +34,7 @@ type Props = {
   onEnterMeal: () => void;
   onCorrectMeal: (mealId: string) => void;
   onRemoveMeal: (mealId: string) => void;
+  onEditNutrition: (mealId: string, nutrition: MealNutrition | undefined) => void;
 };
 
 /**
@@ -49,21 +52,23 @@ export function MealHistorySheet({
   onEnterMeal,
   onCorrectMeal,
   onRemoveMeal,
+  onEditNutrition,
 }: Props) {
   const { colors } = useTheme();
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
+  const [editingNutritionId, setEditingNutritionId] = useState<string | null>(null);
+  const [showSummary, setShowSummary] = useState(false);
   const [openedAt] = useState(() => Date.now());
   const now = nowMs ?? openedAt;
   const rows = buildMealHistoryRows(meals, legacyBaseline, now);
-  const summary = buildEnvironmentSummary(meals, legacyBaseline, now);
+  const summary = showSummary ? buildEnvironmentSummary(meals, legacyBaseline, now) : null;
+  const editingNutrition = meals.find((meal) => meal.id === editingNutritionId)?.nutrition;
 
   return (
     <BottomSheet
       visible={visible}
-      title="Meals"
-      subtitle="Your world follows what you eat. Add each meal with a photo or by typing it in."
+      title="Meal history"
       onClose={onClose}
-      disclaimer="Effects are ecological estimates from the kind of food, not nutrition advice. Meals stay on this device."
       footer={
         <View style={styles.addRow}>
           <Button
@@ -88,7 +93,14 @@ export function MealHistorySheet({
         <Notice tone="good" title={journalNotice.title} body={journalNotice.body} />
       ) : null}
 
-      <Card>
+      <Button
+        label="World summary"
+        variant="ghost"
+        size="sm"
+        expanded={showSummary}
+        onPress={() => setShowSummary(!showSummary)}
+      />
+      {summary ? <Card>
         <SectionLabel>YOUR WORLD FROM RECENT MEALS</SectionLabel>
         <View style={styles.badgeGrid}>
           {summary.badges.map((badge) => {
@@ -128,15 +140,13 @@ export function MealHistorySheet({
             {summary.legacyNote}
           </AppText>
         ) : null}
-      </Card>
-
-      <SectionLabel>MEAL HISTORY</SectionLabel>
+      </Card> : null}
 
       {rows.length === 0 ? (
         <EmptyState
           icon={SproutCrestIcon}
           title="No meals yet"
-          body="Scan a meal photo or enter a meal below. Each one appears here with what it did to your land, water, wildlife, and air."
+          body="Scan a photo or enter your first meal."
           accessibilityLabel="No meals logged yet"
         />
       ) : (
@@ -152,35 +162,17 @@ export function MealHistorySheet({
                     </AppText>
                     <Badge label={row.sourceLabel} tone="neutral" />
                   </View>
-                  <AppText variant="caption" tone="secondary">
-                    {row.timeLabel}
-                    {row.weightPct > 0
-                      ? ` · counts ${row.weightPct}% now`
-                      : ' · no longer counts'}
-                  </AppText>
+                  <AppText variant="caption" tone="secondary">{row.timeLabel}</AppText>
                   {row.countedAs ? (
                     <AppText variant="caption" tone="secondary">
                       Counted as {row.countedAs}
-                      {row.isNeutralEstimate ? ' (an average, balanced meal)' : ''}
-                    </AppText>
-                  ) : null}
-                  {row.chips.length > 0 && !row.isNeutralEstimate ? (
-                    <AppText variant="captionStrong" tone="good">
-                      {row.chips.join(' · ')}
                     </AppText>
                   ) : null}
                 </View>
 
                 <View style={styles.impactBlock}>
-                  <SectionLabel>EFFECT ON YOUR WORLD</SectionLabel>
-                  <ImpactChips
-                    badges={row.impactBadges}
-                    emptyLabel={
-                      row.isNeutralEstimate
-                        ? 'No noticeable change. Choose the food to count it properly.'
-                        : 'No noticeable change to your world'
-                    }
-                  />
+                  <SectionLabel>WORLD IMPACT</SectionLabel>
+                  <ImpactChips badges={row.impactBadges} />
                 </View>
 
                 <View style={styles.actionsRow}>
@@ -195,6 +187,14 @@ export function MealHistorySheet({
                     }}
                   />
                   <Button
+                    label="Nutrition"
+                    accessibilityLabel={`Edit nutrition for ${row.name}`}
+                    variant="secondary"
+                    size="sm"
+                    expanded={editingNutritionId === row.id}
+                    onPress={() => setEditingNutritionId(editingNutritionId === row.id ? null : row.id)}
+                  />
+                  <Button
                     label={confirming ? 'Tap again to remove' : 'Remove'}
                     accessibilityLabel={
                       confirming ? `Confirm remove ${row.name}` : `Remove ${row.name}`
@@ -204,6 +204,7 @@ export function MealHistorySheet({
                     onPress={() => {
                       if (confirming) {
                         setPendingRemoveId(null);
+                        if (editingNutritionId === row.id) setEditingNutritionId(null);
                         onRemoveMeal(row.id);
                       } else {
                         setPendingRemoveId(row.id);
@@ -211,6 +212,17 @@ export function MealHistorySheet({
                     }}
                   />
                 </View>
+                {editingNutritionId === row.id ? (
+                  <MealNutritionEditor
+                    key={row.id}
+                    nutrition={editingNutrition}
+                    onCancel={() => setEditingNutritionId(null)}
+                    onSave={(nutrition) => {
+                      onEditNutrition(row.id, nutrition);
+                      setEditingNutritionId(null);
+                    }}
+                  />
+                ) : null}
               </Card>
             );
           })}
@@ -263,6 +275,7 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
   },

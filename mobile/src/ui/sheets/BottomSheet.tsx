@@ -20,6 +20,7 @@ type Props = {
   /** Colour of the header emblem. */
   tone?: ToneName;
   onClose: () => void;
+  closeLabel?: string;
   children: ReactNode;
   footer?: ReactNode;
   disclaimer?: string;
@@ -35,6 +36,7 @@ export function BottomSheet({
   subtitle,
   tone = 'good',
   onClose,
+  closeLabel,
   children,
   footer,
   disclaimer,
@@ -80,8 +82,8 @@ export function BottomSheet({
               ) : null}
             </View>
             <Button
-              label="Done"
-              accessibilityLabel="Close"
+              label={closeLabel ?? 'Done'}
+              accessibilityLabel={closeLabel ?? 'Close'}
               variant="secondary"
               size="sm"
               onPress={onClose}

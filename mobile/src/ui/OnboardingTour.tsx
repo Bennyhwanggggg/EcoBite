@@ -13,7 +13,7 @@ const STEPS = [
   },
   {
     title: 'Log what you eat',
-    body: 'Open Meals to scan a meal photo or type it in. Forests, lakes, and wildlife follow your meal history, shifting gradually.',
+    body: 'Open History to log a meal. Your world responds to what you eat.',
   },
   {
     title: 'Read food-web cascades',

@@ -530,6 +530,7 @@ export type AnimalEntity = {
 export type Carcass = {
   id: string;
   speciesId: AnimalSpeciesId;
+  hunterId?: string;
   x: number;
   y: number;
   z: number;

@@ -12,7 +12,8 @@ Greenfield mobile client. Expected shape (mark deviations in PRs):
 | App shell | Expo + React Native; hosts the Three.js world (WebView default) |
 | World / scene | Three.js + TypeScript; large sphere; low-poly animated glTF |
 | Simulation | Client-side ticks; keep off the render/UI thread when possible |
-| Meal history | Meals logged by on-device photo scan or manual entry; attributes derived only from the history (`mobile/src/meals`, model in `docs/tech-stack.md`); health is still a mock entry point |
+| Meal history | Meals logged by on-device photo scan or manual entry; attributes derived only from the history (`mobile/src/meals`, model in `docs/tech-stack.md`) |
+| Activity | Manual workout entry and native Apple Health or Health Connect sync. Minutes logged today give a temporary energy lift. |
 | Persistence | Single local autosave (debounced, crash-safe) |
 | Insights | Counts / areas / charts as secondary surface |
 

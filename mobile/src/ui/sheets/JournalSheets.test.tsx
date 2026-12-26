@@ -303,11 +303,12 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
         onEnterMeal: () => undefined,
         onCorrectMeal: () => undefined,
         onRemoveMeal: () => undefined,
+        onEditNutrition: () => undefined,
       }),
     );
     const text = sheet.getTextContent();
     expect(text).toContain('You are now a Seed Sower');
-    expect(text.indexOf('You are now a Seed Sower')).toBeLessThan(text.indexOf('YOUR WORLD FROM RECENT MEALS'));
+    expect(text.indexOf('You are now a Seed Sower')).toBeLessThan(text.indexOf('World summary'));
     expect(sheet.container.querySelector(`[data-bg="${colors.tone.good.bg}"]`)).not.toBeNull();
     await sheet.unmount();
 
@@ -322,6 +323,7 @@ describe.each(SCHEMES)('Journal sheets in the %s theme', (scheme) => {
         onEnterMeal: () => undefined,
         onCorrectMeal: () => undefined,
         onRemoveMeal: () => undefined,
+        onEditNutrition: () => undefined,
       }),
     );
     expect(plain.getTextContent()).not.toContain('Seed Sower');

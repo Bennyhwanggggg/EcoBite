@@ -35,20 +35,18 @@ export const HUD_ZOOM_CONTROLS: readonly {
   { action: 'zoomOut', symbol: '−', accessibilityLabel: 'Zoom out' },
 ] as const;
 
-export type HudDockItemId = 'meals' | 'food' | 'health' | 'insights' | 'journal';
+export type HudDockItemId = 'meals' | 'activity' | 'insights' | 'journal';
 
 /**
- * The five places a player can go, left to right. The label under each emblem is
- * one word, so five fit across a 360pt phone. Screen readers get the full name.
+ * Destinations in the dock, left to right. Scan sits above it as an action.
  */
 export const HUD_DOCK_ITEMS: readonly {
   id: HudDockItemId;
   label: string;
   accessibilityLabel: string;
 }[] = [
-  { id: 'meals', label: 'Meals', accessibilityLabel: 'Meals' },
-  { id: 'food', label: 'Scan', accessibilityLabel: 'Food Scan' },
-  { id: 'health', label: 'Health', accessibilityLabel: 'Health Sync' },
+  { id: 'meals', label: 'History', accessibilityLabel: 'Meal history' },
+  { id: 'activity', label: 'Activity', accessibilityLabel: 'Activity' },
   { id: 'insights', label: 'Insights', accessibilityLabel: 'Insights' },
   { id: 'journal', label: 'Journal', accessibilityLabel: 'Journal' },
 ] as const;

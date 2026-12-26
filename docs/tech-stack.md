@@ -1,6 +1,6 @@
 # EcoBite tech stack
 
-EcoBite is a **mobile-only Expo app**. A meal photo, a health event, and the 3D world all stay on the phone. This repository contains the Expo shell, the on-device food model, the embedded Three.js world, a single local autosave, Mobile CI, and an empty-by-default Terraform scaffold.
+EcoBite is a **mobile-only Expo app**. A meal photo, a workout log, and the 3D world all stay on the phone. This repository contains the Expo shell, the on-device food model, the embedded Three.js world, a single local autosave, Mobile CI, and an empty-by-default Terraform scaffold.
 
 Play does not call a backend, food API, nutrition database, or hosted website. Expo may print a browser URL while Metro is running, and `mobile/package.json` has a `web` script because the Expo SDK includes that target. That URL is a development-tooling surface. The product client is the iOS or Android app.
 
@@ -13,7 +13,7 @@ flowchart TB
   subgraph phone [On the phone]
     shell[Expo Router shell]
     food[Food-101 classifier]
-    health[Local health adapter]
+    health[Apple Health or Health Connect]
     save[AsyncStorage autosave]
     webview[react-native-webview]
     subgraph bundle [Embedded world bundle]
@@ -38,7 +38,7 @@ The shell is [`mobile/src/app/index.tsx`](../mobile/src/app/index.tsx). It keeps
 | Expo shell | `mobile/src/app`, `mobile/src/ui` | Title, tour, HUD, and meal history / meal entry / photo scan / health / insights / settings / event history sheets |
 | Meal history | `mobile/src/meals` | Meal records, the food list for manual entry, and the model that turns the history into attributes |
 | Food recognition | `mobile/src/foodRecognition`, `mobile/assets/models/food101` | Classifies JPEG bytes on device |
-| Health input | `mobile/src/adapters/healthSyncAdapter.ts` | Turns seeded local numbers into the same attribute vector |
+| Activity | `mobile/src/activity`, `mobile/modules/workout-sync` | Reads real workouts or saves manual entries. Active minutes drive a temporary energy effect. |
 | Attribute bridge | `mobile/src/bridge/messages.ts` | JSON messages between the shell and the WebView |
 | World | `mobile/world` | Vite bundle inlined into `mobile/src/bridge/generatedWorldHtml.ts` |
 | Simulation | `mobile/world/src/sim` | Fixed-step ecosystem on a sphere patch |
@@ -52,14 +52,14 @@ sequenceDiagram
   participant Player
   participant Shell as Expo shell
   participant Model as On-device model
-  participant Health as Health adapter
+  participant Health as Apple Health or Health Connect
   participant World as Three.js world
   participant Save as AsyncStorage
 
   Player->>Shell: Camera or library photo
   Shell->>Model: JPEG bytes
   Model-->>Shell: Food-101 class, or neutral fallback
-  Player->>Shell: Add to Meal History (or choose the food first)
+  Player->>Shell: Save to Meal History after review
   Shell->>Shell: Append meal record, derive attributes from history
   Shell->>World: shell:setAttributes source diet
   World->>World: applyDiet, then tick (eases toward the target)
@@ -70,10 +70,10 @@ sequenceDiagram
   Shell->>Shell: Match words to the food list, append meal record, derive attributes
   Shell->>World: shell:setAttributes source diet
 
-  Player->>Shell: Sync steps, sleep, and workouts
-  Shell->>Health: Seeded local metrics
-  Health-->>Shell: Attribute vector
-  Player->>Shell: Apply to Today
+  Player->>Shell: Log a workout or sync
+  Shell->>Health: Read workouts with permission
+  Health-->>Shell: Workout sessions and available active calories
+  Shell->>Shell: Save workouts and count new active minutes
   Shell->>World: shell:setAttributes source health
   Shell->>World: shell:setAttributes source diet (meal-derived target)
   World->>World: applyHealth, applyDiet, then tick
@@ -103,10 +103,10 @@ Sheets:
 
 | Sheet | What it does |
 | --- | --- |
-| Meals (`MealHistorySheet`) | Read-only. Lists meal records (what, when, photo scan or manual entry, what it counted as) with each meal's effect on the world, a summary of the world the history produces, and an empty state. Entry points for a photo scan and for manual entry. Per meal: change the food, or remove the meal (two taps). No sliders, presets, or attribute inputs. |
+| Meals (`MealHistorySheet`) | Read-only. Lists meal records (what, when, photo scan or manual entry, what it counted as) with each meal's effect on the world, an optional world summary, and an empty state. Entry points for a photo scan and for manual entry. Per meal: change the food, or remove the meal (two taps). No sliders, presets, or attribute inputs. |
 | Meal entry (`MealEntrySheet`) | Manual entry. The player types what they ate and/or chooses up to four foods from the list. Also the correction screen for a logged meal (`Change food`). Submits through `logMeal` / `correctMeal`. |
 | Photo scan (`FoodSheet`) | Camera or library photo → on-device recognition → `Add to Meal History`. A wrong result is corrected by choosing the food before it is logged. There is no sample or random meal. |
-| Health | Player taps Apply to Today → `applyHealthBoost` |
+| Activity (`ActivitySheet`) | One workout log with manual entry and read-only sync. New minutes today give the world a temporary energy lift. |
 | Insights | Reads the latest `world:insights` snapshot |
 | Settings | `audioEnabled`, `reduceMotion` (forwarded as `shell:reduceMotion`), tour replay, world reset |
 | Journal (`JournalSheet`), with `MilestonesSheet`, `FieldGuideSheet` and `PlacesSheet` opening from it | Steward rank and rings, this week's three goals, milestones, a page per species recorded in the world, and what each rank has unlocked. From Places the player puts an unlocked item in the world or removes one (`startPlacing`, `confirmPlace`, `removePlaced`). Nothing here sets an attribute, and nothing placed changes the simulation |
@@ -148,7 +148,7 @@ Manual entry runs on the device with no network and no key. [`foodCatalog.ts`](.
 3. Several foods in one meal are averaged with equal weight.
 4. If nothing matches, the meal is logged as a neutral estimate (`match: 'neutral'`), the same attributes an unrecognized photo gets. It counts as an average, balanced meal until the player corrects it.
 
-A wrong scan or a wrong match is corrected by choosing the food, before logging (`FoodSheet`) or afterwards (`Change food` in the history). There is no screen that edits attribute values.
+A wrong scan or a wrong match is corrected by choosing the food, before saving or afterwards using **Change food** in **History**. Players can enter energy, protein, carbohydrates, fat, and fiber during scan review or from History. The autosave keeps these optional values with the meal. The world still derives its attributes from the food profile.
 
 ## On-device food recognition
 
@@ -181,9 +181,9 @@ flowchart LR
 
 Capture and resize, from [`deviceFoodCapture.ts`](../mobile/src/foodRecognition/deviceFoodCapture.ts):
 
-1. `expo-image-picker` requests camera or library permission and returns a local URI. Picker JPEG quality is `0.85`. The microphone permission in `app.json` is `false`.
+1. `expo-image-picker` requests camera permission or opens the system photo picker and returns a local URI after confirmation. Picker JPEG quality is `0.85`. The microphone permission in `app.json` is `false`.
 2. `expo-image-manipulator` decodes with a 1600 pixel cap, scales the short side to 256, center-crops 224×224, and writes a JPEG at compress `0.9`.
-3. `expo-file-system` reads those bytes. If resize throws, the original file is used only when it is between 16 and 1,500,000 bytes.
+3. `expo-file-system` reads those bytes and removes the resized cache file. If resize throws, the original file is used only when it is between 16 and 1,500,000 bytes.
 4. `jpeg-js` decodes the JPEG (max 4 megapixels). `rgbaToModelInput` resamples to a 224×224 NCHW float tensor. A square 224 crop makes that resample match the pixels already cropped.
 
 [`foodScanAdapter.ts`](../mobile/src/adapters/foodScanAdapter.ts) then maps the result:
@@ -192,7 +192,7 @@ Capture and resize, from [`deviceFoodCapture.ts`](../mobile/src/foodRecognition/
 - Confidence below 0.30, a failed load, or a failed run returns `unrecognizedMealAttributes()`, which is `dietToAttributes` of the balanced diet preset, and the chip `Unrecognized meal`. That fallback does not depend on the URI.
 - Unreadable bytes return an error. The player can retry or enter the meal by hand.
 
-`runFoodScanSafely` clamps attributes to `[0, 1]` and never rejects. There is no sample or random scan. Logging the result is a separate tap in `FoodSheet` (`Add to Meal History`); the scan itself does not change the world. `mealDraftFromScan` turns the result into a meal record: a recognized class keeps its label as the food id, and a fallback becomes a neutral estimate.
+Analysis starts after a photo is selected. The scan sheet uses the picker URI to preview the photo during analysis and review. EcoBite releases the returned cache file when the player replaces the photo or leaves the sheet. Saving returns to History and persists meal details without an image or photo URI. `runFoodScanSafely` clamps attributes to `[0, 1]`. `mealDraftFromScan` uses the recognized class as the food ID or creates a neutral estimate.
 
 ## 3D world
 
@@ -240,19 +240,23 @@ On each world autosave, `main.ts` also writes `localStorage` key `ecobite:world-
 
 These limits are what the TypeScript in `mobile/world/src/sim` and the shell adapters actually implement.
 
-The ecological numbers are app-side formulas. `dietToAttributes` maps five food-group shares (plants, meat, dairy, seafood, processed) onto the six attributes. Food profiles in `classMap.ts` are fixed shares per kind of dish, then the same formula; photo scans and manual entry both use them. They are not a nutrition database and they are not clinical advice. The health sheet subtitle says the values are simulated until Apple Health and Health Connect exist.
+The ecological numbers are app-side formulas. `dietToAttributes` maps five food-group shares (plants, meat, dairy, seafood, processed) onto the six attributes. Food profiles in `classMap.ts` are fixed shares per kind of dish, then the same formula; photo scans and manual entry both use them. They are not a nutrition database and they are not clinical advice. Activity uses recorded or manually entered workout data.
 
 | Input | Code path | Effect on the world |
 | --- | --- | --- |
 | Meal logged, corrected, or removed; meal weights decayed | `applyDiet` in `engine.ts`, with the attributes derived from the meal history | Sets the attribute target. With the default non-immediate apply, the current effective attributes stay put and pending impulses are halved. `ECOLOGICAL_INERTIA_TAU_SEC` is 15, so the live drivers ease toward the target. |
 | Applied health event | `applyHealth`, then `applyDiet` with the meal-derived target | `applyHealth` adds a clamped impulse in `[-0.45, 0.45]` (default impulse weight `0.45`). The `applyDiet` that follows puts the target back on the meal-derived value and halves the impulse, so the lift decays and the world settles where the meals put it. |
 | `applyFood` | Not sent by the shell | The world still implements a `food` source, but meals reach the world only through the derived `diet` target. |
-| Health sync | `createDefaultHealthSyncAdapter` | Seeded steps (about 4,200–12,000), sleep hours (6.4–8.8), and workout minutes (18–66), then `sanitizeHealthMetrics`. The sheet can also reroll `RandomAttributeProvider('health')` without calling that adapter. |
-| HealthKit / Health Connect | Not in the repo | The sheet copy says that sync is later. |
 
-`sanitizeHealthMetrics` clamps steps to `0…200,000`, sleep to `0…24` hours, and workout minutes to `0…1,440`, then derives energy, recovery, water, land, trophic pressure, pollution, and a vitality score from 10 to 100. Categories are `movement`, `heart`, and `recovery`.
+## Workout data
 
-The sim itself:
+Activity imports the past seven calendar days from Apple Health or Android Health Connect. Google Fit can share workouts through Health Connect if enabled. Sync needs a native build and permission to read workouts. Active calories use HealthKit workout statistics or the Health Connect provider's active-calorie total during the session when available.
+
+Manual entries use the selected workout type, duration and end time. Optional active-calorie estimates use a representative [2024 Adult Compendium](https://pacompendium.com/) value and the entered weight, subtracting one resting MET. The app saves the estimate and discards the weight. A workout with unknown intensity or weight can be logged without calories.
+
+Today’s total combines overlapping workout intervals without counting the same minutes twice. Only newly logged minutes today, capped at 60 minutes for game balance, give the world a temporary energy lift. Workout records share the local autosave. Imported records can be cleared in Activity. EcoBite disables Android cloud backup for app data and uses AsyncStorage’s default backup exclusion on iOS.
+
+## Ecosystem simulation
 
 - `tick` accumulates time and runs `step` at `FIXED_DT = 0.05` seconds, at most 64 steps per call. A live frame delta is capped by `MAX_LIVE_FRAME_DT_SEC = 0.25`.
 - `ANIMAL_SPECIES` has 36 ids: 18 terrestrial (`rabbit`, `deer`, `fox`, `wolf`, `bear`, and the 13 in `LAND_FAUNA_SPECIES`: `mouse`, `squirrel`, `marmot`, `hedgehog`, `stoat`, `badger`, `wolverine`, `lynx`, `boar`, `ibex`, `bison`, `tortoise`, `adder`), freshwater `fish`, `turtle`, `crocodile`, `frog`, aerial `bird` and `falcon`, plus 12 marine species (`clownfish`, `sardine`, `moon_jellyfish`, `common_octopus`, `manta_ray`, `dolphin`, `shark`, `humpback_whale`, `shore_crab`, `sea_turtle`, `sea_otter`, `seagull`). The 13 newer land animals are declared in `sim/landFauna/` (ids and head-counts, locomotion, life history, behaviour, place in the food web), and `LAND_FAUNA_HEAD_COUNT` switches each on or off. Research: [`docs/land-animal-species.md`](land-animal-species.md).

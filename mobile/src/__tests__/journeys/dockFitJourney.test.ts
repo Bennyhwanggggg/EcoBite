@@ -13,7 +13,7 @@ import {
 } from '../../ui/hudModel';
 
 /**
- * The dock holds five items. This measures its labels in a real browser with the
+ * The dock holds four items. This measures its labels in a real browser with the
  * font the app ships, at the widths and text sizes a phone can ask for, so a
  * label that would be cut off or pushed out of its slot fails here and not on a
  * device. Light and dark draw the same glyphs, so one measurement covers both.
@@ -24,7 +24,7 @@ const FONT_FILE = resolve(here, '../../../assets/fonts/Nunito-Bold.ttf');
 /** Layout rounds a text box up to whole points, and platforms differ a little in hinting. */
 const MEASURE_MARGIN = 2;
 
-describe('Journey: five dock labels fit from 360pt up, at the largest text size the HUD allows', () => {
+describe('Journey: four dock labels fit from 360pt up, at the largest text size the HUD allows', () => {
   let browser: Browser;
   let widthAt: (label: string, fontSize: number) => Promise<number>;
 
@@ -87,10 +87,5 @@ describe('Journey: five dock labels fit from 360pt up, at the largest text size 
     }
   });
 
-  it('would not have fitted the two-word labels the four-item dock used', async () => {
-    // Why the labels are one word now: at the default size "Health Sync" is wider than a 360pt slot.
-    const size = typeScale.captionStrong.fontSize;
-    const room = hudDockSlotWidth(360) - 2 * HUD_DOCK_LABEL_INSET;
-    expect((await widthAt('Health Sync', size)) + MEASURE_MARGIN).toBeGreaterThan(room);
-  });
+
 });

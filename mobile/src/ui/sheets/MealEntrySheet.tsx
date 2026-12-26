@@ -92,13 +92,7 @@ export function MealEntrySheet({
     <BottomSheet
       visible={visible}
       title={correcting ? 'Change food' : 'Enter a meal'}
-      subtitle={
-        correcting
-          ? 'Choose what this meal really was. The world updates from the food you pick.'
-          : 'Type what you ate, or choose it from the list. EcoBite works out what it does to your world.'
-      }
       onClose={onClose}
-      disclaimer="Foods are matched on this device against EcoBite's built-in food list. Nothing is sent anywhere."
       footer={
         <Button
           label={correcting ? 'Save Food' : 'Add Meal'}
@@ -159,13 +153,12 @@ export function MealEntrySheet({
             <>
               <AppText variant="subheading">{countedNames.join(' + ')}</AppText>
               <AppText variant="body" tone="secondary">
-                Matched from your words. Choose a food below if that is not right.
+                Matched from your description.
               </AppText>
             </>
           ) : draft ? (
             <AppText variant="body" tone="secondary">
-              Nothing in the food list matches “{draft.name}” yet. Choose a food below, or add it as
-              a neutral estimate (an average, balanced meal) and correct it later.
+              No match. Choose a food or save a neutral estimate.
             </AppText>
           ) : (
             <AppText variant="body" tone="secondary">
@@ -181,9 +174,6 @@ export function MealEntrySheet({
               <ImpactChips
                 badges={impact.badges}
               />
-              <AppText variant="caption" tone="secondary">
-                Your world eases toward this gradually.
-              </AppText>
             </View>
           ) : null}
         </Card>

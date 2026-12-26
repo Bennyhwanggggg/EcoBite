@@ -13,7 +13,7 @@ import { TitleScreen } from '../ui/TitleScreen';
 import { EventHistorySheet } from '../ui/sheets/EventHistorySheet';
 import { FieldGuideSheet } from '../ui/sheets/FieldGuideSheet';
 import { FoodSheet } from '../ui/sheets/FoodSheet';
-import { HealthSheet } from '../ui/sheets/HealthSheet';
+import { ActivitySheet } from '../ui/sheets/ActivitySheet';
 import { InsightsSheet } from '../ui/sheets/InsightsSheet';
 import { JournalSheet } from '../ui/sheets/JournalSheet';
 import { MealEntrySheet } from '../ui/sheets/MealEntrySheet';
@@ -30,6 +30,7 @@ export default function HomeScreen() {
     hasSavedWorld,
     tourStep,
     meals,
+    workouts,
     legacyBaseline,
     settings,
     sheet,
@@ -57,8 +58,11 @@ export default function HomeScreen() {
     replayTour,
     logMeal,
     correctMeal,
+    editMealNutrition,
     removeMeal,
-    applyHealthBoost,
+    logWorkouts,
+    removeWorkout,
+    clearImportedWorkouts,
     updateSettings,
     resetWorld,
   } = useGameController({ bridgeRef });
@@ -137,6 +141,7 @@ export default function HomeScreen() {
               setSheet('meal-entry');
             }}
             onRemoveMeal={removeMeal}
+            onEditNutrition={editMealNutrition}
           />
         ) : null}
 
@@ -169,7 +174,7 @@ export default function HomeScreen() {
             visible
             meals={meals}
             legacyBaseline={legacyBaseline}
-            onClose={() => setSheet(null)}
+            onClose={() => setSheet('meals')}
             onLogMeal={(draft) => {
               logMeal(draft);
               setSheet('meals');
@@ -181,12 +186,13 @@ export default function HomeScreen() {
           />
         ) : null}
 
-        {sheet === 'health' ? (
-          <HealthSheet
-            key="health-sheet"
-            visible
+        {sheet === 'activity' ? (
+          <ActivitySheet
+            workouts={workouts}
             onClose={() => setSheet(null)}
-            onApply={applyHealthBoost}
+            onLog={logWorkouts}
+            onRemove={removeWorkout}
+            onClearImported={clearImportedWorkouts}
           />
         ) : null}
 

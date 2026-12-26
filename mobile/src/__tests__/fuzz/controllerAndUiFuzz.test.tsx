@@ -3,10 +3,6 @@ import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FoodScanAdapter, FoodScanOutcome } from '../../adapters/foodScanAdapter';
-import type {
-  HealthSyncAdapter,
-  HealthSyncOutcome,
-} from '../../adapters/healthSyncAdapter';
 import { createRng } from '../../attributes/random';
 import {
   buildEventHistorySections,
@@ -102,7 +98,7 @@ const SHEETS: readonly (SheetId | null)[] = [
   'meals',
   'meal-entry',
   'food',
-  'health',
+  'activity',
   'insights',
   'settings',
   'events',
@@ -206,42 +202,6 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
         },
       };
 
-      const fuzzHealthAdapter: HealthSyncAdapter = {
-        syncHealth: async (): Promise<HealthSyncOutcome> => {
-          const r = rng();
-          if (r < 0.15) throw new Error('HealthKit IPC disconnected');
-          if (r < 0.3) {
-            return {
-              status: 'permission_denied',
-              message: 'Health read permission denied',
-            };
-          }
-          if (r < 0.42) {
-            return { status: 'error', message: 'Sensor sample unavailable' };
-          }
-          const extremeValues = [0, -9999, 1e9, Number.NaN, Number.POSITIVE_INFINITY, 8450];
-          const pickVal = () => extremeValues[Math.floor(rng() * extremeValues.length)]!;
-          return {
-            status: 'ok',
-            metrics: {
-              steps: pickVal(),
-              sleepHours: pickVal(),
-              workoutMinutes: pickVal(),
-              category: 'movement',
-              vitalityScore: pickVal(),
-              attributes: {
-                landIntensity: pickVal(),
-                waterDemand: pickVal(),
-                trophicPressure: pickVal(),
-                pollution: pickVal(),
-                recovery: pickVal(),
-                energy: pickVal(),
-              },
-            },
-          };
-        },
-      };
-
       let latestCtrl: ReturnType<typeof useGameController> | null = null;
       const bridgeMessages: unknown[] = [];
       const bridgeRef = {
@@ -260,7 +220,6 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
         const ctrl = useGameController({
           bridgeRef: bridgeRef as never,
           foodScanAdapter: fuzzFoodAdapter,
-          healthSyncAdapter: fuzzHealthAdapter,
         });
         latestCtrl = ctrl;
         return null;
@@ -372,12 +331,19 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
               break;
             }
             case 4: {
-              // Health sync with extreme / denied / thrown outcomes
-              const h1 = await ctrl.syncHealth({
-                category: rng() > 0.66 ? 'heart' : rng() > 0.33 ? 'recovery' : 'movement',
-                autoApply: true,
-              });
-              expect(['ok', 'permission_denied', 'error']).toContain(h1.status);
+              // Imported workout payloads can contain bad times, durations or duplicate IDs.
+              const now = Date.now();
+              const values = [0, -99, Number.NaN, Number.POSITIVE_INFINITY, 25, 60];
+              const minutes = values[Math.floor(rng() * values.length)]!;
+              ctrl.logWorkouts([{
+                id: 'workout-' + Math.floor(rng() * 6),
+                source: 'health-connect',
+                activity: 'run',
+                startAt: now - 62 * 60_000,
+                endAt: now,
+                minutes,
+                activeCalories: rng() > 0.5 ? Number.NaN : 150,
+              }]);
               break;
             }
             case 5: {
@@ -641,14 +607,15 @@ describe('Fuzz Suite 2: Stateful Mobile Controller & UI Action Fuzzing (1,300+ a
     await screen.pressByLabel('Skip tour');
 
     for (const label of [
-      'Meals',
-      'Food Scan',
-      'Health Sync',
+      'Meal history',
+      'Scan meal',
+      'Activity',
       'Insights',
       'Settings',
       /^Notifications/,
     ]) {
       expect(await screen.pressByLabel(label)).toBe(true);
+      if (label === 'Scan meal') expect(await screen.pressByLabel('History')).toBe(true);
       expect(await screen.pressByLabel('Close')).toBe(true);
     }
 

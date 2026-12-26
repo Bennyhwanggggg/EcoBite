@@ -1,6 +1,7 @@
 import { buildImpactBadges, dietToAttributes, sanitizeMealLabel } from '../attributes/diet';
 import { DEFAULT_DIET, type AttributeVector } from '../attributes/types';
 import { sanitizeAttributeVector } from '../bridge/messages';
+import { sanitizeMealNutrition } from './nutrition';
 import type { LegacyBaseline, MealDraft, MealMatch, MealRecord, MealSource } from './types';
 
 /**
@@ -248,6 +249,7 @@ export function createMealRecord(draft: MealDraft, nowMs = Date.now()): MealReco
   const at = Math.floor(safeNow(nowMs));
   const chips = sanitizeStringList(draft.chips, 4, 40);
   const note = sanitizeMealLabel(draft.note, 120);
+  const nutrition = sanitizeMealNutrition(draft.nutrition);
   const confidence =
     typeof draft.confidence === 'number' && Number.isFinite(draft.confidence)
       ? Math.min(1, Math.max(0, draft.confidence))
@@ -262,6 +264,7 @@ export function createMealRecord(draft: MealDraft, nowMs = Date.now()): MealReco
     match: sanitizeMatch(draft.match),
     ...(note ? { note } : {}),
     ...(confidence !== undefined ? { confidence } : {}),
+    ...(nutrition ? { nutrition } : {}),
     attrs: cleanAttributes(draft.attrs),
   };
 }
@@ -285,7 +288,13 @@ export function replaceMealFood(
     if (meal.id !== mealId) return meal;
     // A meal the player described in their own words keeps those words as its name.
     const next = createMealRecord(
-      { ...draft, name: meal.note || draft.name, source: meal.source, note: meal.note },
+      {
+        ...draft,
+        name: meal.note || draft.name,
+        source: meal.source,
+        note: meal.note,
+        nutrition: meal.nutrition,
+      },
       meal.at,
     );
     return { ...next, id: meal.id, at: meal.at };
@@ -325,6 +334,7 @@ export function sanitizeMealRecords(raw: unknown, nowMs = Date.now()): MealRecor
         match: sanitizeMatch(item.match),
         note: typeof item.note === 'string' ? item.note : undefined,
         confidence: typeof item.confidence === 'number' ? item.confidence : undefined,
+        nutrition: sanitizeMealNutrition(item.nutrition),
         attrs: cleanAttributes(item.attrs),
       },
       at,

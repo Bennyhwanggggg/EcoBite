@@ -166,16 +166,16 @@ describe('HudChrome top bar and notification bell', () => {
       'Notifications, 1 unread event',
       'Zoom in',
       'Zoom out',
-      'Meals',
-      'Food Scan',
-      'Health Sync',
+      'Scan meal',
+      'Meal history',
+      'Activity',
       'Insights',
       'Journal',
     ]);
   });
 
   it.each(['light', 'dark'] as const)(
-    'fits five dock items from 360pt up in the %s theme, the Journal last',
+    'fits four dock items from 360pt up in the %s theme, the Journal last',
     async (scheme) => {
       const colors = themes[scheme];
       for (const width of [360, 390, 430]) {
@@ -197,18 +197,17 @@ describe('HudChrome top bar and notification bell', () => {
         );
         const journal = hud.findByLabel('Journal')!;
         const dock = journal.parentElement!;
-        // The dock is drawn from the theme in use, and holds exactly the five items.
+        // The dock is drawn from the theme in use, and holds exactly the four items.
         expect(dock.getAttribute('data-bg')).toBe(colors.surface.hud);
         const items = Array.from(dock.children);
         expect(items.map((el) => el.getAttribute('aria-label'))).toEqual([
-          'Meals',
-          'Food Scan',
-          'Health Sync',
+          'Meal history',
+          'Activity',
           'Insights',
           'Journal',
         ]);
         // One word under each emblem, in the theme's ink. Screen readers keep the full name.
-        expect(items.map((el) => el.textContent)).toEqual(['Meals', 'Scan', 'Health', 'Insights', 'Journal']);
+        expect(items.map((el) => el.textContent)).toEqual(['History', 'Activity', 'Insights', 'Journal']);
         for (const item of items) {
           expect(item.querySelector('svg')).not.toBeNull();
           expect(item.querySelector('span')!.getAttribute('data-color')).toBe(colors.text.primary);
@@ -219,7 +218,8 @@ describe('HudChrome top bar and notification bell', () => {
         for (const item of HUD_DOCK_ITEMS) {
           expect(await hud.pressByLabel(item.accessibilityLabel)).toBe(true);
         }
-        expect(opened).toEqual(['meals', 'food', 'health', 'insights', 'journal']);
+        expect(await hud.pressByLabel('Scan meal')).toBe(true);
+        expect(opened).toEqual(['meals', 'activity', 'insights', 'journal', 'food']);
         await hud.unmount();
         hud = null;
       }
@@ -261,7 +261,7 @@ describe('HudChrome top bar and notification bell', () => {
       expect(bar.textContent).toContain('An oak sapling does not grow in the desert part of your world.');
       expect(bar.textContent).toContain('Pan your world to move the marker.');
       // The dock is gone while placing. The top bar and zoom stay.
-      for (const label of ['Meals', 'Food Scan', 'Health Sync', 'Insights', 'Journal']) {
+      for (const label of ['Meal history', 'Scan meal', 'Activity', 'Insights', 'Journal']) {
         expect(hud.findByLabel(label)).toBeNull();
       }
       expect(hud.findByLabel('Settings')).not.toBeNull();
@@ -286,13 +286,13 @@ describe('HudChrome top bar and notification bell', () => {
     },
   );
 
-  it('gives each of the five dock items 63pt on a 360pt phone and lets a label shrink, never wrap', () => {
-    expect(HUD_DOCK_ITEMS).toHaveLength(5);
-    // The screen, less the dock's margin, padding and border on both sides, in five.
-    expect(hudDockSlotWidth(360)).toBeCloseTo(63.4, 5);
-    expect(hudDockSlotWidth(390)).toBeCloseTo(69.4, 5);
-    expect(hudDockSlotWidth(430)).toBeCloseTo(77.4, 5);
-    expect(hudDockSlotWidth(Number.NaN)).toBeCloseTo(69.4, 5);
+  it('gives each of the four dock items 79pt on a 360pt phone and lets a label shrink, never wrap', () => {
+    expect(HUD_DOCK_ITEMS).toHaveLength(4);
+    // The screen, less the dock's margin, padding and border on both sides, divided by four.
+    expect(hudDockSlotWidth(360)).toBeCloseTo(79.25, 5);
+    expect(hudDockSlotWidth(390)).toBeCloseTo(86.75, 5);
+    expect(hudDockSlotWidth(430)).toBeCloseTo(96.75, 5);
+    expect(hudDockSlotWidth(Number.NaN)).toBeCloseTo(86.75, 5);
     expect(HUD_DOCK_LABEL_MIN_SCALE).toBeGreaterThanOrEqual(0.7);
     expect(HUD_DOCK_LABEL_MIN_SCALE).toBeLessThan(1);
     // Every visible label is a single word: nothing to wrap.
