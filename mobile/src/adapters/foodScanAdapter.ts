@@ -4,6 +4,7 @@ import type { AttributeVector } from '../attributes/types';
 import {
   attributesForFoodClass,
   foodClassDisplayName,
+  foodClassProfileId,
   MIN_FOOD_CONFIDENCE,
   UNRECOGNIZED_MEAL_CHIPS,
   unrecognizedMealAttributes,
@@ -17,6 +18,7 @@ export type FoodRecognitionInfo = {
   mode: 'model' | 'fallback';
   label?: string;
   confidence?: number;
+  suggestions?: string[];
   fallbackReason?: 'model_unavailable' | 'low_confidence' | 'inference_failed';
 };
 
@@ -79,10 +81,11 @@ function buildRecognizedResult(
   uri: string,
   label: string,
   confidence: number,
+  suggestions?: string[],
 ): FoodScanOutcome {
   const mapped = attributesForFoodClass(label);
-  if (!mapped || confidence < MIN_FOOD_CONFIDENCE) {
-    return buildFallbackResult(source, uri, 'low_confidence', label, confidence);
+  if (!mapped || !Number.isFinite(confidence) || confidence < MIN_FOOD_CONFIDENCE) {
+    return buildFallbackResult(source, uri, 'low_confidence', { label, confidence, suggestions });
   }
   return {
     status: 'ok',
@@ -90,7 +93,7 @@ function buildRecognizedResult(
     chips: mapped.chips,
     source,
     uri,
-    recognition: { mode: 'model', label, confidence },
+    recognition: { mode: 'model', label, confidence, suggestions },
   };
 }
 
@@ -98,13 +101,9 @@ function buildFallbackResult(
   source: FoodScanSource,
   uri: string | undefined,
   reason: NonNullable<FoodRecognitionInfo['fallbackReason']>,
-  label?: string,
-  confidence?: number,
+  { label, confidence, suggestions }: Pick<FoodRecognitionInfo, 'label' | 'confidence' | 'suggestions'> = {},
 ): FoodScanOutcome {
-  const closest =
-    label && confidence !== undefined
-      ? ` Closest guess was ${foodClassDisplayName(label)} (${Math.round(confidence * 100)}%).`
-      : '';
+  const closest = label ? ` Closest guess was ${foodClassDisplayName(label)}.` : '';
   const message =
     reason === 'low_confidence'
       ? `This photo was not confidently recognized.${closest} Showing a neutral meal estimate instead.`
@@ -120,6 +119,7 @@ function buildFallbackResult(
       fallbackReason: reason,
       ...(label ? { label } : {}),
       ...(confidence !== undefined ? { confidence } : {}),
+      ...(suggestions ? { suggestions } : {}),
     },
     message,
   };
@@ -184,7 +184,10 @@ export function createDefaultFoodScanAdapter(
     }
 
     if (recognition.status === 'recognized') {
-      return buildRecognizedResult(source, photoUri, recognition.label, recognition.confidence);
+      return buildRecognizedResult(source, photoUri, recognition.label, recognition.confidence, recognition.suggestions);
+    }
+    if (recognition.status === 'uncertain') {
+      return buildFallbackResult(source, photoUri, 'low_confidence', recognition);
     }
     if (recognition.status === 'unreadable') {
       return { status: 'error', source, message: READ_ERROR };
@@ -319,12 +322,16 @@ function sanitizeRecognition(value: FoodRecognitionInfo | undefined): FoodRecogn
     typeof value.confidence === 'number' && Number.isFinite(value.confidence)
       ? Math.min(1, Math.max(0, value.confidence))
       : undefined;
+  const suggestions = Array.isArray(value.suggestions)
+    ? [...new Set(value.suggestions.filter((id) => typeof id === 'string' && foodClassProfileId(id)))].slice(0, 3)
+    : [];
   return {
     mode: value.mode,
     ...(typeof value.label === 'string' && value.label.trim().length > 0
       ? { label: value.label }
       : {}),
     ...(confidence !== undefined ? { confidence } : {}),
+    ...(suggestions.length ? { suggestions } : {}),
     ...(value.fallbackReason === 'model_unavailable' ||
     value.fallbackReason === 'low_confidence' ||
     value.fallbackReason === 'inference_failed'

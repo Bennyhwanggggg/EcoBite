@@ -1,0 +1,17 @@
+EcoBite offline meal recognition
+
+SigLIP 2 Base patch16 224, Google, Apache License 2.0
+https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad
+See SigLIP2-LICENSE.txt.
+
+TinyCLIP ViT-8M/16 Text-3M YFCC15M, Microsoft, MIT License
+https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX/tree/9463a9c508a344c837ffefe9d724f3827bf2dc79
+See TinyCLIP-LICENSE.txt.
+
+EcoBite extracted the quantized image encoders and added pixel normalization
+and fixed vectors describing the dish catalog and non-food categories. The
+exporter is mobile/scripts/export-meal-encoders.py.
+
+ONNX Runtime 1.24.3, Microsoft, MIT License
+https://github.com/microsoft/onnxruntime/tree/v1.24.3
+See ONNX-Runtime-LICENSE.txt.

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { runFoodScanSafely, type FoodScanAdapter, type FoodScanSource } from '../../adapters/foodScanAdapter';
 import type { MealPickResult } from '../../foodRecognition/deviceFoodCapture';
+import { findCatalogFood, type CatalogFood } from '../../meals/foodCatalog';
 import { mealDraftFromScan } from '../../meals/scanMeal';
 import type { MealDraft } from '../../meals/types';
 
@@ -16,7 +17,7 @@ type Photo = Extract<MealPickResult, { status: 'ok' }>;
 type ScanState =
   | { status: 'idle' }
   | { status: 'analyzing'; photo: Photo }
-  | { status: 'review'; photo: Photo; draft: MealDraft; at: number; notice?: string };
+  | { status: 'review'; photo: Photo; draft: MealDraft; at: number; notice?: string; suggestions: CatalogFood[] };
 
 export function useMealPhotoScan(adapter: FoodScanAdapter, pickPhoto: PickMealPhoto) {
   const [scan, setScan] = useState<ScanState>({ status: 'idle' });
@@ -66,6 +67,9 @@ export function useMealPhotoScan(adapter: FoodScanAdapter, pickPhoto: PickMealPh
           status: 'review',
           photo,
           draft: mealDraftFromScan(outcome),
+          suggestions: (outcome.recognition?.suggestions ?? [])
+            .map(findCatalogFood)
+            .filter((food): food is CatalogFood => food !== null),
           at: Date.now(),
           notice: outcome.recognition?.mode === 'fallback'
             ? outcome.recognition.fallbackReason === 'low_confidence'

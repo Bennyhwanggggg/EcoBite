@@ -12,7 +12,7 @@ Versions below are the ranges declared in [`mobile/package.json`](../mobile/pack
 flowchart TB
   subgraph phone [On the phone]
     shell[Expo Router shell]
-    food[Food-101 classifier]
+    food[On-device meal encoders]
     health[Apple Health or Health Connect]
     save[AsyncStorage autosave]
     webview[react-native-webview]
@@ -58,7 +58,7 @@ sequenceDiagram
 
   Player->>Shell: Camera or library photo
   Shell->>Model: JPEG bytes
-  Model-->>Shell: Food-101 class, or neutral fallback
+  Model-->>Shell: Ranked dishes or neutral estimate
   Player->>Shell: Save to Meal History after review
   Shell->>Shell: Append meal record, derive attributes from history
   Shell->>World: shell:setAttributes source diet
@@ -141,7 +141,7 @@ wᵢ         = 0.5 ^ (ageDaysᵢ / MEAL_HALF_LIFE_DAYS)
 
 ### Manual entry
 
-Manual entry runs on the device with no network and no key. [`foodCatalog.ts`](../mobile/src/meals/foodCatalog.ts) holds the food list: the 101 dishes the photo model knows, with ids equal to the class labels, plus about 40 everyday foods and ingredients with aliases. Every food points at one of the photo scan's food profiles in `classMap.ts`, so a typed dish and a scanned dish get the same attributes.
+Manual entry runs on the device with no network and no key. [`foodCatalog.ts`](../mobile/src/meals/foodCatalog.ts) holds the food list: the 142 dishes in the photo catalog, with ids equal to the class labels, plus about 40 everyday foods and ingredients with aliases. Every food points at one of the photo scan's food profiles in `classMap.ts`, so a typed dish and a scanned dish get the same attributes.
 
 1. Foods the player chooses from the list always win (`match: 'picked'`).
 2. Otherwise `matchFoodsFromText` reads foods out of the typed words (`match: 'text'`). Text is lowercased, stripped of accents and punctuation, and plurals are folded. The longest phrase wins over the words inside it, so "chicken curry" is one dish and not chicken plus curry. At most four foods count.
@@ -152,45 +152,20 @@ A wrong scan or a wrong match is corrected by choosing the food, before saving o
 
 ## On-device food recognition
 
-Camera and library scans classify pixels on the device. The photo is not uploaded, and the URI string is not a model feature.
+Both native builds use ONNX Runtime 1.24.3 through the local Expo module in `mobile/modules/meal-recognition`. Each confirmed photo runs through SigLIP 2 Base Q4 and TinyCLIP INT8 in sequence on a background queue. The models share a 224×224 RGBA crop. Each graph normalizes its input and scores 142 dish descriptions plus eight non-food categories. The text vectors are computed at export time. The app bundles both graphs, so scans work offline.
 
-| | |
-| --- | --- |
-| Checkpoint | Apache-2.0 MobileNetV2 Food-101 from [AlexKoff88/mobilenet_v2_food101](https://huggingface.co/AlexKoff88/mobilenet_v2_food101). Reported top-1 accuracy is 76.35%. |
-| Weights | `mobile/assets/models/food101/food101-mobilenet-v2.bin`, 2,456,316 bytes. Per-output-channel int8 weights, float32 biases, batch-norm fused. Notes: `NOTICE.md` and `LICENSE` in that folder. |
-| Graph | `plan.json`: 101 labels, 74 ops, 224×224 input, ImageNet mean `[0.485, 0.456, 0.406]` and std `[0.229, 0.224, 0.225]`. |
-| Runtime | TypeScript convolution in `mobile/src/foodRecognition/runtime.ts`. Weights are dequantized in memory. No TFLite, Core ML, or custom native module, so Expo Go can run recognition. |
-| Thread | `recognizeImageBytes` runs on the JavaScript thread and yields with `setTimeout(0)` every four graph steps. It does not use a GPU. The first scan loads the asset; later scans reuse the promise in `modelBundle.ts`. |
+[`ensemble.ts`](../mobile/src/foodRecognition/ensemble.ts) applies softmax to each model's cosine scores separately (scales 100 and 80 respectively), then averages the distributions with weights of 80% and 20%. These are ranking heuristics. A close result (gap under 0.08), low support (under 0.30), or disagreement below 0.50 support prompts a choice from up to three dishes. Non-food winners and weak absolute matches return a neutral estimate. Change food exposes alternatives on recognized scans. Only the chosen dish affects the meal.
 
-```mermaid
-flowchart LR
-  pick[expo-image-picker]
-  resize[expo-image-manipulator]
-  bytes[JPEG bytes]
-  decode[jpeg-js decode]
-  tensor[224 RGB tensor]
-  net[MobileNetV2]
-  map[classMap profiles]
-  neutral[Balanced reference diet]
-  attrs[AttributeVector]
-
-  pick --> resize --> bytes --> decode --> tensor --> net
-  net -->|confidence at least 0.30 and known class| map --> attrs
-  net -->|below 0.30, missing model, or failed run| neutral --> attrs
-```
+If one encoder fails, the other gets the full vote. If both fail or the module is absent, including in Expo Go, the existing 2.3 MiB MobileNetV2 Food-101 runs in TypeScript. An uncertain result from a working encoder goes directly to review. Model sources and license notices are bundled under [models](../mobile/modules/meal-recognition/models/Meal-Models-NOTICE.txt). iOS gets the runtime framework from Microsoft's checksum-pinned NuGet package via CocoaPods.
 
 Capture and resize, from [`deviceFoodCapture.ts`](../mobile/src/foodRecognition/deviceFoodCapture.ts):
 
 1. `expo-image-picker` requests camera permission or opens the system photo picker and returns a local URI after confirmation. Picker JPEG quality is `0.85`. The microphone permission in `app.json` is `false`.
 2. `expo-image-manipulator` decodes with a 1600 pixel cap, scales the short side to 256, center-crops 224×224, and writes a JPEG at compress `0.9`.
 3. `expo-file-system` reads those bytes and removes the resized cache file. If resize throws, the original file is used only when it is between 16 and 1,500,000 bytes.
-4. `jpeg-js` decodes the JPEG (max 4 megapixels). `rgbaToModelInput` resamples to a 224×224 NCHW float tensor. A square 224 crop makes that resample match the pixels already cropped.
+4. `jpeg-js` decodes the JPEG (max 4 megapixels). `mealCrop` crops to 224×224 if needed. The TypeScript fallback also converts those pixels to ImageNet-normalized NCHW floats.
 
-[`foodScanAdapter.ts`](../mobile/src/adapters/foodScanAdapter.ts) then maps the result:
-
-- Confidence at least `MIN_FOOD_CONFIDENCE` (`0.3`) and a class in `CLASS_PROFILES` (all 101 Food-101 labels) becomes diet shares and chips. Shares go through `dietToAttributes`. Chips are the dish name plus the food groups for that profile.
-- Confidence below 0.30, a failed load, or a failed run returns `unrecognizedMealAttributes()`, which is `dietToAttributes` of the balanced diet preset, and the chip `Unrecognized meal`. That fallback does not depend on the URI.
-- Unreadable bytes return an error. The player can retry or enter the meal by hand.
+[`foodScanAdapter.ts`](../mobile/src/adapters/foodScanAdapter.ts) maps recognized IDs to the same profiles as manual entries. Unreadable bytes allow a retry. A failed scan or unknown dish uses the balanced reference diet until corrected.
 
 Analysis starts after a photo is selected. The scan sheet uses the picker URI to preview the photo during analysis and review. EcoBite releases the returned cache file when the player replaces the photo or leaves the sheet. Saving returns to History and persists meal details without an image or photo URI. `runFoodScanSafely` clamps attributes to `[0, 1]`. `mealDraftFromScan` uses the recognized class as the food ID or creates a neutral estimate.
 

@@ -41,6 +41,7 @@
     "plugins": [
       "./plugins/withEcobitePerfGradle",
       "./plugins/withWorkoutSync",
+      "./plugins/withMealRuntime",
       "expo-router",
       "expo-asset",
       "expo-font",

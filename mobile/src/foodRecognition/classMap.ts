@@ -1,4 +1,5 @@
 import plan from '../../assets/models/food101/plan.json';
+import regionalDishes from './regionalDishes.json';
 
 import { dietToAttributes, normalizeDiet } from '../attributes/diet';
 import type { AttributeVector, DietShares } from '../attributes/types';
@@ -6,7 +7,7 @@ import { DIET_PRESETS } from '../attributes/types';
 
 export const FOOD101_LABELS = plan.labels;
 
-/** Below this softmax confidence the photo is not treated as recognized. */
+/** Minimum support for prefilling a dish in the review sheet. */
 export const MIN_FOOD_CONFIDENCE = 0.3;
 
 const PROFILES = {
@@ -122,9 +123,15 @@ export function foodProfile(profileId: FoodProfileId): { shares: DietShares; chi
 }
 
 export function foodClassProfileId(label: string): FoodProfileId | null {
-  return Object.prototype.hasOwnProperty.call(CLASS_PROFILES, label)
-    ? CLASS_PROFILES[label]!
-    : null;
+  if (Object.prototype.hasOwnProperty.call(CLASS_PROFILES, label)) return CLASS_PROFILES[label]!;
+  const profile = regionalDish(label)?.[0];
+  return isFoodProfileId(profile) ? profile : null;
+}
+
+export function regionalDish(label: string): string[] | undefined {
+  if (Object.prototype.hasOwnProperty.call(regionalDishes, label)) {
+    return regionalDishes[label as keyof typeof regionalDishes];
+  }
 }
 
 const CLASS_PROFILES: Record<string, ProfileId> = {
@@ -273,5 +280,5 @@ export function unrecognizedMealAttributes(): AttributeVector {
 export const UNRECOGNIZED_MEAL_CHIPS = ['Unrecognized meal'] as const;
 
 export function listMappedFoodLabels(): string[] {
-  return Object.keys(CLASS_PROFILES);
+  return [...Object.keys(CLASS_PROFILES), ...Object.keys(regionalDishes)];
 }

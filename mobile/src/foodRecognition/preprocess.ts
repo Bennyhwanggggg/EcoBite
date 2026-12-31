@@ -4,32 +4,46 @@ export const IMAGENET_STD = [0.229, 0.224, 0.225] as const;
 export const FOOD_MODEL_INPUT = 224;
 
 /**
- * Center-crop the shorter side, resize to 224×224, and pack NCHW floats.
- * Pixel reads come from RGBA bytes, not from a URI string.
+ * The native resize normally supplies a 224×224 crop. Apply the same input
+ * shape to data URIs and originals returned after a resize failure.
  */
-export function rgbaToModelInput(
+export function mealCrop(
   rgba: Uint8Array,
   width: number,
   height: number,
-): Float32Array {
+): Uint8Array {
   if (width < 1 || height < 1 || rgba.length < width * height * 4) {
     throw new Error('Image bytes are too small to decode.');
   }
+  if (width === FOOD_MODEL_INPUT && height === FOOD_MODEL_INPUT) return rgba;
   const side = Math.min(width, height);
   const x0 = (width - side) / 2;
   const y0 = (height - side) / 2;
-  const out = new Float32Array(3 * FOOD_MODEL_INPUT * FOOD_MODEL_INPUT);
-  const plane = FOOD_MODEL_INPUT * FOOD_MODEL_INPUT;
+  const out = new Uint8Array(4 * FOOD_MODEL_INPUT * FOOD_MODEL_INPUT);
 
   for (let y = 0; y < FOOD_MODEL_INPUT; y += 1) {
     const srcY = y0 + ((y + 0.5) * side) / FOOD_MODEL_INPUT - 0.5;
     for (let x = 0; x < FOOD_MODEL_INPUT; x += 1) {
       const srcX = x0 + ((x + 0.5) * side) / FOOD_MODEL_INPUT - 0.5;
       const [r, g, b] = sampleRgb(rgba, width, height, srcX, srcY);
-      const dst = y * FOOD_MODEL_INPUT + x;
-      out[dst] = (r / 255 - IMAGENET_MEAN[0]) / IMAGENET_STD[0];
-      out[plane + dst] = (g / 255 - IMAGENET_MEAN[1]) / IMAGENET_STD[1];
-      out[2 * plane + dst] = (b / 255 - IMAGENET_MEAN[2]) / IMAGENET_STD[2];
+      const dst = 4 * (y * FOOD_MODEL_INPUT + x);
+      out[dst] = Math.round(r);
+      out[dst + 1] = Math.round(g);
+      out[dst + 2] = Math.round(b);
+      out[dst + 3] = 255;
+    }
+  }
+  return out;
+}
+
+export function rgbaToModelInput(rgba: Uint8Array, width: number, height: number): Float32Array {
+  const crop = mealCrop(rgba, width, height);
+  const plane = FOOD_MODEL_INPUT * FOOD_MODEL_INPUT;
+  const out = new Float32Array(3 * plane);
+  for (let channel = 0; channel < 3; channel += 1) {
+    for (let i = 0; i < plane; i += 1) {
+      out[channel * plane + i] =
+        (crop[i * 4 + channel]! / 255 - IMAGENET_MEAN[channel]!) / IMAGENET_STD[channel]!;
     }
   }
   return out;
