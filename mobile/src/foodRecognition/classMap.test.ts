@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import encoderLabels from './encoderLabels.json';
 
 import {
   attributesForFoodClass,
@@ -10,9 +11,11 @@ import {
 } from './classMap';
 
 describe('Food-101 class to EcoBite attributes', () => {
-  it('maps every bundled label and no extras', () => {
+  it('maps both encoders and keeps every Food-101 fallback label', () => {
     expect(FOOD101_LABELS).toHaveLength(101);
-    expect(new Set(listMappedFoodLabels())).toEqual(new Set(FOOD101_LABELS));
+    expect(encoderLabels.slice(0, 101)).toEqual(FOOD101_LABELS);
+    expect(new Set(encoderLabels).size).toBe(encoderLabels.length);
+    expect(listMappedFoodLabels()).toEqual(encoderLabels.filter((label) => !label.startsWith('_')));
   });
 
   it('turns plants, meat, seafood, and dairy into different attribute profiles', () => {
@@ -46,7 +49,7 @@ describe('Food-101 class to EcoBite attributes', () => {
   });
 
   it('keeps every mapped profile inside the attribute schema', () => {
-    for (const label of FOOD101_LABELS) {
+    for (const label of listMappedFoodLabels()) {
       const mapped = attributesForFoodClass(label);
       expect(mapped, label).not.toBeNull();
       if (!mapped) continue;

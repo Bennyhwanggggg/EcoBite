@@ -60,6 +60,13 @@ describe('manual entry food catalog', () => {
 });
 
 describe('free text matching', () => {
+  it('resolves regional dish names and aliases to the same IDs as photo recognition', () => {
+    expect(ids('麻婆豆腐 and お好み焼き')).toEqual(['mapo_tofu', 'okonomiyaki']);
+    expect(ids('xiao long bao')).toEqual(['xiaolongbao']);
+    expect(searchFoods('とんかつ')[0]?.id).toBe('tonkatsu');
+    expect(buildCorrectedFood(['mapo_tofu'])?.attrs).toEqual(attributesForFoodClass('mapo_tofu')?.attrs);
+  });
+
   it('normalizes case, punctuation, accents, and plurals', () => {
     expect(tokenizeFoodText('  Crème Brûlée & COOKIES!! ')).toEqual([
       'creme',

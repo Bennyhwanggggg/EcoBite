@@ -1,21 +1,20 @@
 import { decode as decodeJpeg } from 'jpeg-js';
 
-import { rgbaToModelInput } from './preprocess';
+import { requireOptionalNativeModule } from 'expo';
+import { predictMeal, type MealEncoders, type MealPrediction } from './ensemble';
+import { FOOD_MODEL_INPUT, mealCrop, rgbaToModelInput } from './preprocess';
 import { loadBundledFoodModel } from './modelBundle';
 import { runFoodClassifier, softmaxTop } from './runtime';
 
 export type ImageRecognition =
-  | { status: 'recognized'; label: string; confidence: number }
+  | MealPrediction
   | { status: 'unreadable' }
   | { status: 'model_unavailable' }
   | { status: 'inference_failed' };
 
-/**
- * Classify JPEG bytes with the bundled Food-101 MobileNetV2.
- * Callers must pass image bytes. The URI string is never used as a feature.
- */
+/** All classifiers see the same pixels. Only their scores leave the native module. */
 export async function recognizeImageBytes(bytes: Uint8Array): Promise<ImageRecognition> {
-  let input: Float32Array;
+  let crop: Uint8Array;
   try {
     const decoded = decodeJpeg(bytes, {
       useTArray: true,
@@ -25,11 +24,18 @@ export async function recognizeImageBytes(bytes: Uint8Array): Promise<ImageRecog
     if (!decoded || decoded.width < 8 || decoded.height < 8 || !decoded.data) {
       return { status: 'unreadable' };
     }
-    input = rgbaToModelInput(decoded.data, decoded.width, decoded.height);
+    crop = mealCrop(decoded.data, decoded.width, decoded.height);
   } catch {
     return { status: 'unreadable' };
   }
 
+  const encoders = requireOptionalNativeModule<MealEncoders>('EcoBiteMealRecognition');
+  if (encoders) {
+    const prediction = await predictMeal(encoders, crop);
+    if (prediction) return prediction;
+  }
+
+  // Expo Go and older native builds still support the bundled Food-101 model.
   let model;
   try {
     model = await loadBundledFoodModel();
@@ -38,6 +44,7 @@ export async function recognizeImageBytes(bytes: Uint8Array): Promise<ImageRecog
   }
 
   try {
+    const input = rgbaToModelInput(crop, FOOD_MODEL_INPUT, FOOD_MODEL_INPUT);
     const logits = await runFoodClassifier(model, input, { yieldToEventLoop: true });
     if (logits.some((value) => !Number.isFinite(value))) {
       return { status: 'inference_failed' };

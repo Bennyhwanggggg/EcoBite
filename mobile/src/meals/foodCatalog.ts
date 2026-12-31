@@ -5,6 +5,7 @@ import {
   foodClassProfileId,
   foodProfile,
   listMappedFoodLabels,
+  regionalDish,
   UNRECOGNIZED_MEAL_CHIPS,
   unrecognizedMealAttributes,
   type FoodProfileId,
@@ -16,7 +17,7 @@ import type { MealDraft } from './types';
  * no API key. Every food resolves to one of the photo scan's food profiles, so
  * a typed meal and a scanned meal of the same dish move the world the same way.
  *
- * - Dishes: the 101 classes the photo model knows (ids are the class labels).
+ * - Dishes: the labels shared by the on-device meal encoders.
  * - Everyday foods: common foods and ingredients the model has no class for.
  */
 export type CatalogFood = {
@@ -35,6 +36,12 @@ type CatalogEntry = CatalogFood & {
 export const MAX_FOODS_PER_MEAL = 4;
 
 const DISH_ALIASES: Record<string, string[]> = {
+  xiaolongbao: ['xiao long bao', 'soup dumplings'],
+  char_siu: ['char siu pork', '叉燒'],
+  mapo_tofu: ['ma po tofu', 'mapo doufu'],
+  hong_shao_rou: ['red braised pork belly', '紅燒肉'],
+  tonkatsu: ['pork katsu', 'トンカツ'],
+  okonomiyaki: ['お好み焼'],
   hamburger: ['burger', 'beef burger'],
   french_fries: ['fries', 'hot chips'],
   hot_dog: ['hotdog'],
@@ -166,7 +173,7 @@ export function tokenizeFoodText(raw: unknown): string[] {
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^a-z0-9\u3040-\u30ff\u3400-\u9fff]+/g, ' ')
     .split(' ')
     .filter((token) => token.length > 0)
     .map(singularize);
@@ -214,7 +221,7 @@ function buildCatalog(): CatalogEntry[] {
       name,
       profile,
       kind: 'dish',
-      terms: addTerms([name, ...(DISH_ALIASES[label] ?? [])]),
+      terms: addTerms([name, regionalDish(label)?.[1] ?? '', ...(DISH_ALIASES[label] ?? [])]),
     });
   }
   for (const food of EVERYDAY_FOODS) {

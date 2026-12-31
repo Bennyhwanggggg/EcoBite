@@ -56,6 +56,8 @@ function MealPhotoSheet({
   const draft = scan.status === 'review'
     ? { ...scan.draft, ...correction, confidence: correction ? undefined : scan.draft.confidence, nutrition }
     : null;
+  const needsChoice = scan.status === 'review' && draft?.match === 'neutral' && scan.suggestions.length > 0;
+  const showSuggestions = panel !== 'nutrition' && (needsChoice || (panel === 'food' && !query.trim()));
   const selectPhoto = (source: 'camera' | 'library') => void start(source, () => {
     setShowSources(false);
     setPanel(null);
@@ -73,7 +75,7 @@ function MealPhotoSheet({
       footer={draft ? (
         <Button
           label="Save to Meal History"
-          disabled={picking || panel === 'nutrition'}
+          disabled={picking || needsChoice || panel === 'nutrition'}
           onPress={() => {
             if (savedRef.current) return;
             savedRef.current = true;
@@ -103,10 +105,34 @@ function MealPhotoSheet({
       {error ? <Notice alert tone="warn" {...error} /> : null}
       {scan.status === 'review' && draft ? (
         <Card>
-          <AppText variant="heading" accessibilityLiveRegion="polite">{draft.name}</AppText>
-          {draft.match === 'neutral' && scan.notice ? <AppText variant="caption" tone="secondary">{scan.notice}</AppText> : null}
-          <SectionLabel>WORLD IMPACT</SectionLabel>
-          <ImpactChips badges={previewMealImpact(meals, { ...draft, id: 'preview', at: scan.at }, legacyBaseline).badges} />
+          <AppText variant="heading" accessibilityLiveRegion="polite">
+            {needsChoice ? 'Which dish?' : draft.name}
+          </AppText>
+          {draft.match === 'neutral' && !scan.suggestions.length && scan.notice ? <AppText variant="caption" tone="secondary">{scan.notice}</AppText> : null}
+          {showSuggestions && scan.suggestions.length > 0 ? (
+            <View style={styles.actions}>
+              {scan.suggestions.filter((food) => !draft.foods.includes(food.id)).map((food) => (
+                <Button
+                  key={food.id}
+                  label={food.name}
+                  accessibilityLabel={`Use suggestion ${food.name}`}
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => {
+                    setFoods([food]);
+                    setQuery('');
+                    setPanel(null);
+                  }}
+                />
+              ))}
+            </View>
+          ) : null}
+          {!needsChoice ? (
+            <>
+              <SectionLabel>WORLD IMPACT</SectionLabel>
+              <ImpactChips badges={previewMealImpact(meals, { ...draft, id: 'preview', at: scan.at }, legacyBaseline).badges} />
+            </>
+          ) : null}
           <View style={styles.actions}>
             <Button label="Change food" variant="secondary" size="sm" expanded={panel === 'food'} onPress={() => setPanel(panel === 'food' ? null : 'food')} />
             <Button label="Edit nutrition" variant="secondary" size="sm" expanded={panel === 'nutrition'} onPress={() => setPanel(panel === 'nutrition' ? null : 'nutrition')} />

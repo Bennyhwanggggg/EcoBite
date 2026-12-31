@@ -771,7 +771,9 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
           source: 'library',
           chips: ['Unrecognized meal'],
           attrs: unrecognizedMealAttributes(),
-          recognition: { mode: 'fallback', fallbackReason: 'low_confidence' },
+          recognition: {
+            mode: 'fallback', fallbackReason: 'low_confidence', suggestions: ['udon', 'soba'],
+          },
         };
       }
       return inference.promise;
@@ -814,8 +816,10 @@ describe('End-to-End Mobile User Journeys (React Native Shell + World Bridge)', 
     expect(sheet.getTextContent()).toContain('Couldn’t open photo');
     mode = 'unsure';
     expect(await sheet.pressByLabel('Choose photo')).toBe(true);
-    expect(sheet.getTextContent()).toContain('Unrecognized meal');
-    expect(sheet.getTextContent()).toContain('Choose what you ate');
+    expect(sheet.getTextContent()).toContain('Which dish?');
+    expect(await sheet.pressByLabel('Use suggestion Udon')).toBe(true);
+    expect(sheet.getTextContent()).toContain('Udon');
+    expect(sheet.getTextContent()).not.toContain('Unrecognized meal');
     expect(logged).toHaveLength(0);
 
     mode = 'ok';
